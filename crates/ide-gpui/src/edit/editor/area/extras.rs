@@ -277,6 +277,7 @@ impl EditorArea {
             .filter(|tab| {
                 let doc = tab.read(cx).doc;
                 !self.claims.iter().any(|(t, _)| t == *tab)
+                    && !self.inspecting.contains(&tab.read(cx).path)
                     && !self.diff_views.iter().any(|(v, _)| v.read(cx).doc == doc)
             })
             .cloned()

@@ -77,9 +77,18 @@ const SPACES: [&str; 5] = ["\\n", "\\t", "\\r", "\\\n", "\\\r\n"];
 /// Kotlin's calls on a raw string that leave its SQL as it is.
 const TRIMS: [&str; 2] = [".trimIndent()", ".trimMargin()"];
 
+/// What can stand between the quotes of two strings that are one text, besides `+`: PHP's `.`, and what begins a string
+/// in Python and C#.
+const PREFIXES: [&str; 12] = [".", "f", "F", "r", "R", "rf", "fr", "u", "$", "@", "$@", "@$"];
+
 fn joint(gap: &str) -> Joint {
     if gap == "\\\"" {
         return Joint::Quote;
+    }
+    let quote = |c: char| matches!(c, '"' | '\'');
+    let between = gap.trim_start_matches(quote).trim_end_matches(quote);
+    if between.len() + 2 <= gap.len() && PREFIXES.contains(&between.trim().trim_start_matches('+').trim_start()) {
+        return Joint::None;
     }
     // The margin of a line, in a string that `trimMargin()` takes it off.
     if gap.trim_start() == "|" {
@@ -115,7 +124,9 @@ fn joined(text: &str, whole: &Range<usize>) -> bool {
     while let Some(rest) = TRIMS.iter().find_map(|call| after.strip_prefix(call)) {
         after = rest.trim_start_matches(|c: char| c.is_whitespace() || c == ')');
     }
-    before.ends_with('+') || before.ends_with("+=") || after.starts_with('+')
+    // PHP joins with a `.`, which in the other languages calls a method: `"…".format(…)`.
+    let php = before.ends_with(" .") || before.ends_with(" .=") || after.starts_with(". ") || after.starts_with(".$");
+    before.ends_with('+') || before.ends_with("+=") || after.starts_with('+') || php
 }
 
 impl Syntax {

@@ -6713,6 +6713,7 @@ dependencies = [
  "ide-scaffold",
  "ide-sdk",
  "ide-search",
+ "ide-spell",
  "ide-ssh",
  "ide-syntax",
  "ide-terminal",

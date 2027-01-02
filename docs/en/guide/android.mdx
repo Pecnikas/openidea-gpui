@@ -19,6 +19,14 @@ Reloading the Gradle projects reads each Android module's build types, product f
 
 The Gradle output appears in the Run tool window. When the build succeeds, a notification lists the files and can show them in the file manager. A module with a changed build folder has no files listed.
 
+## UI tests
+
+Tests in `src/androidTest` have run icons like other tests, whether they use Espresso, Kaspresso, Compose UI Test or UI Automator. They run with the `connected…AndroidTest` task of the selected variant on the connected device, and their results show in the test tree.
+
+- The calls of Espresso and Kaspresso and the steps of a scenario (`before`, `run`, `step`, `flakySafely`) are coloured without a language server.
+- **Go to Declaration or Usages** leads from `R.id.save` to the layout that has it, and from `onNodeWithTag("save")` to `Modifier.testTag("save")`, and back. See [Test identifiers](/en/guide/testing#test-identifiers).
+- Live templates: `espview` and `espcheck` for Espresso, `kasptest`, `kaspscreen` and `kaspstep` for Kaspresso, `cuitest` for Compose.
+
 ## Android SDK
 
 **Settings › Languages & Frameworks › Android › Android SDK location** sets the SDK. Left empty, it is `sdk.dir` of `local.properties`, else `ANDROID_HOME` or `ANDROID_SDK_ROOT`, else the default folder. Gradle, runs and new terminals of a trusted Android project get it as `ANDROID_HOME` with its `platform-tools` on `PATH`.

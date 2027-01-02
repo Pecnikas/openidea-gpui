@@ -1,0 +1,16 @@
+id = "starlark"
+name = "Starlark"
+extensions = ["bzl", "bazel", "star", "starlark"]
+filenames = ["BUILD", "WORKSPACE", "Tiltfile"]
+line-comment = "#"
+indent = { tab-size = 4, insert-spaces = true }
+ui-mode = "Python"
+# Its syntax is a part of Python's.
+tree-sitter = "python"
+
+[[language-servers]]
+name = "starpls"
+command = "starpls"
+args = ["server"]
+root-markers = ["MODULE.bazel", "WORKSPACE", "WORKSPACE.bazel"]
+install-hint = "Install starpls (https://github.com/withered-magic/starpls/releases)"

@@ -71,6 +71,7 @@ ide-sdk.workspace = true
 ide-vcs.workspace = true
 ide-vfs.workspace = true
 ide-web.workspace = true
+ide-spell.workspace = true
 ide-workspace.workspace = true
 ide-build.workspace = true
 # The size of a picture in the image diff, from its header.
@@ -114,6 +115,10 @@ syn.workspace = true
 # The icon and the version of the Windows executable; build.rs leaves other systems alone.
 [build-dependencies]
 embed-resource = "3.0"
+
+# The pipe by which a second launch hands its files to the running process.
+[target.'cfg(windows)'.dependencies]
+tokio = { workspace = true, features = ["net"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

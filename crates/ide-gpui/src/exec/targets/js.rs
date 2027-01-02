@@ -374,6 +374,9 @@ pub enum JsTestRunner {
     NodeTest,
     Mocha,
     Jasmine,
+    Playwright,
+    Cypress,
+    Bun,
 }
 
 impl JsTestRunner {
@@ -385,6 +388,8 @@ impl JsTestRunner {
             "mocha" | "_mocha" => Some(Self::Mocha),
             "jasmine" => Some(Self::Jasmine),
             "node-test" => Some(Self::NodeTest),
+            "playwright" => Some(Self::Playwright),
+            "cypress" => Some(Self::Cypress),
             _ => None,
         }
     }
@@ -397,7 +402,12 @@ fn command_runner(command: &str) -> Option<JsTestRunner> {
     if matches!(program.rsplit('/').next(), Some("node" | "tsx")) {
         return words.take_while(|o| o.starts_with('-')).any(|o| o == "--test").then_some(JsTestRunner::NodeTest);
     }
-    JsTestRunner::named(program)
+    match JsTestRunner::named(program)? {
+        // `playwright install`, `cypress open`: no run of the tests.
+        JsTestRunner::Playwright if words.next() != Some("test") => None,
+        JsTestRunner::Cypress if words.next() != Some("run") => None,
+        runner => Some(runner),
+    }
 }
 
 /// For the gutter even a compound script (`tsc && mocha`) identifies the package's runner.
@@ -429,6 +439,8 @@ fn package_runner(dir: &Path) -> Option<JsTestRunner> {
         Some(JsTestRunner::Mocha)
     } else if depends("jasmine") || dir.join("spec/support/jasmine.json").is_file() {
         Some(JsTestRunner::Jasmine)
+    } else if config("playwright.config.") {
+        Some(JsTestRunner::Playwright)
     } else if config("vite.config.") && dir.ancestors().any(|d| d.join("node_modules/.bin/vitest").is_file()) {
         Some(JsTestRunner::Vitest)
     } else {
@@ -436,20 +448,71 @@ fn package_runner(dir: &Path) -> Option<JsTestRunner> {
     }
 }
 
-/// Where a JS/TS test runs and with what: a file with its own `node:test` import runs from its package; otherwise the
-/// nearest package above it (inside the project) that has a test runner, else the nearest package, else the project;
-/// the runner the package declares, else Vitest when one is installed above the file, else Jest.
+/// The runner a test file names itself, whatever its package runs the other tests with: what it imports `test` from,
+/// and Cypress by the name or the folder of its specs.
+fn own_runner(file: &Path, text: &str) -> Option<JsTestRunner> {
+    let imports = |module: &str| ['\'', '"'].iter().any(|q| text.contains(&format!("{q}{module}{q}")));
+    let name = file.file_name()?.to_string_lossy();
+    let cypress =
+        name.contains(".cy.") || file.components().any(|c| c.as_os_str() == "cypress") && text.contains("cy.");
+    if cypress {
+        Some(JsTestRunner::Cypress)
+    } else if imports("node:test") {
+        Some(JsTestRunner::NodeTest)
+    } else if imports("bun:test") {
+        Some(JsTestRunner::Bun)
+    } else if imports("vitest") {
+        Some(JsTestRunner::Vitest)
+    } else if imports("@playwright/test") || imports("playwright/test") {
+        Some(JsTestRunner::Playwright)
+    } else {
+        None
+    }
+}
+
+/// The configuration of `runner` in the folder, which reads it from where it is started.
+fn configuration(dir: &Path, runner: JsTestRunner) -> Option<PathBuf> {
+    let prefix = match runner {
+        JsTestRunner::Playwright => "playwright.config.",
+        JsTestRunner::Cypress => "cypress.config.",
+        _ => return None,
+    };
+    let mut entries = std::fs::read_dir(dir).into_iter().flatten().flatten();
+    entries.find(|e| e.file_name().to_string_lossy().starts_with(prefix)).map(|e| e.path())
+}
+
+/// Whether the Playwright configuration in `dir` looks for its tests in a folder of its own that holds `file`: the
+/// test may take `test` from fixtures of the project instead of Playwright.
+fn in_playwrights_folder(dir: &Path, file: &Path) -> bool {
+    static FOLDER: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r#"\btestDir\s*:\s*["'`]([^"'`$]+)["'`]"#).expect("a valid pattern"));
+    let Some(config) = configuration(dir, JsTestRunner::Playwright) else { return false };
+    let text = std::fs::read_to_string(config).unwrap_or_default();
+    let mut folders = FOLDER.captures_iter(&text).map(|m| m[1].trim_start_matches("./").trim_matches('/').to_owned());
+    folders.any(|folder| !matches!(folder.as_str(), "" | ".") && file.starts_with(dir.join(folder)))
+}
+
+/// Where a JS/TS test runs and with what: a file that names its runner ([`own_runner`]) runs from the folder with the
+/// runner's configuration, else from its package; otherwise the nearest package above it (inside the project) that
+/// has a test runner, else the nearest package, else the project; the runner the package declares, else Vitest when
+/// one is installed above the file, else Jest.
 pub fn js_test_package(file: &Path, rel: &str) -> Option<(PathBuf, JsTestRunner)> {
     let text = std::fs::read_to_string(file).unwrap_or_default();
-    if text.contains("'node:test'") || text.contains("\"node:test\"") {
-        return Some((script_dir(file, rel)?.to_path_buf(), JsTestRunner::NodeTest));
-    }
     let depth = Path::new(rel).components().count();
     let above: Vec<&Path> = if ide_core::host_path::is_absolute(rel, file) {
         file.ancestors().skip(1).collect()
     } else {
         file.ancestors().skip(1).take(depth).collect()
     };
+    if let Some(runner) = own_runner(file, &text) {
+        let configured = above.iter().copied().find(|d| configuration(d, runner).is_some());
+        let declares = |d: &&Path| runner == JsTestRunner::Vitest && package_runner(d) == Some(runner);
+        let dir = configured.or_else(|| above.iter().copied().find(declares)).or_else(|| script_dir(file, rel))?;
+        return Some((dir.to_path_buf(), runner));
+    }
+    if let Some(dir) = above.iter().find(|d| in_playwrights_folder(d, file)) {
+        return Some((dir.to_path_buf(), JsTestRunner::Playwright));
+    }
     let packages = above.iter().filter(|d| d.join("package.json").is_file());
     if let Some((dir, runner)) = packages.clone().find_map(|d| Some((*d, package_runner(d)?))) {
         return Some((dir.to_path_buf(), runner));
@@ -485,9 +548,17 @@ pub fn js_name_pattern(target: &Target, separator: &str) -> String {
     if target.kind == Kind::Suite { format!("^{pattern}") } else { format!("^{pattern}$") }
 }
 
+/// Playwright matches a test's project, file, describe chain, name and tags, joined by spaces.
+fn playwright_pattern(target: &Target) -> String {
+    let names = js_name_pattern(target, " ");
+    let names = names.trim_start_matches('^').trim_end_matches('$');
+    if target.kind == Kind::Suite { format!(" {names} ") } else { format!(" {names}( @.*)?$") }
+}
+
 /// A JS/TS test, suite or file, run from its package folder with the path relative to it. Vitest and Jest take the
 /// test's name pattern as `-t` and run a suite's whole file; Vitest type test files (`*.test-d.ts`) run with `--typecheck`.
-/// node:test, Mocha and Jasmine select by [`js_name_pattern`] and report through the IDE's reporter (`jsrecords`).
+/// node:test, Mocha, Jasmine and Playwright select by name and report through the IDE's reporter (`jsrecords`);
+/// Cypress runs the whole spec.
 /// Debugged with js-debug, which attaches to the runner's workers.
 pub(super) fn js_test_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     let (dir, runner) = js_test_package(file, rel)?;
@@ -506,6 +577,25 @@ pub(super) fn js_test_config(target: &Target, file: &Path, rel: &str) -> Option<
         JsTestRunner::Jasmine => {
             ("npx", vec!["jasmine".to_owned(), path, format!("--filter={}", js_name_pattern(target, " "))], "jasmine")
         }
+        JsTestRunner::Playwright => {
+            let mut args = vec!["playwright".to_owned(), "test".into(), path];
+            if !target.path.is_empty() {
+                args.extend(["-g".into(), playwright_pattern(target)]);
+            }
+            ("npx", args, "playwright")
+        }
+        // Cypress runs whole specs: it has no name filter of its own.
+        JsTestRunner::Cypress => {
+            let mut args = vec!["cypress".to_owned(), "run".into(), "--spec".into(), path];
+            if crate::lang::web::cypress::is_component(&dir, &args[3]) {
+                args.push("--component".into());
+            }
+            ("npx", args, "cypress")
+        }
+        JsTestRunner::Bun => {
+            // Without `./` the path is a pattern for the names of files.
+            ("bun", vec!["test".to_owned(), format!("./{path}"), "-t".into(), js_name_pattern(target, " ")], "bun")
+        }
         JsTestRunner::Vitest | JsTestRunner::Jest => {
             let vitest = runner == JsTestRunner::Vitest;
             let mut args = if vitest { vec!["vitest".to_owned(), "run".into()] } else { vec!["jest".to_owned()] };
@@ -522,17 +612,26 @@ pub(super) fn js_test_config(target: &Target, file: &Path, rel: &str) -> Option<
         }
     };
     let extras = ide_run::RunExtras { test_runner: Some(test_runner.to_owned()), ..Default::default() };
+    let browser = runner == JsTestRunner::Cypress;
     Some(RunConfig {
         id: format!("gutter:{rel}:{}", target.name),
         name: format!("Test {}", target.name),
-        kind: "node".into(),
+        kind: if runner == JsTestRunner::Bun {
+            "bun"
+        } else if browser {
+            "cypress"
+        } else {
+            "node"
+        }
+        .into(),
         command: command.into(),
         args,
         cwd: Some(dir.into()),
         env,
         detected: false,
         is_test: true,
-        debug_adapter: Some("js-debug".into()),
+        // Cypress runs the tests in a browser of its own, and Bun is not Node.js: js-debug reaches neither.
+        debug_adapter: (!browser && runner != JsTestRunner::Bun).then(|| "js-debug".into()),
         allow_parallel: false,
         extras,
     })

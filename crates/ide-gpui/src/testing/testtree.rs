@@ -16,8 +16,9 @@ pub use cargo::CargoParser;
 use cargo::{rerun_cargo, rerun_failed_doctests};
 pub use go::GoParser;
 use go::go_args;
+pub(crate) use js::append_script_args;
 pub use js::{JsParser, js_report, with_report};
-use js::{jasmine_args, js_args, js_file_args, mocha_args, rerun_node_test};
+use js::{jasmine_args, js_args, js_file_args, mocha_args, playwright_args, rerun_node_test};
 use jvm::{GRADLE_VALUE_FLAGS, is_class_name, is_kotest, is_method_in, jvm_args, jvm_test, kotest_pattern};
 pub use jvm::{JvmParser, gradle_test_modules};
 pub(crate) use jvm::{frame_target, jvm_test_line};
@@ -432,10 +433,16 @@ pub enum Framework {
     /// ScalaTest, MUnit and JUnit tests run through sbt.
     Sbt,
     Js,
-    /// `node --test`, Mocha and Jasmine: read from the records of the IDE's reporter (`jsrecords`).
+    /// `node --test`, Mocha, Jasmine and Playwright: read from the records of the IDE's reporter (`jsrecords`).
     NodeTest,
     Mocha,
     Jasmine,
+    Playwright,
+    /// Read from the messages of its `teamcity` reporter (`crate::lang::web::cypress`).
+    Cypress,
+    /// `dart test` and `flutter test`, read from their JSON reporter.
+    Dart,
+    Patrol,
     /// `python -m unittest` / `-m doctest` through the IDE's reporters (`crate::lang::py::python::RecordsParser`).
     Records,
     Ruby,
@@ -460,6 +467,10 @@ static NODE_TEST: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(^|[\s/\\])(node|tsx)(\.exe)?(\s+-\S*)*\s+--test(\s|$)").expect("a valid pattern"));
 static MOCHA: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(^|[\s/\\])_?mocha(\.cmd|\.js)?(\s|$)").expect("a valid pattern"));
+static PLAYWRIGHT: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[\s/\\])playwright(\.cmd|\.js)?\s+test(\s|$)").expect("a valid pattern"));
+static CYPRESS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(^|[\s/\\])cypress(\.cmd)?\s+run(\s|$)").expect("a valid pattern"));
 static JASMINE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(^|[\s/\\])jasmine(\.cmd|\.js)?(\s|$)").expect("a valid pattern"));
 
@@ -484,6 +495,10 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
     if crate::lang::dotnet::dotnettests::is_test_run(config) {
         return Some(Framework::Dotnet);
     }
+    if crate::lang::mobile::flutter::darttests::is_test_run(config) {
+        let patrol = crate::lang::mobile::flutter::darttests::is_patrol(config);
+        return Some(if patrol { Framework::Patrol } else { Framework::Dart });
+    }
     let runner =
         config.extras.test_runner.as_deref().and_then(crate::lang::native::cpptests::CppFramework::from_runner);
     let ctest = std::path::Path::new(&config.command).file_stem().is_some_and(|s| s == "ctest");
@@ -500,6 +515,12 @@ pub fn framework_of(config: &RunConfig) -> Option<Framework> {
     }
     if js_runner == Some("jasmine") || JASMINE.is_match(&cmd) {
         return Some(Framework::Jasmine);
+    }
+    if js_runner == Some("playwright") || PLAYWRIGHT.is_match(&cmd) {
+        return Some(Framework::Playwright);
+    }
+    if js_runner == Some("cypress") || config.kind == "cypress" || CYPRESS.is_match(&cmd) {
+        return Some(Framework::Cypress);
     }
     match config.kind.as_str() {
         "cargo" => return Some(Framework::Cargo),
@@ -557,6 +578,8 @@ pub fn with_reporting(mut config: RunConfig) -> RunConfig {
         Some(Framework::Records) => return crate::lang::py::python::with_reporter(config),
         Some(Framework::Ruby) if config.is_test && !is_rspec(&config) => return ruby_verbose(config),
         Some(Framework::Php) => return crate::lang::php::phptests::with_teamcity(config),
+        Some(Framework::Cypress) => return crate::lang::web::cypress::with_reporter(config),
+        Some(Framework::Dart) => return crate::lang::mobile::flutter::darttests::with_reporter(config),
         _ => {}
     }
     if framework_of(&config) == Some(Framework::Swift) {
@@ -629,6 +652,7 @@ pub fn records_runner(config: &RunConfig) -> Option<jsrecords::Runner> {
         Framework::NodeTest => Some(jsrecords::Runner::NodeTest),
         Framework::Mocha => Some(jsrecords::Runner::Mocha),
         Framework::Jasmine => Some(jsrecords::Runner::Jasmine),
+        Framework::Playwright => Some(jsrecords::Runner::Playwright),
         _ => None,
     }
 }
@@ -673,7 +697,12 @@ pub fn parser_in(config: &RunConfig, dir: Option<PathBuf>) -> Box<dyn LineParser
             Box::new(jsrecords::ReportParser::new(filter))
         }
         Some(Framework::Js) => Box::<JsParser>::default(),
-        Some(Framework::NodeTest | Framework::Mocha | Framework::Jasmine) => Box::<jsrecords::RecordsParser>::default(),
+        Some(Framework::NodeTest | Framework::Mocha | Framework::Jasmine | Framework::Playwright) => {
+            Box::<jsrecords::RecordsParser>::default()
+        }
+        Some(Framework::Cypress) => Box::new(crate::lang::web::cypress::Parser::of(config)),
+        Some(Framework::Dart) => Box::<crate::lang::mobile::flutter::darttests::Parser>::default(),
+        Some(Framework::Patrol) => Box::<crate::lang::mobile::flutter::darttests::PatrolParser>::default(),
         Some(Framework::Records) => Box::<crate::lang::py::python::RecordsParser>::default(),
         Some(Framework::Ruby) => Box::<RubyParser>::default(),
         Some(Framework::Xcode) => Box::new(crate::exec::run::xcresult::Console),
@@ -723,7 +752,7 @@ pub(crate) fn drop_flag(args: &[String], flags: &[&str]) -> Vec<String> {
     out
 }
 
-fn unique(items: impl IntoIterator<Item = String>) -> Vec<String> {
+pub(crate) fn unique(items: impl IntoIterator<Item = String>) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
     for i in items {
         if !out.contains(&i) {
@@ -819,6 +848,9 @@ fn rerun_failed_once(
         Framework::NodeTest => return rerun_node_test(config, &failed),
         Framework::Mocha => mocha_args(config, &failed)?,
         Framework::Jasmine => jasmine_args(config, &failed)?,
+        Framework::Playwright => playwright_args(config, &failed)?,
+        Framework::Cypress => crate::lang::web::cypress::rerun_args(config, &failed)?,
+        Framework::Dart | Framework::Patrol => crate::lang::mobile::flutter::darttests::rerun_args(config, &failed)?,
         Framework::Records => crate::lang::py::python::rerun_args(&config.args, &failed)?,
         Framework::Ruby => ruby_args(config, &failed)?,
         Framework::Xcode => crate::exec::run::xcresult::rerun_args(&config.args, &failed)?,

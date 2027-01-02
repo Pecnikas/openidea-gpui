@@ -170,6 +170,15 @@ fn sql_item(name: &ide_db::names::Name, text: &Rope, range: Range<usize>) -> Com
     }
 }
 
+/// The name of an element that a UI test looks for, or of a variable, with the file that has it.
+fn test_id_item((name, file): &(String, String), text: &Rope, range: Range<usize>) -> CompletionItem {
+    CompletionItem {
+        kind: Some(ide_lsp::types::CompletionKind::Reference),
+        replace_range: Some(ide_core::Range { start: pos_at(text, range.start), end: pos_at(text, range.end) }),
+        ..named_item(name, file, text, range.end)
+    }
+}
+
 /// A method that starts a request, or a name of the script API.
 fn http_item(item: &crate::http::httpedit::Item, text: &Rope, range: Range<usize>) -> CompletionItem {
     use ide_lsp::types::CompletionKind as K;
@@ -761,6 +770,18 @@ impl CompletionProvider for Provider {
             .detach();
             Some((text.clone(), language, likely))
         });
+        // `getByTestId("|")`: only the line is read to see whether the project's files are worth searching.
+        let test_id = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+            let v = v.read(cx);
+            let (start, end) = (text.line_start_offset(pos.line as usize), text.line_end_offset(pos.line as usize));
+            let line = text.slice(start..end).to_string();
+            let (language, at) = (&*v.language, offset - start);
+            // `process.env.|`: a variable of the `.env` files.
+            let env = ide_language::ENV_LANGUAGES.contains(&language)
+                && ide_language::env_name_at(language, &line, at).is_some();
+            let wanted = env || ide_language::test_id_place(language, &line, at).is_some();
+            wanted.then(|| (v.path.clone(), text.clone(), env))
+        });
         let requirements = self
             .view
             .upgrade()
@@ -804,7 +825,8 @@ impl CompletionProvider for Provider {
             let line = line_before(&text, offset);
             let looks_up = line.contains("find") && cataloglookup::applies(&v.path);
             let accesses = line.contains('.') && catalog::is_script(&v.path);
-            if !looks_up && !accesses {
+            // The catalogs of a project on another machine are not here.
+            if !looks_up && !accesses || self.backend.is_remote() {
                 return None;
             }
             let path = v.path.clone();
@@ -848,6 +870,18 @@ impl CompletionProvider for Provider {
                         crate::database::sqlstrings::complete(&host, &w, &language, &rope.to_string(), offset).await
                 {
                     let items = names.iter().map(|n| sql_item(n, &rope, range.clone())).collect();
+                    return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
+                }
+                if let Some((path, rope, env)) = test_id
+                    && let (whole, at) = (rope.to_string(), offset as u32)
+                    && let Ok(Some(found)) = if env {
+                        ide_host::ops::nav::nav_env_names(&host, &w, path, whole, at).await
+                    } else {
+                        ide_host::ops::nav::nav_test_id_names(&host, &w, path, whole, at, id).await
+                    }
+                    && !found.names.is_empty()
+                {
+                    let items = found.names.iter().map(|n| test_id_item(n, &rope, found.replace.clone())).collect();
                     return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
                 }
                 if let Some((path, range)) = requirements

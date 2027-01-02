@@ -458,7 +458,7 @@ fn any_of(names: &[String]) -> String {
 }
 
 /// `args` with `extra` appended, after `--` when `command` runs a `package.json` script (`npm run test -- …`).
-fn append_script_args(command: &str, args: &[String], extra: Vec<String>) -> Vec<String> {
+pub(crate) fn append_script_args(command: &str, args: &[String], extra: Vec<String>) -> Vec<String> {
     let base = std::path::Path::new(command).file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     let script = base == "npm"
         || (base == "pnpm" && args.first().is_none_or(|a| a != "exec"))
@@ -481,6 +481,24 @@ pub(super) fn rerun_node_test(config: &RunConfig, failed: &[&Vec<String>]) -> Op
     // A file named again would run twice: the failed files replace the run's own.
     let kept: Vec<String> = config.args.iter().filter(|a| !files.contains(a)).cloned().collect();
     Some(RunConfig { args: append_script_args(&config.command, &kept, files), env, ..config.clone() })
+}
+
+/// Playwright's `-g` matches the project, file, describe chain, name and tags of a test, joined by spaces. A run with
+/// several projects has the project (`[chromium]`) below the file: the pattern leaves it out.
+pub(super) fn playwright_args(config: &RunConfig, failed: &[&Vec<String>]) -> Option<Vec<String>> {
+    let files = unique(failed.iter().map(|p| p[0].clone()));
+    let project = |n: &String| n.starts_with('[') && n.ends_with(']');
+    let names = failed.iter().map(|p| p[1..].iter().skip_while(|n| project(n)).cloned().collect::<Vec<_>>().join(" "));
+    let names = unique(names.filter(|n| !n.is_empty()));
+    let flags = ["-g", "--grep"];
+    let base: Vec<String> =
+        drop_flag(&config.args, &flags).into_iter().filter(|a| !files.contains(a) && a != "--last-failed").collect();
+    let mut extra = files;
+    // A file that failed as a whole has no test to name.
+    if !names.is_empty() && failed.iter().all(|p| p.len() > 1) {
+        extra.extend(["-g".to_owned(), format!(" (?:{})( @.*)?$", any_of(&names))]);
+    }
+    Some(append_script_args(&config.command, &base, extra))
 }
 
 /// Mocha's `--grep` matches a test's full title: its describe chain and name, space separated.

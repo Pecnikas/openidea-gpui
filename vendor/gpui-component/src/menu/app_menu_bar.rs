@@ -117,6 +117,16 @@ impl AppMenuBar {
     fn has_activated_menu(&self) -> bool {
         self.selected_index.is_some()
     }
+
+    /// Opens the menu at `ix`, as a click on it does.
+    pub fn open(&mut self, ix: usize, window: &mut Window, cx: &mut Context<Self>) {
+        self.set_selected_index(Some(ix), window, cx);
+    }
+
+    /// Whether one of the menus is open.
+    pub fn is_open(&self) -> bool {
+        self.has_activated_menu()
+    }
 }
 
 impl Render for AppMenuBar {

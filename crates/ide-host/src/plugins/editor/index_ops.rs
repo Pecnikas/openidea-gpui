@@ -59,7 +59,7 @@ pub async fn plugin_navigation_files(
         let files = project.index.files_where(|path| indexed.matches(path), usize::MAX);
         // A project window group's members are project scope: their files are
         // in the group's index (the group root holds none of them).
-        let members = crate::project::workspace_member_roots(&project.root);
+        let members = crate::project::workspace_member_roots(&project);
         let in_scope = |p: &PathBuf| p.starts_with(&project.root) || members.iter().any(|m| p.starts_with(m));
         let (files, total) = first_in_scope(files, in_scope, MAX_NAVIGATION_FILES);
         Ok(NavigationFiles {
@@ -118,7 +118,7 @@ pub async fn plugin_navigation_index(
         let project_roots = project.roots();
         // A project window group's members are project scope.
         let mut roots = vec![project.root.clone()];
-        roots.extend(crate::project::workspace_member_roots(&project.root));
+        roots.extend(crate::project::workspace_member_roots(&project));
 
         let mut loaded_docs = Vec::with_capacity(paths.len());
         let mut evict_paths = Vec::new();

@@ -35,6 +35,7 @@ gdshader	gdshader gdshaderinc	-	//	/* */	-	-	-
 gherkin	feature	-	#	-	-	-	-
 gitattributes	-	.gitattributes	#	-	-	-	-
 gleam	gleam	-	//	-	-	gleam: gleam lsp	-
+glsl	glsl vert frag geom comp tesc tese vs.glsl fs.glsl	-	//	/* */	-	glsl_analyzer: glsl_analyzer	-
 go	go	-	//	/* */	-	gopls: gopls	delve: dlv dap --listen 127.0.0.1:${port}
 go.mod	-	go.mod	//	-	-	gopls: gopls	-
 go.sum	-	go.sum go.work.sum	-	-	-	-	-
@@ -44,6 +45,7 @@ gohtml	gohtml html.gotmpl htm.gotmpl	-	-	{{/* */}}	OpenTag CloseTag SelfClosingT
 gotmpl	gotmpl tmpl	-	-	{{/* */}}	-	gopls: gopls	-
 graphql	graphql graphqls gql	-	#	-	-	graphql-lsp: graphql-lsp server -m stream; biome: biome lsp-proxy	-
 groovy	groovy gradle gvy gy gsh	Jenkinsfile	//	/* */	-	groovy-language-server: groovy-language-server	-
+handlebars	hbs handlebars mustache	-	-	{{!-- --}}	OpenTag CloseTag SelfClosingTag	-	-
 haskell	hs hs-boot hsig	-	--	{- -}	-	haskell-language-server: haskell-language-server-wrapper --lsp	-
 hcl	hcl nomad pkr.hcl	-	#	/* */	-	-	-
 helm-template	-	-	#	{{/* */}}	-	helm-ls: helm_ls serve	-
@@ -57,9 +59,9 @@ java	java	-	//	/* */	TypeArguments TypeParameters	jdtls: jdtls; kmp-lsp: kmp-lsp
 javascript	js mjs cjs	-	//	/* */	-	vtsls: vtsls --stdio; typescript-language-server: typescript-language-server --stdio; oxlint: oxlint --lsp; eslint: vscode-eslint-language-server --stdio; biome: biome lsp-proxy; tailwindcss-language-server: tailwindcss-language-server --stdio	js-debug: js-debug-adapter ${port} 127.0.0.1
 javascriptreact	jsx	-	//	/* */	JSXOpenTag JSXCloseTag JSXSelfClosingTag JSXFragmentTag	vtsls: vtsls --stdio; typescript-language-server: typescript-language-server --stdio; oxlint: oxlint --lsp; eslint: vscode-eslint-language-server --stdio; biome: biome lsp-proxy; tailwindcss-language-server: tailwindcss-language-server --stdio	js-debug: js-debug-adapter ${port} 127.0.0.1
 jinja	jinja jinja2 j2	-	-	{# #}	-	-	-
-jinja-html	html.jinja htm.jinja html.jinja2 htm.jinja2 html.j2 htm.j2	-	-	{# #}	OpenTag CloseTag SelfClosingTag	vscode-html-language-server: vscode-html-language-server --stdio; tailwindcss-language-server: tailwindcss-language-server --stdio	-
-json	json geojson topojson webmanifest har avsc json.map uproject uplugin xcstrings	.prettierrc .watchmanconfig composer.lock .arcconfig	//	/* */	-	vscode-json-language-server: vscode-json-language-server --stdio; biome: biome lsp-proxy; phoxite: phoxite-lsp	-
-jsonc	jsonc code-workspace code-snippets asmdef asmref	tsconfig.json jsconfig.json tsconfig.*.json jsconfig.*.json .eslintrc .eslintrc.json .jshintrc .babelrc .swcrc devcontainer.json .devcontainer.json launch.json tasks.json settings.json extensions.json keybindings.json tslint.json api-extractor.json typedoc.json deno.json biome.json turbo.json language-configuration.json	//	/* */	-	vscode-json-language-server: vscode-json-language-server --stdio; biome: biome lsp-proxy	-
+jinja-html	html.jinja htm.jinja html.jinja2 htm.jinja2 html.j2 htm.j2 njk	-	-	{# #}	OpenTag CloseTag SelfClosingTag	vscode-html-language-server: vscode-html-language-server --stdio; tailwindcss-language-server: tailwindcss-language-server --stdio	-
+json	json geojson topojson webmanifest har avsc json.map uproject uplugin xcstrings arb	.prettierrc .watchmanconfig composer.lock .arcconfig	//	/* */	-	vscode-json-language-server: vscode-json-language-server --stdio; biome: biome lsp-proxy; phoxite: phoxite-lsp	-
+jsonc	jsonc code-workspace code-snippets asmdef asmref	tsconfig.json jsconfig.json tsconfig.*.json jsconfig.*.json .eslintrc .eslintrc.json .jshintrc .babelrc .swcrc devcontainer.json .devcontainer.json launch.json tasks.json settings.json extensions.json keybindings.json tslint.json api-extractor.json typedoc.json deno.json biome.json turbo.json language-configuration.json bun.lock	//	/* */	-	vscode-json-language-server: vscode-json-language-server --stdio; biome: biome lsp-proxy	-
 jsonl	jsonl ndjson ldjson jsonlines geojsonl	-	-	-	-	-	-
 jsp	jsp jspx jspf jsph tag tagf tagx	-	-	<%-- --%>	-	openidea-jsp-lsp: openidea-jsp-lsp --stdio	-
 julia	jl	-	#	#= =#	-	julia-languageserver: julia --startup-file=no --history-file=no --quiet -e using LanguageServer; runserver()	-
@@ -67,11 +69,13 @@ just	just	justfile Justfile JUSTFILE .justfile	#	-	-	-	-
 kotlin	kt kts	-	//	/* */	-	kotlin-lsp: kotlin-lsp --stdio; kotlin-language-server: kotlin-language-server; kmp-lsp: kmp-lsp	kotlin-debug-adapter: kotlin-debug-adapter
 latex	tex ltx sty cls dtx ins bbx cbx	-	%	-	-	texlab: texlab	-
 less	less	-	//	/* */	-	vscode-css-language-server: vscode-css-language-server --stdio; stylelint: stylelint-language-server --stdio	-
+liquid	liquid	-	-	{% comment %} {% endcomment %}	OpenTag CloseTag SelfClosingTag	-	-
 log	log	-	-	-	-	-	-
 lua	lua luau rockspec	.luacheckrc	--	--[[ ]]	-	lua-language-server: lua-language-server	-
 makefile	mk mak make	Makefile makefile GNUmakefile BSDmakefile Makefile.am Makefile.in Kbuild	#	-	-	-	-
 markdown	md markdown mdown mkd mkdn mdwn ronn workbook	-	-	<!-- -->	-	marksman: marksman server; markdown-oxide: markdown-oxide	-
 mdx	mdx	-	-	{/* */}	-	mdx-language-server: mdx-language-server --stdio	-
+metal	metal	-	//	/* */	-	-	-
 nginx	nginx nginxconf	nginx.conf nginx.*.conf nginx-*.conf *.nginx.conf nginx.conf.template default.conf.template fastcgi_params scgi_params uwsgi_params proxy_params	#	-	-	-	-
 nix	nix	-	#	/* */	-	nil: nil; nixd: nixd	-
 objective-c	m	-	//	/* */	-	sourcekit-lsp: sourcekit-lsp; clangd: clangd --background-index	lldb-dap: lldb-dap
@@ -99,6 +103,7 @@ shaderlab	shader	-	//	/* */	-	-	-
 shellscript	sh bash zsh ksh ash dash bats command	.bashrc .bash_profile .bash_login .bash_logout .bash_aliases .profile .zshrc .zshenv .zprofile .zlogin .zlogout .kshrc PKGBUILD APKBUILD .envrc	#	-	-	bash-language-server: bash-language-server start; shuck: shuck server	bash-debug: bash-debug-adapter
 slint	slint	-	//	/* */	-	slint-lsp: slint-lsp	-
 sql	sql ddl dml psql pgsql mysql	-	--	/* */	-	sqls: sqls	-
+starlark	bzl bazel star starlark	BUILD WORKSPACE Tiltfile	#	-	-	starpls: starpls server	-
 strings	strings	-	//	/* */	-	-	-
 svelte	svelte	-	-	<!-- -->	OpenTag CloseTag SelfClosingTag	svelte-language-server: svelteserver --stdio; oxlint: oxlint --lsp; eslint: vscode-eslint-language-server --stdio; tailwindcss-language-server: tailwindcss-language-server --stdio	js-debug: js-debug-adapter ${port} 127.0.0.1
 swift	swift swiftinterface	-	//	/* */	-	sourcekit-lsp: sourcekit-lsp	lldb-dap: lldb-dap
@@ -125,5 +130,5 @@ vue	vue	-	-	<!-- -->	OpenTag CloseTag SelfClosingTag	vue-language-server: vue-la
 wgsl	wgsl wesl	-	//	/* */	-	wgsl-analyzer: wgsl-analyzer	-
 xcconfig	xcconfig	-	//	-	-	-	-
 xml	xml xsd xsl xslt svg plist entitlements xcprivacy csproj fsproj vbproj esproj sqlproj vcxproj dcproj shproj proj slnx props targets nuspec xaml resx wsdl fxml iml jnlp rss atom xliff xlf storyboard xib tld pom	NuGet.Config Directory.Build.targets web.config app.config	-	<!-- -->	OpenTag CloseTag SelfClosingTag	lemminx: lemminx	-
-yaml	yaml yml	.clang-format .clang-tidy .clangd .gemrc pnpm-lock.yaml CITATION.cff	#	-	-	yaml-language-server: yaml-language-server --stdio	-
+yaml	yaml yml	.clang-format .clang-tidy .clangd .gemrc pnpm-lock.yaml pubspec.lock CITATION.cff	#	-	-	yaml-language-server: yaml-language-server --stdio	-
 zig	zig zon	-	//	-	-	zls: zls	codelldb: codelldb --port ${port}

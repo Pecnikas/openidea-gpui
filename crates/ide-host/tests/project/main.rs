@@ -31,4 +31,5 @@ mod terminal_sdks;
 mod trust;
 mod windows_host;
 mod workspace_edits;
+mod workspace_trust;
 mod workspaces;

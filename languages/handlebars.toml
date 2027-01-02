@@ -1,0 +1,11 @@
+id = "handlebars"
+name = "Handlebars"
+extensions = ["hbs", "handlebars", "mustache"]
+block-comment = ["{{!--", "--}}"]
+indent = { tab-size = 2, insert-spaces = true }
+ui-mode = "HTML"
+tree-sitter = "html"
+
+# Rainbow brackets › angle: the markup's tags.
+[rainbow-brackets]
+tags = ["OpenTag", "CloseTag", "SelfClosingTag"]
