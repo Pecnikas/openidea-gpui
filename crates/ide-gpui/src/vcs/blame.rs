@@ -22,6 +22,7 @@ use std::time::Duration;
 actions!(blame, [ToggleAnnotate]);
 
 pub const DEBOUNCE: Duration = Duration::from_millis(300);
+/// Both at the default interface size.
 const STRIP_WIDTH: f32 = 176.;
 const DATE_WIDTH: f32 = 76.;
 const MAX_TEXT: usize = 8_000_000;
@@ -618,7 +619,14 @@ impl Blame {
                         .text_size(metrics::fs_small())
                         .text_color(p.fg_secondary)
                         .cursor_pointer()
-                        .child(div().w(px(DATE_WIDTH)).flex_none().child(date(line.time_ms)))
+                        .child(
+                            div()
+                                .debug_selector(move || format!("blame-date-{row}"))
+                                .w(metrics::column(DATE_WIDTH))
+                                .flex_none()
+                                .whitespace_nowrap()
+                                .child(date(line.time_ms)),
+                        )
                         .child(div().flex_1().truncate().child(short_author(&line.author)))
                         .on_mouse_down(MouseButton::Left, {
                             let entity = entity.clone();
@@ -637,7 +645,7 @@ impl Blame {
                 .id("blame-strip")
                 .relative()
                 .flex_none()
-                .w(px(STRIP_WIDTH))
+                .w(metrics::column(STRIP_WIDTH))
                 .h_full()
                 .overflow_hidden()
                 .bg(p.island)
