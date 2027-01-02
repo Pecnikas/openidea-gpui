@@ -163,7 +163,7 @@ fn generated_classes_name_the_table_and_its_columns() {
 fn only_migrations_and_build_files_drop_the_index() {
     let root = PathBuf::from("/p/jooq-cache-test");
     let cached = |path: &str| {
-        CACHE.lock().unwrap().insert(root.clone(), Arc::default());
+        CACHE.lock().unwrap().insert(root.clone(), Default::default());
         files_changed(&root, &[PathBuf::from(path)]);
         CACHE.lock().unwrap().contains_key(&root)
     };
@@ -171,4 +171,43 @@ fn only_migrations_and_build_files_drop_the_index() {
     assert!(!cached("/p/jooq-cache-test/db/migration/V1__a.sql"));
     assert!(!cached("/p/jooq-cache-test/build.gradle.kts"));
     assert!(!cached("/p/jooq-cache-test/db"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_sync_of_the_build_moves_migrations_to_their_module() {
+    let temp = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(temp.path()).unwrap();
+    let root = base.join("project");
+    let write = |name: &str, text: &str| {
+        let path = root.join(name);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    write("settings.gradle.kts", "include(\":orders\")\n");
+    write("build.gradle.kts", "");
+    // The subproject has no build script: only Gradle tells that it is one.
+    write("orders/src/main/resources/db/migration/V1__a.sql", "create table orders (id int);");
+    let added = "alter table orders add column note text;";
+    let migration = write("orders/src/main/resources/db/migration/V2__b.sql", added);
+    write(
+        "orders/src/main/kotlin/com/example/db/tables/Orders.kt",
+        "open class Orders : TableImpl<R>() {\n    val ID: TableField<R, Int?> = createField(DSL.name(\"id\"), \
+         SQLDataType.INTEGER, this, \"\")\n    constructor(): this(DSL.name(\"orders\"), null)\n}\n",
+    );
+    let host =
+        Host::new(crate::HostConfig { local_data_dir: base.join("local"), ..crate::HostConfig::for_test(&base) });
+    let project = host.open_project("main", &root).unwrap();
+    let stale = || async {
+        let found = jooq_stale(&host, "main", migration.clone().into()).await.unwrap();
+        found.into_iter().map(|d| (d.table, d.column)).collect::<Vec<_>>()
+    };
+    assert_eq!(stale().await, [], "the migrations are taken for those of the root project");
+
+    let projects = serde_json::json!([{"path": ":", "dir": root}, {"path": ":orders", "dir": root.join("orders")}]);
+    let sync = serde_json::json!({"hash": "", "at_ms": 1.0, "error": null, "tasks": [], "projects": projects});
+    std::fs::create_dir_all(project.build_cache_dir()).unwrap();
+    std::fs::write(project.build_cache_dir().join("gradle.json"), sync.to_string()).unwrap();
+    assert_eq!(stale().await, [("orders".to_owned(), Some("note".to_owned()))]);
+    host.close_project("main");
 }

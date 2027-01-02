@@ -71,7 +71,28 @@ struct Migrations {
 /// The migrations of each module.
 type Index = BTreeMap<PathBuf, Migrations>;
 
-type Cache = Mutex<HashMap<PathBuf, Arc<Index>>>;
+/// What decides which files are read and which module each belongs to, besides the files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Layout {
+    /// The folders of the project, each with what is excluded in it.
+    roots: Vec<(PathBuf, Vec<String>)>,
+    /// The folders of the projects the build reported.
+    modules: Vec<PathBuf>,
+}
+
+impl Layout {
+    fn of(project: &Project, modules: Vec<PathBuf>) -> Self {
+        let roots = std::iter::once(project.root.clone()).chain(project.content_roots());
+        Self { roots: roots.map(|r| (r.clone(), project.search_excludes_in(&r))).collect(), modules }
+    }
+
+    fn read(&self, unsaved: &HashMap<PathBuf, String>) -> Index {
+        read_index(&self.roots, &self.modules, unsaved)
+    }
+}
+
+/// By the folder of the project: its migrations, and the layout they were read with.
+type Cache = Mutex<HashMap<PathBuf, (Layout, Arc<Index>)>>;
 static CACHE: LazyLock<Cache> = LazyLock::new(Default::default);
 /// Bumped on every invalidation, so a scan that raced with a file change is not stored.
 static EPOCH: AtomicUsize = AtomicUsize::new(0);
@@ -496,26 +517,25 @@ fn resolve(reference: &JooqReference, sources: &[PathBuf]) -> (Vec<Query>, Vec<P
     }
 }
 
-fn read_project(project: &Project, modules: &[PathBuf], unsaved: &HashMap<PathBuf, String>) -> Index {
-    let roots = std::iter::once(project.root.clone()).chain(project.content_roots());
-    let roots: Vec<_> = roots.map(|r| (r.clone(), project.search_excludes_in(&r))).collect();
-    read_index(&roots, modules, unsaved)
-}
-
 /// The migrations as they are saved.
 async fn index(host: &Host, project: Arc<Project>, modules: Vec<PathBuf>) -> IdeResult<Arc<Index>> {
-    let root = project.root.clone();
-    if let Some(found) = CACHE.lock().ok().and_then(|c| c.get(&root).cloned()) {
-        return Ok(found);
-    }
-    let epoch = EPOCH.load(atomic::Ordering::SeqCst);
-    let found = host.blocking(move || Ok(Arc::new(read_project(&project, &modules, &HashMap::new())))).await?;
-    if let Ok(mut cache) = CACHE.lock()
-        && EPOCH.load(atomic::Ordering::SeqCst) == epoch
-    {
-        cache.insert(root, found.clone());
-    }
-    Ok(found)
+    host.blocking(move || {
+        let epoch = EPOCH.load(atomic::Ordering::SeqCst);
+        let layout = Layout::of(&project, modules);
+        // A sync of the build moves migrations to other modules without a change of a file.
+        let known = CACHE.lock().ok().and_then(|c| c.get(&project.root).filter(|(of, _)| *of == layout).cloned());
+        if let Some((_, found)) = known {
+            return Ok(found);
+        }
+        let found = Arc::new(layout.read(&HashMap::new()));
+        if let Ok(mut cache) = CACHE.lock()
+            && EPOCH.load(atomic::Ordering::SeqCst) == epoch
+        {
+            cache.insert(project.root.clone(), (layout, found.clone()));
+        }
+        Ok(found)
+    })
+    .await
 }
 
 /// The projects the Gradle builds reported when they were read last.
@@ -593,7 +613,7 @@ pub async fn jooq_migrations(
         index(host, found.project, found.modules).await?
     } else {
         // Not kept: the next key typed changes it.
-        host.blocking(move || Ok(Arc::new(read_project(&found.project, &found.modules, &unsaved)))).await?
+        host.blocking(move || Ok(Arc::new(Layout::of(&found.project, found.modules).read(&unsaved)))).await?
     };
     host.blocking(move || Ok(find(&index, &found.near, &found.queries))).await
 }
