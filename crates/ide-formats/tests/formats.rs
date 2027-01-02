@@ -1,6 +1,7 @@
 //! Checks, completion and hover on small documents. `|` stands for the caret.
 
 use ide_formats::schema::Schema;
+use ide_formats::value::{Data, Node};
 use ide_formats::{Context, File, Format, Item, Pick, Problem, Severity, Span, format};
 use serde_json::{Value, json};
 use std::path::Path;
@@ -297,6 +298,44 @@ fn a_few_lines_of_aliases_do_not_fill_the_memory() {
         text.push_str(&format!("a{i}: &a{i} [{}]\n", vec![format!("*a{}", i - 1); 9].join(", ")));
     }
     assert_eq!(messages(Format::Yaml, &text), ["Unused anchor."]);
+}
+
+/// The bytes of the strings and keys of a document.
+fn yaml_bytes(node: &Node) -> usize {
+    match &node.data {
+        Data::String(text) => text.len(),
+        Data::Array(items) => items.iter().map(yaml_bytes).sum(),
+        Data::Object(entries) => entries.iter().map(|e| e.key.len() + yaml_bytes(&e.value)).sum(),
+        _ => 0,
+    }
+}
+
+#[test]
+fn a_long_value_with_many_aliases_does_not_fill_the_memory() {
+    const MOST: usize = 5 << 20;
+    let long = "x".repeat(16 << 10);
+    let aliases = vec!["*a"; 1024].join(", ");
+    let documents = |text: &str| ide_formats::yaml::parse(text).0;
+    for anchored in [long.clone(), format!("{{? {long} : 1}}"), format!("[[{long}]]")] {
+        let text = format!("- &a {anchored}\n- [{aliases}]\n");
+        let found = documents(&text);
+        let Data::Array(items) = &found[0].data else { panic!("{:?}", found[0].data) };
+        let Data::Array(copies) = &items[1].data else { panic!("{:?}", items[1].data) };
+        assert_eq!(copies.len(), 1024);
+        // The first ones are whole.
+        assert_eq!(yaml_bytes(&copies[0]), yaml_bytes(&items[0]));
+        assert!(yaml_bytes(&found[0]) < MOST, "{}", yaml_bytes(&found[0]));
+        // The documents of a file share the limit, also those after a mistake.
+        for text in [format!("---\n{text}").repeat(4), format!("---\n{text}---\na: ]\n").repeat(4)] {
+            assert!(documents(&text).iter().map(yaml_bytes).sum::<usize>() < MOST);
+        }
+    }
+    // Each of these is in all before it, and would be kept with its own copy of the value.
+    let open: String = (0..100).map(|i| format!("&a{i} [")).collect();
+    let text = format!("- {open}&a {}{}\n- *a\n- *a0\n", long.repeat(8), "]".repeat(100));
+    let Data::Array(items) = documents(&text).remove(0).data else { panic!() };
+    assert!(matches!(items[1].data, Data::String(_)));
+    assert!(matches!(items[2].data, Data::Missing));
 }
 
 #[test]
