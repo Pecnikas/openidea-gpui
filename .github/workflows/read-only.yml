@@ -1,0 +1,29 @@
+name: Compiler cache modes
+on:
+  push:
+    branches: [check/cache-read-only]
+permissions:
+  contents: read
+env:
+  CARGO_INCREMENTAL: 0
+  CARGO_PROFILE_DEV_DEBUG: 0
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      max-parallel: 1
+      matrix:
+        # Nothing is written by the first, so the second has no hit; the third finds what the second wrote.
+        include: [{n: 1, save: "false"}, {n: 2, save: "true"}, {n: 3, save: "false"}]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: read-only-check
+          save-cache: ${{ matrix.save }}
+          compiler-cache: "true"
+      - run: cargo build --locked -p ide-core 2>&1 | tail -1
+      - run: '"$RUNNER_TEMP/sccache/sccache" --show-stats | grep -E "hits  |misses  |mode|write"'
