@@ -246,9 +246,10 @@ impl LspManager {
         timeout: Duration,
         read: impl FnOnce(Value) -> Result<R, RpcError>,
     ) -> IdeResult<R> {
-        // ImplementationParams accepts an optional client work-done token. Servers
-        // may report on it even when implementationProvider is advertised as `true`.
-        let progress = (method == "textDocument/implementation")
+        // Both accept an optional client work-done token. Servers may report on it even when the provider is advertised
+        // as `true`. Without one basedpyright makes a token of its own for every search, which looks like work on the
+        // project: the editor counts the usages again when that ends, and so without end.
+        let progress = matches!(method, "textDocument/implementation" | "textDocument/references")
             .then(|| t.server.track_request_progress(t.run.generation, self.sink(), cancel));
         let cancel = if let Some(progress) = &progress {
             params["workDoneToken"] = json!(progress.wire_token());

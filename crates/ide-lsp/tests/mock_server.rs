@@ -5681,6 +5681,34 @@ async fn goto_each_asks_the_requested_method_per_position() {
     assert_eq!(err.kind, ide_core::error::ErrorKind::Unavailable);
 }
 
+/// basedpyright reports the progress of every search: on the token it is given, else on one of its own. The editor asks
+/// for usages when a server is ready again, so a search must not make it busy.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_search_for_usages_does_not_make_the_server_busy() {
+    let h = harness(&[("mock", incremental_caps())]);
+    let (doc, _) = h.open("a.mk", "x\n");
+    h.wait_status("mock", ServerStatus::Ready).await;
+    let server = h.launcher.state("mock");
+    *server.responder.lock() = Some(Arc::new(|server, requested, params| {
+        if requested != "textDocument/references" {
+            return None;
+        }
+        let token = params.get("workDoneToken").cloned().unwrap_or_else(|| json!("own"));
+        for value in [json!({ "kind": "begin", "title": "Finding references" }), json!({ "kind": "end" })] {
+            server.peer().notify("$/progress", json!({ "token": token, "value": value })).unwrap();
+        }
+        Some(json!([]))
+    }));
+    let before = h.statuses("mock");
+    for _ in 0..2 {
+        let (cancel, at) = (CancellationToken::new(), Pos::new(0, 0));
+        h.mgr.references_streaming(doc, at, true, false, true, cancel, None).await.unwrap();
+    }
+    // What was reported before this answer has been handled.
+    h.mgr.hover(doc, Pos::new(0, 0), Default::default()).await.unwrap();
+    assert_eq!(h.statuses("mock"), before);
+}
+
 #[tokio::test]
 async fn implementation_progress_ends_on_cancel_without_server_end() {
     implementation_progress_ends_with_request(false).await;
