@@ -85,14 +85,68 @@ fn the_title_bar_controls_the_unity_editor(cx: &mut TestAppContext) {
 
     assert!(bar.read_with(&rig.cx, |b, _| b.can_add_package()));
     rig.cx.update(|window, cx| window.dispatch_action(Box::new(ide_gpui::lang::dotnet::unity::AddUnityPackage), cx));
-    let manifest = root.join("Packages/manifest.json");
-    rig.until("the package", |_| std::fs::read_to_string(&manifest).unwrap().contains("\"com.openidea.ide\""));
+    let folder = root.join("Packages/com.openidea.ide");
     let b = bar.clone();
     rig.until("nothing left to add", |cx| b.read_with(cx, |b, _| !b.can_add_package()));
+    assert!(folder.join("package.json").is_file());
 
     drop(editor.stdin.take());
     editor.wait().unwrap();
     rig.until("the Editor to be gone", |cx| bar.read_with(cx, |b, _| !b.connected()));
+}
+
+/// The notification's Undo, and the question before files that somebody changed are replaced.
+#[gpui_kit::test]
+fn the_unity_package_is_taken_back_and_replaced_only_when_asked(cx: &mut TestAppContext) {
+    let mut rig = rig_with(
+        cx,
+        &[
+            ("Assets/Player.cs", b"class Player {}\n"),
+            ("ProjectSettings/ProjectVersion.txt", b"m_EditorVersion: 6000.7.0f1\n"),
+            ("Packages/manifest.json", b"{}\n"),
+        ],
+    );
+    let folder = rig.project().join("Packages/com.openidea.ide");
+    let (bar, overlay) = rig.ws.read_with(&rig.cx, |w, _| (w.unity().clone(), w.overlay().clone()));
+    let b = bar.clone();
+    rig.until("the project", |cx| b.read_with(cx, |b, _| b.is_unity()));
+    assert!(!bar.read_with(&rig.cx, |b, _| b.can_add_package()), "offered in Restricted Mode");
+    rig.trust();
+    let add = |rig: &mut common::Rig| {
+        rig.cx
+            .update(|window, cx| window.dispatch_action(Box::new(ide_gpui::lang::dotnet::unity::AddUnityPackage), cx));
+    };
+    let b = bar.clone();
+    rig.until("the offer", |cx| b.read_with(cx, |b, _| b.can_add_package()));
+    add(&mut rig);
+    let o = overlay.clone();
+    let undo = |cx: &gpui_kit::VisualTestContext| {
+        o.read_with(cx, |o, _| {
+            o.balloons().iter().find(|n| n.actions.iter().any(|(label, _)| *label == "Undo")).map(|n| n.id)
+        })
+    };
+    rig.until("the notification", |cx| undo(cx).is_some());
+    assert!(folder.join("Editor/Discovery.cs").is_file());
+    let id = undo(&rig.cx).unwrap();
+    rig.cx.update(|window, cx| {
+        let action = overlay.update(cx, |o, _| o.take_action(id, 0)).unwrap();
+        action(window, cx);
+    });
+    let b = bar.clone();
+    rig.until("the offer again", |cx| b.read_with(cx, |b, _| b.can_add_package()));
+    assert!(!folder.exists());
+
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("package.json"), r#"{"name":"com.openidea.ide","version":"1.0.0"}"#).unwrap();
+    std::fs::write(folder.join("Mine.cs"), "class Mine {}\n").unwrap();
+    add(&mut rig);
+    let o = overlay.clone();
+    rig.until("the question", |cx| o.read_with(cx, |o, _| o.title().is_some()));
+    assert!(folder.join("Mine.cs").is_file(), "replaced before the answer");
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Replace", window, cx)));
+    let b = bar.clone();
+    rig.until("the update", |cx| b.read_with(cx, |b, _| !b.can_add_package()));
+    assert!(!folder.join("Mine.cs").exists() && folder.join("Editor/Discovery.cs").is_file());
 }
 
 #[gpui_kit::test]

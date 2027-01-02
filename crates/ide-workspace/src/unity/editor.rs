@@ -1,5 +1,5 @@
 //! The connection to the running Unity Editor, through the OpenIDEA package for Unity
-//! (l0ng-ai/openidea-unity, 1.1.0 and later).
+//! (`toolkits/unity/editor`, 1.1.0 and later).
 //!
 //! The package speaks the UDP protocol of Unity's Visual Studio Editor package on a loopback port
 //! derived from the Editor's process id, plus `Step` and `State`. Two Editors can map to the same

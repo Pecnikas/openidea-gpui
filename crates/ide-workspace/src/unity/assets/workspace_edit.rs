@@ -25,7 +25,7 @@ pub(crate) fn validate_workspace_edit_paths(edit: &WorkspaceEdit) -> IdeResult<(
 
 // Transactions snapshot directories recursively. Reject linked descendants
 // before backup, including junctions and children renamed by a later operation.
-fn no_nested_links(path: &Path) -> IdeResult<()> {
+pub(in crate::unity) fn no_nested_links(path: &Path) -> IdeResult<()> {
     let metadata = match fs::symlink_metadata(path) {
         Ok(metadata) => metadata,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),

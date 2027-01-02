@@ -760,7 +760,9 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
         on!(unity, crate::lang::dotnet::unitymodel::ShowUnityProjectModel, |this, _, cx| {
             crate::lang::dotnet::unitymodel::show(this, cx);
         });
-        on!(package, AddUnityPackage, |this, _, cx| this.unity().clone().update(cx, |u, cx| u.add_package(cx)));
+        on!(package, AddUnityPackage, |this, window, cx| {
+            this.unity().clone().update(cx, |u, cx| u.add_package(false, window, cx))
+        });
     }
     on!(project.is_some(), crate::exec::profiler::OpenProfilerSnapshot, |this, window, cx| {
         crate::exec::profiler::pick_snapshot(this, window, cx)

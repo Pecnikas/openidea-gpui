@@ -1,13 +1,14 @@
 //! The running Unity Editor. It is reached from the project host, where Unity runs too.
 use crate::Host;
 use ide_command::command;
+use ide_core::error::ErrorKind;
 use ide_core::event::{UnityEditorState, UnityPipelineState, UnityRecompileResult, UnityTestMode, UnityTestRun};
-use ide_core::{FileEdit, IdeError, IdeResult, RequestId, WorkspaceEdit};
+use ide_core::{IdeError, IdeResult, RequestId, WorkspaceEdit};
 use ide_workspace::unity::{
     self,
     editor::UnityCommand,
     model::{self, UnityProjectModel},
-    package::{self, UnityPackage},
+    package::{self, UnityPackageChange},
 };
 
 /// Follows the Unity Editor while the project is open and trusted. Changes arrive as `IdeEvent::UnityEditor`.
@@ -61,10 +62,12 @@ pub async fn unity_run_tests(
     result
 }
 
-/// Adds the OpenIDEA package to the Unity project's manifest, or raises its version. Unity installs
-/// it when it next has the focus. Returns the status before the edit, or `installed` for a no-op.
+/// Puts the OpenIDEA package into the Unity project as `Packages/com.openidea.ide`, or brings it to this version, and
+/// removes the manifest's line with the address of earlier versions. All of it is one edit, which
+/// `undo_workspace_edit` takes back. Returns what the project had: for `changed`, nothing was done unless `overwrite`
+/// is set.
 #[command(trust = trusted)]
-pub async fn unity_add_package(host: &Host, window: &str) -> IdeResult<UnityPackage> {
+pub async fn unity_add_package(host: &Host, window: &str, overwrite: bool) -> IdeResult<UnityPackageChange> {
     let project = host.project(window)?;
     crate::ops::blocking(move || {
         project.require_trust()?;
@@ -72,9 +75,13 @@ pub async fn unity_add_package(host: &Host, window: &str) -> IdeResult<UnityPack
             return Err(IdeError::invalid("This is not a Unity project"));
         }
         let path = package::manifest_path(&project.root)?;
-        let file = FileEdit::Edit { path: path.clone().into(), edits: Vec::new(), version: None };
-        let mut change = WorkspaceEdit { files: vec![file], ..Default::default() };
-        // Unity can rewrite the file while we compute the insertion point.
+        let plan = || package::plan(&project.root, &project.text_of(&path)?, overwrite);
+        let (before, planned) = plan()?;
+        let Some(planned) = planned else {
+            return Ok(UnityPackageChange { before, edit: None });
+        };
+        let mut change = WorkspaceEdit { files: planned.files.clone(), ..Default::default() };
+        // Unity or Git can write the same files while we look at them.
         project.documents.prepare_workspace_edit(&mut change)?;
         // Workspace edits leave dirty buffers unsaved, but Unity reads the manifest on disk.
         if let Some(doc) = project.documents.by_path(&path)
@@ -82,15 +89,11 @@ pub async fn unity_add_package(host: &Host, window: &str) -> IdeResult<UnityPack
         {
             return Err(IdeError::invalid("Save Packages/manifest.json first, then try again."));
         }
-        let Some((status, edit)) = package::edit(&project.text_of(&path)?)? else {
-            return Ok(UnityPackage::Installed);
-        };
-        if package::is_embedded(&project.root) {
-            return Ok(UnityPackage::Installed);
+        if plan()? != (before, Some(planned.clone())) {
+            return Err(IdeError::new(ErrorKind::OutOfSync, "The package changed meanwhile, try again."));
         }
-        change.files[0] = FileEdit::Edit { path: path.into(), edits: vec![edit], version: None };
-        project.documents.apply_workspace_edit(&change)?;
-        Ok(status)
+        let edit = project.documents.apply_workspace_edit_with(&change, &planned.contents)?;
+        Ok(UnityPackageChange { before, edit })
     })
     .await
 }

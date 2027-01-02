@@ -191,7 +191,7 @@ async fn controls_the_running_editor_and_refreshes_it_after_a_save() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn adds_the_package_to_the_manifest_and_undoes_it() {
     use ide_core::IdeEvent;
-    use ide_workspace::unity::package::UnityPackage;
+    use ide_workspace::unity::package::{UnityPackage, UnityPackageChange};
 
     let temp = tempfile::tempdir().unwrap();
     let base = dunce::canonicalize(temp.path()).unwrap();
@@ -217,58 +217,77 @@ async fn adds_the_package_to_the_manifest_and_undoes_it() {
     let project = host.open_project("main", &root).unwrap();
     host.set_project_trust(&root, true, false).await.unwrap();
     let package = || ops::project::info(&project).unity.unwrap().package;
+    let add = || ops::unity::unity_add_package(&host, "main", false);
+    let folder = root.join("Packages/com.openidea.ide");
 
-    let error = ops::unity::unity_add_package(&host, "main").await.unwrap_err();
+    let error = add().await.unwrap_err();
     assert_eq!(error.message, "The project has no Packages/manifest.json");
     assert!(!manifest.exists());
     std::fs::write(&manifest, "{ \"dependencies\": ").unwrap();
     assert_eq!(package(), UnityPackage::Unreadable);
-    assert!(ops::unity::unity_add_package(&host, "main").await.is_err());
+    assert!(add().await.is_err());
     assert_eq!(read(), "{ \"dependencies\": ");
 
     let before = "{\r\n  \"dependencies\": {\r\n    \"com.unity.ugui\": \"2.0.0\"\r\n  }\r\n}\r\n";
     std::fs::write(&manifest, before).unwrap();
     assert_eq!(package(), UnityPackage::Missing);
     host.set_project_trust(&root, false, false).await.unwrap();
-    assert!(ops::unity::unity_add_package(&host, "main").await.is_err());
+    assert!(add().await.is_err());
     assert_eq!(read(), before);
     host.set_project_trust(&root, true, false).await.unwrap();
 
     // A package can be embedded between the pane reading metadata and the click.
-    let embedded = root.join("Packages/clone");
-    std::fs::create_dir(&embedded).unwrap();
-    std::fs::write(embedded.join("package.json"), r#"{"name":"com.openidea.ide"}"#).unwrap();
-    assert_eq!(ops::unity::unity_add_package(&host, "main").await.unwrap(), UnityPackage::Installed);
-    assert_eq!(read(), before);
+    let clone = root.join("Packages/clone");
+    std::fs::create_dir(&clone).unwrap();
+    std::fs::write(clone.join("package.json"), r#"{"name":"com.openidea.ide"}"#).unwrap();
+    let nothing = |before| UnityPackageChange { before, edit: None };
+    assert_eq!(add().await.unwrap(), nothing(UnityPackage::Installed));
     assert_eq!(*applied.lock().unwrap(), None);
-    std::fs::remove_file(embedded.join("package.json")).unwrap();
+    std::fs::remove_dir_all(&clone).unwrap();
 
     std::fs::remove_file(root.join("ProjectSettings/ProjectVersion.txt")).unwrap();
-    assert!(ops::unity::unity_add_package(&host, "main").await.is_err());
-    assert_eq!(read(), before);
+    assert!(add().await.is_err());
+    assert!(!folder.exists());
     std::fs::write(root.join("ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.7.0f1\n").unwrap();
-    assert_eq!(ops::unity::unity_add_package(&host, "main").await.unwrap(), UnityPackage::Missing);
-    let json: serde_json::Value = serde_json::from_str(&read()).unwrap();
-    let url = json["dependencies"]["com.openidea.ide"].as_str().unwrap().to_owned();
-    assert!(url.starts_with("https://github.com/") && url.ends_with("/openidea-unity.git#stable"), "{url}");
-    let added = before.replace("    \"com.unity", &format!("    \"com.openidea.ide\": \"{url}\",\r\n    \"com.unity"));
-    assert_eq!(read(), added);
-    assert_eq!(package(), UnityPackage::Installed);
 
-    let id = applied.lock().unwrap().take().unwrap();
-    assert_eq!(ops::unity::unity_add_package(&host, "main").await.unwrap(), UnityPackage::Installed);
-    assert_eq!(read(), added);
-    assert_eq!(*applied.lock().unwrap(), None);
-    ops::lsp::undo_workspace_edit(&host, "main", id).await.unwrap();
+    let change = add().await.unwrap();
+    assert_eq!(change.before, UnityPackage::Missing);
+    assert_eq!(applied.lock().unwrap().take(), change.edit);
     assert_eq!(read(), before);
+    assert!(folder.join("package.json").is_file() && folder.join("Editor/Discovery.cs.meta").is_file());
+    assert_eq!(package(), UnityPackage::Installed);
+    assert_eq!(add().await.unwrap(), nothing(UnityPackage::Installed));
+    assert_eq!(*applied.lock().unwrap(), None);
+    ops::lsp::undo_workspace_edit(&host, "main", change.edit.unwrap()).await.unwrap();
+    assert_eq!(read(), before);
+    assert!(!folder.exists());
 
-    let older = added.replace("#stable", "#v1.0.0");
-    std::fs::write(&manifest, &older).unwrap();
-    assert_eq!(ops::unity::unity_add_package(&host, "main").await.unwrap(), UnityPackage::Outdated);
-    assert_eq!(read(), added);
-    let id = applied.lock().unwrap().take().unwrap();
-    ops::lsp::undo_workspace_edit(&host, "main", id).await.unwrap();
-    assert_eq!(read(), older);
+    // The line with the address of earlier versions goes, the folder comes.
+    let address = format!("https://github.com/{}/openidea-unity.git#stable", "l0ng-ai");
+    let line = format!("    \"com.openidea.ide\": \"{address}\",\r\n    \"com.unity");
+    let downloaded = before.replace("    \"com.unity", &line);
+    std::fs::write(&manifest, &downloaded).unwrap();
+    assert_eq!(package(), UnityPackage::Downloaded);
+    let change = add().await.unwrap();
+    assert_eq!(change.before, UnityPackage::Downloaded);
+    assert_eq!(read(), before);
+    assert!(folder.is_dir());
+    ops::lsp::undo_workspace_edit(&host, "main", change.edit.unwrap()).await.unwrap();
+    assert_eq!(read(), downloaded);
+    assert!(!folder.exists());
+
+    // An older copy without the IDE's record of its files is replaced only when asked to.
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("package.json"), r#"{"name":"com.openidea.ide","version":"1.0.0"}"#).unwrap();
+    std::fs::write(folder.join("Mine.cs"), "class Mine {}").unwrap();
+    assert_eq!(add().await.unwrap(), nothing(UnityPackage::Changed));
+    assert_eq!(read(), downloaded);
+    let change = ops::unity::unity_add_package(&host, "main", true).await.unwrap();
+    assert_eq!(change.before, UnityPackage::Changed);
+    assert!(!folder.join("Mine.cs").exists());
+    assert_eq!(package(), UnityPackage::Installed);
+    ops::lsp::undo_workspace_edit(&host, "main", change.edit.unwrap()).await.unwrap();
+    assert_eq!(std::fs::read_to_string(folder.join("Mine.cs")).unwrap(), "class Mine {}");
     host.close_project("main");
 }
 
@@ -284,9 +303,10 @@ async fn adds_the_package_only_after_saving_the_manifest() {
     }
     std::fs::write(root.join("ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.7.0f1\n").unwrap();
     let manifest = root.join("Packages/manifest.json");
-    let saved = r#"{"dependencies":{"com.unity.ugui":"1.0.0"}}"#;
+    let address = format!("https://github.com/{}/openidea-unity.git#stable", "l0ng-ai");
+    let saved = format!(r#"{{"dependencies":{{"com.openidea.ide":"{address}","com.unity.ugui":"1.0.0"}}}}"#);
     let draft = saved.replace("1.0.0", "2.0.0");
-    std::fs::write(&manifest, saved).unwrap();
+    std::fs::write(&manifest, &saved).unwrap();
     let host = Host::new(common::host_config(&base));
     let project = host.open_project("main", &root).unwrap();
     host.set_project_trust(&root, true, false).await.unwrap();
@@ -294,21 +314,21 @@ async fn adds_the_package_only_after_saving_the_manifest() {
     let doc = docs.open(&manifest).unwrap().id;
     docs.replace_all(doc, &draft).unwrap();
 
-    let result = ops::unity::unity_add_package(&host, "main").await;
+    let result = ops::unity::unity_add_package(&host, "main", false).await;
     assert_eq!(std::fs::read_to_string(&manifest).unwrap(), saved);
     assert_eq!(docs.text_of(&manifest).as_deref(), Some(draft.as_str()));
     assert!(docs.is_dirty(doc).unwrap());
     assert_eq!(result.unwrap_err().message, "Save Packages/manifest.json first, then try again.");
 
     docs.save(doc).unwrap();
-    assert_eq!(ops::unity::unity_add_package(&host, "main").await.unwrap(), UnityPackage::Missing);
+    let change = ops::unity::unity_add_package(&host, "main", false).await.unwrap();
+    assert_eq!(change.before, UnityPackage::Downloaded);
     let after = std::fs::read_to_string(&manifest).unwrap();
     assert_eq!(docs.text_of(&manifest).as_deref(), Some(after.as_str()));
     assert!(!docs.is_dirty(doc).unwrap());
     let json: serde_json::Value = serde_json::from_str(&after).unwrap();
     assert_eq!(json["dependencies"]["com.unity.ugui"], "2.0.0");
-    let url = json["dependencies"]["com.openidea.ide"].as_str().unwrap();
-    assert!(url.ends_with("/openidea-unity.git#stable"), "{url}");
+    assert!(json["dependencies"].get("com.openidea.ide").is_none());
     docs.close(doc);
     host.close_project("main");
 }

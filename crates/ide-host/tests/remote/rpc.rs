@@ -505,6 +505,38 @@ async fn local_deployment_runs_on_the_project_host() {
     invoke(&peer, "close_project", json!({})).await.unwrap();
 }
 
+/// The IDE's Unity package goes into a project on the other machine, from the server's own copy.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn adds_the_unity_package_through_remote_dispatch() {
+    let tmp = tempfile::tempdir().unwrap();
+    let root = tmp.path().join("Game");
+    for folder in ["Assets", "ProjectSettings", "Packages"] {
+        std::fs::create_dir_all(root.join(folder)).unwrap();
+    }
+    std::fs::write(root.join("ProjectSettings/ProjectVersion.txt"), "m_EditorVersion: 6000.7.0f1\n").unwrap();
+    std::fs::write(root.join("Packages/manifest.json"), "{}\n").unwrap();
+    let peer_slot = Arc::new(OnceLock::new());
+    let host = Arc::new(Host::new(common::host_config(&tmp.path().join("server"))));
+    let (client_io, server_io) = tokio::io::duplex(1 << 20);
+    let (sr, sw) = tokio::io::split(server_io);
+    tokio::spawn(rpc::serve(host, Dispatcher::standard(), peer_slot, sr, sw));
+    let (cr, cw) = tokio::io::split(client_io);
+    let peer = Peer::connect(cr, cw, Arc::new(Client::default()));
+    let opened = invoke(&peer, "open_project", json!({ "path": root })).await.unwrap();
+    assert_eq!(opened["unity"]["package"], "missing");
+    let folder = root.join("Packages/com.openidea.ide");
+    let add = json!({ "overwrite": false });
+    let error = invoke(&peer, "unity_add_package", add.clone()).await.unwrap_err();
+    assert!(error.message.contains("Restricted Mode"), "{error:?}");
+    assert!(!folder.exists());
+    invoke(&peer, "project_trust_set", json!({ "path": root, "trusted": true, "folder": false })).await.unwrap();
+    let change = invoke(&peer, "unity_add_package", add).await.unwrap();
+    assert_eq!(change["before"], "missing");
+    assert!(folder.join("Editor/Discovery.cs").is_file());
+    invoke(&peer, "undo_workspace_edit", json!({ "id": change["edit"] })).await.unwrap();
+    assert!(!folder.exists());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn properties_conversion_through_remote_dispatch_without_a_remote_host() {
     let tmp = tempfile::tempdir().unwrap();

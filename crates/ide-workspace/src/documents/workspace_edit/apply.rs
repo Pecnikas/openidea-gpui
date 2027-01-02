@@ -8,13 +8,16 @@ use ide_core::{FileEdit, IdeError, IdeResult, WorkspaceEdit};
 use std::fs;
 
 impl Documents {
+    /// `contents` is what the files that `edit` creates hold, in their order; without one a file starts empty.
     pub(super) fn apply_sequence(
         &self,
         edit: &WorkspaceEdit,
+        contents: &[Vec<u8>],
         before_operation: &mut dyn FnMut(usize) -> IdeResult<()>,
         written: &mut Written,
         by_agent: bool,
     ) -> IdeResult<()> {
+        let mut contents = contents.iter();
         for (index, file) in edit.files.iter().enumerate() {
             before_operation(index)?;
             match file {
@@ -68,6 +71,7 @@ impl Documents {
                     result?;
                 }
                 FileEdit::Create { path, overwrite } => {
+                    let bytes = contents.next().map_or(&[][..], Vec::as_slice);
                     if path.exists() {
                         if !overwrite {
                             return Err(IdeError::new(
@@ -82,12 +86,12 @@ impl Documents {
                         if !path.is_file() {
                             return Err(IdeError::invalid("cannot overwrite a directory"));
                         }
-                        ide_vfs::save_text(path, "", "utf-8", false)?;
+                        ide_vfs::save_file(path, bytes)?;
                         if let Some(file) = file_identity(path) {
-                            written.insert(file, blake3::hash(b""));
+                            written.insert(file, blake3::hash(bytes));
                         }
                     } else {
-                        ide_vfs::create_file(path)?;
+                        ide_vfs::create_file_bytes(path, bytes)?;
                     }
                     self.reload_resource_buffers(&[path.to_path_buf()])?;
                 }

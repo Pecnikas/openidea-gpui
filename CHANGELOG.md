@@ -99,6 +99,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 
 ### Changed
 
+- Unity: the OpenIDEA package comes with the IDE, and Unity no longer downloads it. Add or Update OpenIDEA Package puts it into the project as the folder `Packages/com.openidea.ide`, to be committed with the project, and removes the git address that earlier versions added to `Packages/manifest.json`. The package now lists OpenIDEA GPUI among Unity's external script editors.
 - These language servers are off by default, as the IDE does their work: vscode-json-language-server, yaml-language-server, taplo, lemminx, buf, dockerfile-language-server, graphql-lsp, marksman and markdown-oxide. Turn them back on in Settings › Languages & Frameworks › Language Servers. One that your settings already name stays on.
 - Validation against a whole XSD, buf's style rules and warnings about unknown YAML tags need those servers. GraphQL inside TypeScript and other languages needs graphql-lsp.
 - `application.conf`, `reference.conf`, nginx's files and systemd units are no longer INI. Other `.conf` files are told apart by their content; File Types in the settings wins.

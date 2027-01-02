@@ -117,13 +117,19 @@ impl Documents {
     /// [`Self::apply_workspace_edit`] for an agent's edit (the MCP server's tools): undoable the
     /// same way, announced as an agent's (`by_agent`) rather than as a refactoring.
     pub fn apply_agent_workspace_edit(&self, edit: &WorkspaceEdit) -> IdeResult<()> {
-        self.apply_workspace_edit_as(edit, true, true, false, &mut |_| Ok(())).map(drop)
+        self.apply_workspace_edit_as(edit, &[], true, true, false, &mut |_| Ok(())).map(drop)
     }
 
     /// [`Self::apply_workspace_edit`] for a command that says itself what it did: announced
     /// like an agent's edit, so no "Refactoring applied" offer. The id is what undoes it.
     pub fn apply_workspace_edit_quietly(&self, edit: &WorkspaceEdit) -> IdeResult<Option<u32>> {
-        self.apply_workspace_edit_as(edit, true, false, true, &mut |_| Ok(()))
+        self.apply_workspace_edit_as(edit, &[], true, false, true, &mut |_| Ok(()))
+    }
+
+    /// [`Self::apply_workspace_edit_quietly`] for an edit that creates files with `contents`, one for each `Create` in
+    /// their order. They are written byte by byte, whatever encoding and line ends the project gives new files.
+    pub fn apply_workspace_edit_with(&self, edit: &WorkspaceEdit, contents: &[Vec<u8>]) -> IdeResult<Option<u32>> {
+        self.apply_workspace_edit_as(edit, contents, true, false, true, &mut |_| Ok(()))
     }
 
     /// [`Self::apply_workspace_edit`] for an edit a language server sends (`workspace/applyEdit`).
@@ -146,12 +152,13 @@ impl Documents {
         remember: bool,
         before_operation: &mut dyn FnMut(usize) -> IdeResult<()>,
     ) -> IdeResult<()> {
-        self.apply_workspace_edit_as(edit, remember, false, false, before_operation).map(drop)
+        self.apply_workspace_edit_as(edit, &[], remember, false, false, before_operation).map(drop)
     }
 
     fn apply_workspace_edit_as(
         &self,
         edit: &WorkspaceEdit,
+        contents: &[Vec<u8>],
         remember: bool,
         by_agent: bool,
         quiet: bool,
@@ -241,7 +248,7 @@ impl Documents {
             history.next
         });
         self.refactoring.store(id.unwrap_or_default(), Ordering::Relaxed);
-        let applied = self.apply_sequence(&edit, before_operation, &mut record.written, by_agent);
+        let applied = self.apply_sequence(&edit, contents, before_operation, &mut record.written, by_agent);
         // What a failure puts back is no part of it.
         self.refactoring.store(0, Ordering::Relaxed);
         if let Err(error) = applied {

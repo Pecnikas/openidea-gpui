@@ -2,21 +2,22 @@
 //! refreshes the assets and adds the OpenIDEA package the Editor answers through.
 
 use crate::app::locale::{message, text};
-use crate::backend::Backend;
+use crate::backend::{Backend, BackendEvent};
 use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::ctxpop::{self, Row};
 use crate::ui::icons;
-use crate::ui::prompt::{Choice, Level, Prompt};
+use crate::ui::prompt::{Choice, Level, NoticeAction, Prompt};
 use crate::ui::theme::{self, metrics};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::error::ErrorKind;
 use ide_core::event::{UnityEditorState, UnityPipelineState, UnityPlayMode, UnityRecompileResult, UnityTestMode};
-use ide_core::{IdeEvent, RequestId};
+use ide_core::{IdeEvent, IdeResult, RequestId};
 use ide_host::ops;
 use ide_workspace::unity::editor::UnityCommand;
-use ide_workspace::unity::package::UnityPackage;
+use ide_workspace::unity::package::{UnityPackage, UnityPackageChange};
 use std::path::PathBuf;
+use std::rc::Rc;
 
 actions!(unity, [PlayInUnity, PauseInUnity, StepInUnity, RefreshUnityAssets, RecompileUnityScripts, AddUnityPackage]);
 actions!(
@@ -43,6 +44,7 @@ pub struct UnityBar {
     /// The Unity project and whether it is trusted; `None` shows nothing.
     project: Option<(PathBuf, bool)>,
     package: UnityPackage,
+    package_edit: Option<PackageEdit>,
     state: UnityEditorState,
     /// The Editor's com.unity.pipeline service, which recompiles scripts and says what the Editor does.
     pipeline: UnityPipelineState,
@@ -50,6 +52,14 @@ pub struct UnityBar {
     /// The part of a test name the test actions run; empty runs all.
     test_filter: String,
     menu: Option<Point<Pixels>>,
+}
+
+/// The workspace edit that last changed the package, for its Undo.
+struct PackageEdit {
+    id: u32,
+    before: UnityPackage,
+    /// Undo of the notification was chosen and has no answer yet.
+    undoing: bool,
 }
 
 /// Why the controls are off, or `None` while they work.
@@ -62,8 +72,8 @@ fn off(state: UnityEditorState, trusted: bool) -> Option<&'static str> {
         UnityEditorState::Reconnecting => Some("Unity is busy or reloading scripts"),
         UnityEditorState::NotRunning => Some("Open this project in the Unity Editor"),
         UnityEditorState::NotConnected => Some(
-            "Unity does not answer. Install version 1.1.0 or later of the OpenIDEA package and select OpenIDEA as \
-             Unity's external script editor.",
+            "Unity does not answer. Add or update the OpenIDEA package and select OpenIDEA as Unity's external script \
+             editor.",
         ),
     }
 }
@@ -94,6 +104,7 @@ impl UnityBar {
             workspace,
             project: None,
             package,
+            package_edit: None,
             state,
             pipeline: UnityPipelineState::NotConnected,
             recompiling: None,
@@ -107,6 +118,7 @@ impl UnityBar {
         (self.state, self.menu) = (UnityEditorState::NotRunning, None);
         self.stop_recompile();
         self.test_filter.clear();
+        self.package_edit = None;
         self.package = project.as_ref().map_or(UnityPackage::Installed, |p| p.2);
         self.project = project.map(|(root, trusted, _)| (root, trusted));
         self.follow(cx);
@@ -288,7 +300,7 @@ impl UnityBar {
         self.connected() && matches!(self.state, UnityEditorState::Connected { paused: true, .. })
     }
 
-    /// Whether the project can get the package or a newer one; an unreadable manifest says what is wrong when asked.
+    /// Whether the project can get the package or a newer one; one that cannot be read says what is wrong when asked.
     pub fn can_add_package(&self) -> bool {
         self.trusted() && self.package != UnityPackage::Installed
     }
@@ -347,44 +359,113 @@ impl UnityBar {
         .detach();
     }
 
-    /// Adds the OpenIDEA package to the project's manifest, or raises its version.
-    pub fn add_package(&mut self, cx: &mut Context<Self>) {
-        let task =
-            self.backend.call_trusted(cx, |host, w| async move { ops::unity::unity_add_package(&host, &w).await });
+    /// Puts the OpenIDEA package into the project or brings it to this version. A folder that somebody changed is
+    /// replaced only after a question, which then sets `overwrite`.
+    pub fn add_package(&mut self, overwrite: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let task = self
+            .backend
+            .call_trusted(cx, move |host, w| async move { ops::unity::unity_add_package(&host, &w, overwrite).await });
         let root = self.project.as_ref().map(|p| p.0.clone());
-        cx.spawn(async move |this, cx| {
+        cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
-            this.update(cx, |this, cx| {
+            this.update_in(cx, |this, window, cx| {
                 if this.project.as_ref().map(|p| &p.0) != root.as_ref() {
                     return;
                 }
-                let (level, body) = match result {
-                    Ok(before) => {
-                        this.package = UnityPackage::Installed;
-                        cx.notify();
-                        let done = match before {
-                            UnityPackage::Installed => return,
-                            UnityPackage::Outdated => {
-                                "OpenIDEA package updated. Switch to Unity to install the new version."
-                            }
-                            _ => {
-                                "OpenIDEA package added. Switch to Unity to install it. Then select OpenIDEA as the \
-                                 external script editor in Preferences > External Tools and regenerate the project \
-                                 files."
-                            }
-                        };
-                        (Level::Info, text(done).to_string())
-                    }
+                match result {
+                    Ok(change) => this.package_changed(change, window, cx),
                     Err(e) => {
                         let why = text(&e.message).to_string();
-                        (Level::Warning, message("Packages/manifest.json was not changed: {error}", "error", &why))
+                        let body = message("The OpenIDEA package was not added: {error}", "error", &why);
+                        this.tell(Level::Warning, body, cx);
                     }
-                };
-                this.tell(level, body, cx);
+                }
             })
             .ok();
         })
         .detach();
+    }
+
+    fn package_changed(&mut self, change: UnityPackageChange, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(edit) = change.edit else {
+            self.package = change.before;
+            if change.before == UnityPackage::Changed {
+                self.ask_to_replace_package(window, cx);
+            }
+            return cx.notify();
+        };
+        self.package = UnityPackage::Installed;
+        self.package_edit = Some(PackageEdit { id: edit, before: change.before, undoing: false });
+        cx.notify();
+        let done = match change.before {
+            UnityPackage::Outdated | UnityPackage::Changed => {
+                "OpenIDEA package updated. Switch to Unity to load the new version."
+            }
+            UnityPackage::Downloaded => {
+                "The OpenIDEA package is now in the project, in Packages/com.openidea.ide. Unity no longer downloads it."
+            }
+            _ => {
+                "OpenIDEA package added in Packages/com.openidea.ide. Switch to Unity to load it. Then select OpenIDEA \
+                 as the external script editor in Preferences > External Tools and regenerate the project files."
+            }
+        };
+        let (this, workspace) = (cx.weak_entity(), self.workspace.clone());
+        cx.defer(move |cx| {
+            let undo: NoticeAction = Rc::new(move |_, cx| drop(this.update(cx, |this, _| this.undo_package(edit))));
+            let notice = |w: &mut Workspace, cx: &mut Context<Workspace>| {
+                w.overlay().update(cx, |o, cx| o.notify_with(Level::Info, text(done), vec![("Undo", undo)], cx))
+            };
+            workspace.update(cx, notice).ok();
+        });
+    }
+
+    fn ask_to_replace_package(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let (this, workspace) = (cx.weak_entity(), self.workspace.clone());
+        let prompt = Prompt {
+            title: text("Update OpenIDEA Package").to_string(),
+            body: text(
+                "Files in Packages/com.openidea.ide were changed in this project. The update replaces the whole folder.",
+            )
+            .to_string(),
+            input: None,
+            choices: vec![
+                Choice::new("Replace", move |_, window, cx| {
+                    this.update(cx, |this, cx| this.add_package(true, window, cx)).ok();
+                })
+                .primary(),
+                Choice::cancel(),
+            ],
+        };
+        window.defer(cx, move |window, cx| {
+            let overlay = workspace.read_with(cx, |w, _| w.overlay().clone());
+            if let Ok(overlay) = overlay {
+                overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+            }
+        });
+    }
+
+    fn undo_package(&mut self, edit: u32) {
+        let Some(change) = self.package_edit.as_mut().filter(|change| change.id == edit) else { return };
+        change.undoing = true;
+        self.backend.call_ordered(move |host, w| async move {
+            let result = ops::lsp::undo_workspace_edit(&host, &w, edit).await;
+            BackendEvent::Refactored { id: edit, redo: false, file_move: false, result }
+        });
+    }
+
+    /// The change of the package was undone or done again, here or in the editor of one of its files.
+    pub fn refactored(&mut self, id: u32, redo: bool, result: &IdeResult<()>, cx: &mut Context<Self>) {
+        let Some(change) = self.package_edit.as_mut().filter(|change| change.id == id) else { return };
+        let asked = std::mem::take(&mut change.undoing);
+        match result {
+            Ok(()) => {
+                self.package = if redo { UnityPackage::Installed } else { change.before };
+                cx.notify();
+            }
+            // An editor says itself what went wrong with its undo.
+            Err(e) if asked => self.tell(Level::Warning, text(&e.message).to_string(), cx),
+            Err(_) => {}
+        }
     }
 
     fn button(&self, id: &'static str, icon: &str, tip: String, on: bool, pressed: bool, cx: &App) -> Stateful<Div> {
@@ -484,7 +565,7 @@ impl Render for UnityBar {
                             match id {
                                 RECOMPILE => this.recompile(cx),
                                 REFRESH => this.run(&RefreshUnityAssets, cx),
-                                PACKAGE => this.add_package(cx),
+                                PACKAGE => this.add_package(false, window, cx),
                                 _ => {}
                             }
                         });
@@ -565,6 +646,6 @@ mod tests {
         assert_eq!(off(connected, true), None);
         assert!(off(connected, false).unwrap().contains("Restricted Mode"));
         assert!(off(UnityEditorState::NotRunning, true).unwrap().contains("Open this project"));
-        assert!(off(UnityEditorState::NotConnected, true).unwrap().contains("1.1.0"));
+        assert!(off(UnityEditorState::NotConnected, true).unwrap().contains("OpenIDEA package"));
     }
 }

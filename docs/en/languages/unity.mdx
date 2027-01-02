@@ -92,13 +92,17 @@ The IDE notices when Unity writes those files and picks them up without reopenin
 
 With the OpenIDEA package for Unity, the IDE can refresh, play, pause and step the Unity Editor that has the project open.
 
-1. Add the package. **Add or Update OpenIDEA Package**, in the menu of the toolbar's Unity icon and in **Find Action…**, adds one line to `Packages/manifest.json`, which you can undo and should commit with the project, and Unity downloads the package when you switch to its window. Unity needs [Git](https://git-scm.com) on `PATH` for this.
+1. Add the package. **Add or Update OpenIDEA Package**, in the menu of the toolbar's Unity icon and in **Find Action…**, puts it into the project as an [embedded package](https://docs.unity3d.com/Manual/upm-embed.html), the folder `Packages/com.openidea.ide`. The package comes with the IDE: nothing is downloaded, and Unity needs no Git for it. Unity loads it when you switch to its window. **Undo** in the notification takes the whole change back. Commit the folder with the project, so that your colleagues have it too.
 
-   Version 1.1.0 or later is needed; version 1.0.0 cannot be controlled. The same action updates an older version added by its git URL. A package in the project's `Packages` folder, from a `file:` path, a fork or an untagged revision is left as it is. In Restricted Mode, the action is off.
+   The same action, when the project already has the package:
 
-   The line follows the latest release of the package. Unity keeps the commit it installed in `Packages/packages-lock.json`.
+   - A line in `Packages/manifest.json` with the git address that OpenIDEA added before version 0.5.0 is removed, and the folder takes its place. Unity no longer downloads the package.
+   - A folder that is older than the package in your IDE is updated. Files you added there stay. When files of the package were changed in the project, the IDE asks first, and then replaces the whole folder.
+   - A package under another folder name, a Git checkout, a link, a `file:` path or a fork is left as it is. A folder `Packages/com.openidea.ide` that holds something else is never written to.
 
-2. Choose OpenIDEA under **External Script Editor** in Unity's **External Tools** preferences. The package accepts commands only while OpenIDEA is selected.
+   The action also works in a remote window, where it changes the project on the other machine. In Restricted Mode it is off.
+
+2. Choose OpenIDEA GPUI under **External Script Editor** in Unity's **External Tools** preferences. If it is not in the list, choose **Browse** and select the executable `openidea-gpui` (on macOS, `OpenIDEA GPUI.app`). You need no **External Script Editor Args** with the package. The package accepts commands only while OpenIDEA is selected.
 
 The main toolbar of a Unity project shows these controls next to the run widget:
 

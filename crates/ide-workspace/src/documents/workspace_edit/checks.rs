@@ -299,6 +299,7 @@ impl Documents {
         staged
             .apply_sequence(
                 &WorkspaceEdit { files, preconditions: Vec::new() },
+                &[],
                 &mut |_| Ok(()),
                 &mut Written::new(),
                 false,

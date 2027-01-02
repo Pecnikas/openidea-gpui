@@ -2108,6 +2108,9 @@ impl Workspace {
         match event {
             BackendEvent::Ide(IdeEvent::WorkspaceEditApplied { .. }) | BackendEvent::Refactored { .. } => {
                 self.editors.update(cx, |a, cx| a.refactoring_event(event, window, cx));
+                if let BackendEvent::Refactored { id, redo, file_move: false, result } = event {
+                    self.unity.update(cx, |u, cx| u.refactored(*id, *redo, result, cx));
+                }
             }
             BackendEvent::Ide(IdeEvent::ProjectRootsChanged { .. }) => {
                 crate::ui::filecolor::invalidate(&self.backend.window, cx);
