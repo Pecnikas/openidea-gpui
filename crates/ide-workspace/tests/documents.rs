@@ -2663,10 +2663,29 @@ fn save_copy_writes_like_save_and_refuses_a_target_open_elsewhere() {
     let id = f.docs.open_missing(&a, None).unwrap().id;
     f.docs.open_missing(&b, None).unwrap();
     let target = in_root(&f, "out/d.txt");
-    f.docs.save_copy(id, &target, "x\ny\n").unwrap();
+    f.docs.save_copy(id, &target, "x\ny\n", true).unwrap();
     assert_eq!(fs::read(&target).unwrap(), b"x\r\ny\r\n");
-    assert!(f.docs.save_copy(id, &b, "t").is_err());
+    assert!(f.docs.save_copy(id, &b, "t", true).is_err());
     assert!(!b.exists());
+}
+
+#[test]
+fn save_copy_that_may_not_replace_makes_a_new_file_as_a_save_would() {
+    let f = fixture();
+    let mut defaults = (*f.docs.file_defaults()).clone();
+    defaults.line_ending = LineEnding::CrLf;
+    f.docs.set_file_defaults(defaults);
+    encoding_mappings(&f, &[("a.txt", "windows-1252")]);
+    let id = f.docs.open_missing(&in_root(&f, "a.txt"), None).unwrap().id;
+    let target = in_root(&f, "out/d.txt");
+    f.docs.save_copy(id, &target, "é\ny\n", false).unwrap();
+    assert_eq!(fs::read(&target).unwrap(), b"\xe9\r\ny\r\n");
+    let refused = f.docs.save_copy(id, &target, "t", false).unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::AlreadyExists, "{refused}");
+    assert_eq!(fs::read(&target).unwrap(), b"\xe9\r\ny\r\n");
+    let unfit = in_root(&f, "unfit.txt");
+    assert!(f.docs.save_copy(id, &unfit, "\u{4e2d}", false).is_err());
+    assert!(!unfit.exists(), "text that cannot be written leaves no empty file");
 }
 
 #[test]
