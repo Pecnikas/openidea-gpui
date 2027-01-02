@@ -131,7 +131,7 @@ impl Git {
         Fut: Future<Output = IdeResult<String>> + Send + 'static,
     {
         let replace = REPLACING.take().is_some_and(|p| file.as_ref() == Some(&p));
-        if self.busy.is_some() || file.as_ref().is_some_and(|f| f.as_os_str().is_empty()) {
+        if file.as_ref().is_some_and(|f| f.as_os_str().is_empty()) || self.occupied(cx) {
             return;
         }
         let target = file.clone();
@@ -235,7 +235,7 @@ impl Git {
     }
 
     pub fn import_shelf(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let name = path.file_stem().map_or_else(|| "Imported".to_owned(), |n| n.to_string_lossy().into_owned());
