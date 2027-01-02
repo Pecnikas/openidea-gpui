@@ -1034,6 +1034,39 @@ fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestApp
     machine.runtime.shutdown_background();
 }
 
+/// What is kept of the unsaved text of `path`, once it is on this machine's disk.
+fn recovered(rig: &mut Rig, path: &Path) -> ide_gpui::app::recovery::Entry {
+    let folder = rig.dir.path().join("local/data/recovery");
+    let mut kept = None;
+    rig.until_clocked("the recovery file", |_| {
+        let files = std::fs::read_dir(&folder).into_iter().flatten().flatten().map(|f| f.path());
+        kept = files
+            .filter(|f| f.extension().is_some_and(|e| e == "json"))
+            .filter_map(|f| serde_json::from_slice(&std::fs::read(f).ok()?).ok())
+            .find(|entry: &ide_gpui::app::recovery::Entry| entry.path == path);
+        kept.is_some()
+    });
+    kept.unwrap()
+}
+
+/// The two machines of these tests share a disk: what the file is changed to after it was opened stands for the one
+/// this machine has at the same path.
+#[gpui_kit::test]
+fn recovered_text_keeps_the_permissions_the_file_has_on_the_other_machine(cx: &mut TestAppContext) {
+    use std::os::unix::fs::PermissionsExt as _;
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("run.sh", "echo\n")]);
+    let script = folder.join("run.sh");
+    let chmod = |mode| std::fs::set_permissions(&script, std::fs::Permissions::from_mode(mode)).unwrap();
+    chmod(0o755);
+    let view = open(&mut rig, &script);
+    chmod(0o640);
+    type_at_start(&mut rig, &view, "one ");
+    let kept = recovered(&mut rig, &script);
+    assert_eq!(kept.mode, Some(0o755));
+    machine.runtime.shutdown_background();
+}
+
 /// The settings of a project with the deployment servers `one` and `two`, which are folders beside it.
 fn two_servers(default: &str) -> String {
     let server = |id: &str| {
@@ -1409,6 +1442,16 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
     rig.until_clocked("the offer", |cx| !offered(cx).is_empty());
     assert_eq!(offered(&rig.cx), ["Install package requests"]);
     rig.cx.simulate_keystrokes("escape");
+
+    // Unsaved text is kept with the permissions of the file over there.
+    let script = here.join("run.sh");
+    std::fs::write(&script, "echo\n").unwrap();
+    std::fs::set_permissions(&script, std::os::unix::fs::PermissionsExt::from_mode(0o750)).unwrap();
+    let view = open(&mut rig, &folder.join("run.sh"));
+    type_at_start(&mut rig, &view, "one ");
+    let kept = recovered(&mut rig, &folder.join("run.sh"));
+    assert_eq!(kept.mode, Some(0o750));
+    save(&mut rig, &view, &script, "one echo\n");
 
     // A picture of the project is attached as it is over there.
     std::fs::write(here.join("logo.png"), "there").unwrap();

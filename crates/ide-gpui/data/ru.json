@@ -4951,7 +4951,7 @@
   "No documentation is published for {dependency}": "Для {dependency} нет опубликованной документации",
   "No sources are published for {dependency}": "Для {dependency} нет опубликованного исходного кода",
   "VM options": "Параметры VM",
-  "Where Reformat Code wraps Java, and the editor's right margin. 0 uses the General value, which java-analyzer ignores; a width in .editorconfig comes first there.": "Где «Переформатировать код» переносит строки Java, и правая граница в редакторе. 0 — значение из общих настроек, которое java-analyzer не учитывает; ширина из .editorconfig для него важнее.",
+  "Where Reformat Code wraps Java, and the editor's right margin. 0 uses the General value.": "Где «Переформатировать код» переносит строки Java, и правая граница в редакторе. 0 — значение из общих настроек.",
   "Passed to the external tool, e.g. --all-targets -- -W clippy::pedantic": "Передаются внешнему инструменту, например --all-targets -- -W clippy::pedantic",
   "Test runner": "Средство запуска тестов",
   "Runs the tests of the gutter and Rerun Failed Tests. Doctests always run with cargo test.": "Запускает тесты со значков редактора и «Перезапустить упавшие тесты». Тесты документации всегда запускает cargo test.",

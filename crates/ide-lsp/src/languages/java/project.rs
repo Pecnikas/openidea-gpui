@@ -758,6 +758,7 @@ mod tests {
         let root = project.path();
         let manager =
             LspManager::new(root.to_path_buf(), Arc::new(LanguageRegistry::load(None).unwrap()), Arc::new(|_| {}));
+        manager.set_servers_hook(Box::new(|_, servers| crate::jdtls::with_analyzer(servers)));
         assert!(manager.java_served_by_jdtls(root));
         assert!(manager.java_analyzer_binary(root).is_none());
 

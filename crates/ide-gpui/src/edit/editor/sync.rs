@@ -507,6 +507,7 @@ impl DocView {
             BackendEvent::Snapshot { doc, client, result } if *doc == self.doc && *client == self.client => {
                 match &**result {
                     Ok(info) => {
+                        self.mode = info.mode.or(self.mode);
                         let replaces = self.sync.snapshot(&info.text, info.version);
                         self.show(replaces, window, cx);
                     }
@@ -684,6 +685,7 @@ impl DocView {
         cx: &mut Context<Self>,
     ) {
         (self.offline, self.reopening) = (false, false);
+        self.mode = info.mode.or(self.mode);
         self.forget_refactorings(restarted);
         if info.id == self.doc && !restarted {
             self.sync.resync();

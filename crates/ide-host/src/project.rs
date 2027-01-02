@@ -2,6 +2,7 @@
 //! watchers and the per-project services, opened by [`crate::Host::open_project`].
 
 use crate::Host;
+use crate::language::retired_java_server::RetiredJavaServer;
 use ide_core::workflow_settings::VcsMappings;
 use ide_core::{CancellationToken, IdeError, IdeEvent, IdeResult, LanguageId, SharedSink};
 use ide_index::ProjectIndex;
@@ -698,8 +699,13 @@ impl Host {
         {
             let settings = settings.clone();
             let data_dir = self.local_data_dir.clone();
+            let retired = RetiredJavaServer::new(data_dir.clone(), sink.clone());
             lsp.set_servers_hook(Box::new(move |language, defined| {
-                let mut servers = ide_sdk::apply::language_servers(language.as_str(), defined, &settings.effective());
+                let mut effective = settings.effective();
+                if language.as_str() == "java" {
+                    retired.replace(&mut effective);
+                }
+                let mut servers = ide_sdk::apply::language_servers(language.as_str(), defined, &effective);
                 if language.as_str() == "css" && ide_tools::managed_npm_plugin(&data_dir, "css-modules-kit").is_none() {
                     ide_sdk::apply::drop_css_modules_route(&mut servers);
                 }
