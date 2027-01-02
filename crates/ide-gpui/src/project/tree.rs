@@ -1172,8 +1172,10 @@ impl Tree {
         let task = self.backend.call(cx, move |host, w| async move {
             let mut found = Vec::new();
             for path in paths {
-                let (hunks, linked) = crate::edit::paint::decor::changes_of(&host, &w, path.clone()).await;
-                found.push((path, linked.then_some(!hunks.is_empty())));
+                // It fails while the tab of the file closes: then the colour stays until the next time.
+                if let Ok((hunks, linked)) = crate::edit::paint::decor::changes_of(&host, &w, path.clone()).await {
+                    found.push((path, linked.then_some(!hunks.is_empty())));
+                }
             }
             Ok(found)
         });

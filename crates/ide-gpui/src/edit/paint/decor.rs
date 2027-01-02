@@ -1430,10 +1430,14 @@ fn colors_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) 
 }
 
 /// The changed lines of `path`, and whether it is a link's target that a repository outside the project tracks.
-pub(crate) async fn changes_of(host: &ide_host::Host, w: &str, path: std::path::PathBuf) -> (Vec<LineHunk>, bool) {
+pub(crate) async fn changes_of(
+    host: &ide_host::Host,
+    w: &str,
+    path: std::path::PathBuf,
+) -> ide_core::IdeResult<(Vec<LineHunk>, bool)> {
     use ide_host::ops::vcs::commands as vcs;
-    let linked = vcs::vcs_linked_file_has_history(host, w, path.clone()).await.unwrap_or(false);
-    (vcs::vcs_line_hunks(host, w, path).await.unwrap_or_default(), linked)
+    let linked = vcs::vcs_linked_file_has_history(host, w, path.clone()).await?;
+    Ok((vcs::vcs_line_hunks(host, w, path).await?, linked))
 }
 
 fn changes(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
@@ -1443,9 +1447,10 @@ fn changes(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>) {
         delay,
         false,
         |_, _| (),
-        move |host, w, _, ()| async move { Ok(changes_of(&host, &w, path).await) },
+        move |host, w, _, ()| async move { changes_of(&host, &w, path).await },
         |v, found, cx| {
-            let (hunks, linked) = found.unwrap_or_default();
+            // No answer says nothing about a linked file: the Project view keeps its colour.
+            let Some((hunks, linked)) = found else { return apply_hunks(v, Vec::new(), cx) };
             // Edits of a file the project's own repositories track say nothing here.
             if linked || v.decor.linked {
                 let event = crate::backend::BackendEvent::LinkedFile {
