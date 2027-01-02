@@ -80,6 +80,8 @@ fn adopt_old_dir(old: &Path, new: PathBuf) -> PathBuf {
 #[derive(Clone, Debug)]
 pub enum BackendEvent {
     Ide(IdeEvent),
+    /// Every listener had the events before this one: what [`Backend::call_behind_events`] waits for is the drop.
+    Passed(Arc<futures::channel::oneshot::Sender<()>>),
     /// A data source was connected or refreshed, or a console may have changed its tables.
     DatabaseRead,
     /// Gradle reported its projects again: their source folders may be others.
@@ -812,6 +814,27 @@ impl Backend {
             let event = f(host, window.clone()).await;
             tx.unbounded_send((window, event)).ok();
         }));
+    }
+
+    /// Like [`call`](Self::call), but the task is done only when the listeners had the events the host raised while it
+    /// ran: for an answer that is about the text these events change.
+    pub fn call_behind_events<T, Fut>(
+        &self,
+        cx: &App,
+        f: impl FnOnce(Arc<Host>, Arc<str>) -> Fut + Send + 'static,
+    ) -> Task<IdeResult<T>>
+    where
+        T: Send + 'static,
+        Fut: Future<Output = IdeResult<T>> + Send + 'static,
+    {
+        let tx = self.tx.clone();
+        self.call(cx, move |host, window| async move {
+            let result = f(host, window.clone()).await;
+            let (passes, passed) = futures::channel::oneshot::channel();
+            tx.unbounded_send((window, BackendEvent::Passed(Arc::new(passes)))).ok();
+            passed.await.ok();
+            result
+        })
     }
 
     /// Closes the projects of all windows and stops the host.

@@ -187,7 +187,7 @@ fn a_refactoring_of_a_file_in_two_groups_is_undone_in_both_views(cx: &mut TestAp
     rig.cx.simulate_keystrokes("cmd-\\");
     let ws = rig.ws.clone();
     let shown = move |cx: &gpui_kit::VisualTestContext| ws.read_with(cx, |w, cx| w.editors().read(cx).shown());
-    rig.until("two views", |cx| shown(cx).len() == 2);
+    rig.until("two views", |cx| shown(cx).len() == 2 && shown(cx)[0] != shown(cx)[1]);
     let p = rig.project();
     run_edit(&mut rig, WorkspaceEdit { files: vec![edit(p.join("a.txt"), vec![(0, 0)])], preconditions: Vec::new() });
     rig.until("both views changed", |cx| shown(cx).iter().all(|v| v.read_with(cx, |v, cx| v.text(cx) == "world\n")));

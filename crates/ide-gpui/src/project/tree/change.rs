@@ -286,7 +286,7 @@ impl Tree {
         // An undo pressed in one of them before the move is done waits for it.
         self.editors.update(cx, |a, cx| a.file_move_begins(&references, cx));
         // The host checks the paths before it changes anything: in a remote window they are not on this computer.
-        let task = self.backend.call(cx, move |host, w| async move {
+        let task = self.backend.call_behind_events(cx, move |host, w| async move {
             let edited = references.iter().map(|path| ide_workspace::file_moves::moved_path(path, &list)).collect();
             let id = ops::refactor::refactor_move_files(&host, &w, list, edit, label.into()).await?;
             Ok(Moved { id, edited })
@@ -331,7 +331,7 @@ impl Tree {
         let mut shown: Vec<PathBuf> = self.editors.read(cx).tabs().iter().map(|v| v.read(cx).path.clone()).collect();
         shown.extend(self.editors.update(cx, |a, _| a.take_reopening(id)));
         self.editors.update(cx, |a, cx| a.pause_for(id, true, cx));
-        let task = self.backend.call(cx, move |host, w| async move {
+        let task = self.backend.call_behind_events(cx, move |host, w| async move {
             let result = ops::refactor::refactor_undo_file_move(&host, &w, id).await;
             // A file that is gone is "not found" as well: only the host knows whether it still has the move.
             let kept = result.is_err() && ops::refactor::refactor_can_undo_file_move(&host, &w, id).unwrap_or(true);
@@ -481,7 +481,7 @@ impl Tree {
         let Some(reload) = path.parent().map(Path::to_path_buf) else { return };
         let was_open = self.editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
         let edited = if plan.edit.files.is_empty() { Vec::new() } else { vec![to.clone()] };
-        let task = self.backend.call(cx, {
+        let task = self.backend.call_behind_events(cx, {
             let path = path.clone();
             move |host, w| async move { ops::refactor::refactor_convert_python(&host, &w, path).await }
         });
