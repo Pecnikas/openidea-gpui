@@ -37,8 +37,9 @@ fn about(around: &mut Around<'_>, link: &Link) -> Option<String> {
         Reached::Folder(path) => return Some(code(&format!("{}/", path.trim_start_matches('.')))),
         _ => return None,
     };
+    around.bring_up_to_date(&path);
     let page = around.page(&path)?;
-    let text = around.text(&path)?;
+    let text = around.snapshot(&path)?;
     let (heading, from) = match fragment(link).map(|f| page.place(f)) {
         None => (page.headings.first(), page.headings.first().map_or(0, |h| h.whole.end)),
         Some(Some(Place::Heading(heading))) => (Some(heading), heading.whole.end),

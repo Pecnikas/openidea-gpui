@@ -58,7 +58,12 @@ pub fn extract(
     check(cancel)?;
     fs::create_dir_all(dest)?;
     match kind {
-        ArchiveKind::Zip => extract_zip(archive, dest, cancel),
+        ArchiveKind::Zip => {
+            let result = extract_zip(archive, dest, cancel);
+            // Each link was checked when it was made; a later one can change where it leads.
+            let sanitized = sanitize_tree(dest, dest);
+            result.and(sanitized)
+        }
         ArchiveKind::TarGz => {
             let gz = flate2::read::GzDecoder::new(BufReader::new(File::open(archive)?));
             extract_tar(tar::Archive::new(gz), dest, cancel)
@@ -561,6 +566,24 @@ mod tests {
             let dest = tmp.path().join("out");
             assert!(extract(&archive, ArchiveKind::Zip, &dest, "x", &CancellationToken::new()).is_err());
             assert!(fs::symlink_metadata(dest.join("link")).is_err());
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn zip_symlinks_are_confined_together() {
+        let tmp = tempfile::tempdir().unwrap();
+        let archive = tmp.path().join("evil.zip");
+        let mut z = zip::ZipWriter::new(File::create(&archive).unwrap());
+        for (link, target) in [("bin", "a/b/.."), ("a/b", "..")] {
+            z.add_symlink(link, target, zip::write::SimpleFileOptions::default()).unwrap();
+        }
+        z.finish().unwrap();
+        let dest = tmp.path().join("parent/out");
+        assert!(extract(&archive, ArchiveKind::Zip, &dest, "x", &CancellationToken::new()).is_err());
+        let root = dest.canonicalize().unwrap();
+        for link in ["bin", "a/b"].map(|link| dest.join(link)) {
+            assert!(!link.is_symlink() || link.canonicalize().is_ok_and(|p| p.starts_with(&root)), "{link:?}");
         }
     }
 

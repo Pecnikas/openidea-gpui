@@ -1,5 +1,6 @@
 #!/bin/bash
 # Usage: packaging/plugins.sh [key-file]
+# Not part of a release while the app has plugins switched off (packaging/README.md).
 # Writes the plugin marketplace of a release into dist/: each plugin of plugins/official as a signed package,
 # and plugins-index.json, which the app reads from the latest release (ide_host::plugins::OFFICIAL_MARKET_INDEX).
 # The key comes from `openidea-plugin keygen`. Without one the marketplace is there and empty. With one it has every

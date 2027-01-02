@@ -19,6 +19,17 @@ pub const MAX_CHECKED_WITH_SCHEMA: usize = 20 << 20;
 const MAX_IN_LINE: usize = 20;
 /// How far the end of a value that goes on after its line is looked for.
 const MAX_JOINED: usize = 256 << 10;
+/// The longest line that is still read at the end of what is checked, in a file that is not held whole.
+const MAX_LAST_LINE: usize = 1 << 20;
+
+const fn most_checked(schema: bool) -> usize {
+    if schema { MAX_CHECKED_WITH_SCHEMA } else { MAX_CHECKED }
+}
+
+/// Bytes to read of a file for [`Records::check_beginning`].
+pub const fn read_for(schema: bool) -> usize {
+    most_checked(schema) + MAX_LAST_LINE + MAX_JOINED
+}
 
 /// Records a Structure view shows: beyond that it is a list nobody reads.
 const MAX_RECORDS: usize = 500;
@@ -276,7 +287,28 @@ impl Records {
 
     /// Reads the lines that changed and those never read. `false` when `cancelled`: what is known is of no use then.
     pub fn check(&mut self, text: &dyn Lines, schema: Option<Pick<'_>>, cancelled: &dyn Fn() -> bool) -> bool {
-        self.check_within(text, schema, cancelled, if schema.is_some() { MAX_CHECKED_WITH_SCHEMA } else { MAX_CHECKED })
+        self.check_within(text, schema, cancelled, most_checked(schema.is_some()))
+    }
+
+    /// [`Self::check`] of the whole lines a longer file begins with, `len` bytes of it. What ends near the last of them
+    /// is not checked: a value there may go on after it.
+    pub fn check_beginning(
+        &mut self,
+        text: &dyn Lines,
+        len: usize,
+        schema: Option<Pick<'_>>,
+        cancelled: &dyn Fn() -> bool,
+    ) -> bool {
+        let most = most_checked(schema.is_some()).min(len.saturating_sub(MAX_JOINED));
+        if !self.check_within(text, schema, cancelled, most) {
+            return false;
+        }
+        if self.stopped.is_none() {
+            // The last line of the text is the first one that was not read from the file.
+            self.seen = self.seen.min(text.count() - 1);
+            self.stopped = Some(Stopped::Size);
+        }
+        true
     }
 
     fn check_within(
@@ -378,7 +410,7 @@ impl Records {
         let message = match why {
             Stopped::Problems => format!("Not checked from here on: there are {MAX_PROBLEMS} problems before."),
             Stopped::Size => {
-                let most = if schema { MAX_CHECKED_WITH_SCHEMA } else { MAX_CHECKED } >> 20;
+                let most = most_checked(schema) >> 20;
                 format!("Not checked from here on: only the first {most} MB of a file are checked.")
             }
         };

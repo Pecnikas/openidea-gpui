@@ -1,6 +1,9 @@
 use super::*;
 
-const URL: &str = "https://github.com/l0ng-ai/openidea-unity.git#stable";
+/// The address of the package at `revision`, as the IDE writes it.
+fn url(revision: &str) -> String {
+    format!("https://github.com/{REPOSITORY}.git#{revision}")
+}
 
 fn manifest(value: &str) -> String {
     format!(
@@ -32,7 +35,7 @@ fn finds_the_package_in_the_manifest() {
         assert_eq!(status(root), expected, "{text}");
     };
     for (value, expected) in [
-        (URL, Installed),
+        (url("v1.1.2").as_str(), Installed),
         ("https://github.com/l0ng-ai/openidea-unity.git#v1.0.0", Outdated),
         ("https://github.com/l0ng-ai/openidea-unity.git#1.0.0", Outdated),
         ("https://github.com/l0ng-ai/openidea-unity.git#v1.1.0-preview.1", Outdated),
@@ -40,7 +43,8 @@ fn finds_the_package_in_the_manifest() {
         ("https://github.com/l0ng-ai/openidea-unity.git#v1.10.0", Installed),
         ("https://github.com/l0ng-ai/openidea-unity.git#v2.0.0", Installed),
         ("https://github.com/l0ng-ai/openidea-unity.git#main", Installed),
-        ("https://github.com/l0ng-ai/openidea-unity.git#stable", Installed),
+        (url("stable").as_str(), Outdated),
+        ("https://github.com/someone/fork.git#stable", Installed),
         ("https://github.com/l0ng-ai/openidea-unity.git#v1.1.0", Installed),
         ("https://github.com/l0ng-ai/openidea-unity.git", Installed),
         ("https://github.com/someone/fork.git#v1.0.0", Installed),
@@ -75,7 +79,7 @@ fn finds_an_embedded_package_by_its_name() {
 
 #[test]
 fn adds_only_its_entry_in_the_files_own_layout() {
-    let ours = format!("\"{NAME}\": \"{URL}\"");
+    let ours = format!("\"{NAME}\": \"{}\"", url("v1.1.2"));
     for (before, after) in [
         (
             "{\n  \"dependencies\": {\n    \"com.unity.ugui\": \"2.0.0\"\n  },\n  \"testables\": []\n}\n",
@@ -114,8 +118,10 @@ fn adds_only_its_entry_in_the_files_own_layout() {
 #[test]
 fn raises_only_the_version_of_an_older_one() {
     for url in ["https://github.com/l0ng-ai/openidea-unity.git", "git@github.com:l0ng-ai/openidea-unity.git"] {
-        let before = manifest(&format!("{url}#v1.0.0"));
-        assert_eq!(applied(&before), manifest(&format!("{url}#stable")));
+        for old in ["v1.0.0", "stable"] {
+            let before = manifest(&format!("{url}#{old}"));
+            assert_eq!(applied(&before), manifest(&format!("{url}#v1.1.2")));
+        }
     }
 }
 
