@@ -35,6 +35,8 @@ pub enum CargoEvent {
     Open(PathBuf),
     /// The publish order of the named package, to show.
     PublishOrder(String, Box<PublishPlan>),
+    /// The sources of a downloaded crate are on another machine.
+    SourceElsewhere,
     /// Show Publish Order was asked for with several packages and none selected.
     SelectMember,
 }
@@ -121,9 +123,10 @@ fn registry_source(home: &Path, locked: &Locked) -> Option<PathBuf> {
 }
 
 /// The file a crate's source opens at: its `src/lib.rs`, else its manifest.
-pub fn crate_entry(dir: &Path) -> PathBuf {
+/// `is_file` asks the project's machine.
+pub fn crate_entry(dir: &Path, is_file: impl Fn(&Path) -> bool) -> PathBuf {
     let lib = dir.join("src/lib.rs");
-    if lib.is_file() { lib } else { dir.join("Cargo.toml") }
+    if is_file(&lib) { lib } else { dir.join("Cargo.toml") }
 }
 
 /// Targets by kind as RustRover lists them: library, binaries, examples, tests, benches, then build scripts.
@@ -323,13 +326,14 @@ impl CargoPanel {
         self.generation += 1;
         let generation = self.generation;
         let call = self.backend.call(cx, |host, w| async move { ops::build::cargo_workspace(&host, &w).await });
+        let host = self.backend.host.clone();
         cx.spawn(async move |this, cx| {
             let result = call.await;
             let lock = match &result {
                 Ok(w) => {
-                    let path = w.root.join("Cargo.lock");
+                    let (path, host) = (w.root.join("Cargo.lock"), host);
                     let read = cx.background_executor().spawn(async move {
-                        std::fs::read_to_string(path).map(|text| lock_graph(&text)).unwrap_or_default()
+                        crate::backend::read_text(&host, &path).map(|text| lock_graph(&text)).unwrap_or_default()
                     });
                     read.await
                 }
@@ -461,11 +465,15 @@ impl CargoPanel {
             let w = self.workspace()?;
             w.packages.iter().find(|p| p.name == locked.name)?.manifest.parent()?.to_path_buf()
         };
-        Some(crate_entry(&dir))
+        Some(crate_entry(&dir, |file| self.backend.is_file(file)))
     }
 
     fn open_dependency(&mut self, slot: usize, cx: &mut Context<Self>) {
-        if let Some(path) = self.chain(slot).last().and_then(|&i| self.source_of(i)) {
+        let Some(&index) = self.chain(slot).last() else { return };
+        if self.backend.is_remote() && self.lock[index].registry {
+            return cx.emit(CargoEvent::SourceElsewhere);
+        }
+        if let Some(path) = self.source_of(index) {
             cx.emit(CargoEvent::Open(path));
         }
     }

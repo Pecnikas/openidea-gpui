@@ -373,7 +373,7 @@ impl ConfigDialog {
         let root = workspace.read_with(cx, |w, _| w.project().map(|p| p.root.clone())).ok().flatten();
         cx.new(|cx| {
             let mut form = ConfigForm::new(base, templates, all, backend, false, window, cx);
-            form.set_root(root);
+            form.set_root(root, cx);
             form
         })
     }
@@ -496,7 +496,7 @@ impl RunBar {
             if form.kind() == "shell" && form.base.is_none() {
                 form.set_kind("shell", window, cx);
             }
-            form.set_root(root);
+            form.set_root(root, cx);
             form
         });
         self.form = Some(form.clone());

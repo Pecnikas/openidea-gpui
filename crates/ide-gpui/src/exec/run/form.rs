@@ -469,7 +469,7 @@ impl ConfigForm {
         let shown = |c: Control| {
             matches!(c, Control::Text | Control::Area | Control::NodeInterpreter | Control::NextestProfile)
         };
-        self.read_nextest_profiles();
+        self.read_nextest_profiles(cx);
         for field in ty.fields.iter().filter(|f| shown(f.control)) {
             let value = self.params.get(field.key).cloned().unwrap_or_default();
             if field.control == Control::Area {
@@ -532,18 +532,38 @@ impl ConfigForm {
     }
 
     /// The project's folder, from which some fields get what they offer.
-    pub(super) fn set_root(&mut self, root: Option<PathBuf>) {
+    pub(super) fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
         self.root = root;
         // A template names a package manager only when it is chosen.
         if !self.template {
             self.detect_package_manager();
         }
-        self.read_nextest_profiles();
+        self.read_nextest_profiles(cx);
     }
 
-    fn read_nextest_profiles(&mut self) {
-        let root = self.root.as_deref().filter(|_| self.kind == "cargo");
-        self.nextest_profiles = root.map(runtypes::nextest_profiles).unwrap_or_default();
+    fn read_nextest_profiles(&mut self, cx: &mut Context<Self>) {
+        self.nextest_profiles.clear();
+        let Some(root) = self.root.clone().filter(|_| self.kind == "cargo") else { return };
+        let (host, file) = (self.backend.host.clone(), root.join(runtypes::NEXTEST_CONFIG));
+        let profiles = move || {
+            crate::backend::read_text(&host, &file).map(|text| runtypes::nextest_profiles(&text)).unwrap_or_default()
+        };
+        if !self.backend.is_remote() {
+            self.nextest_profiles = profiles();
+            return;
+        }
+        let read = cx.background_executor().spawn(async move { profiles() });
+        cx.spawn(async move |this, cx| {
+            let profiles = read.await;
+            this.update(cx, |this, cx| {
+                if this.kind == "cargo" && this.root.as_ref() == Some(&root) {
+                    this.nextest_profiles = profiles;
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
     }
 
     /// An npm configuration without a package manager shows the one of its package folder.

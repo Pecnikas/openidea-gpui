@@ -703,15 +703,11 @@ fn the_cargo_form_has_nextests_own_profile_retries_and_filter() {
 
 #[test]
 fn the_profiles_of_nextest_come_from_its_configuration() {
-    let dir = tempfile::tempdir().unwrap();
-    assert!(nextest_profiles(dir.path()).is_empty());
-    std::fs::create_dir(dir.path().join(".config")).unwrap();
+    assert!(nextest_profiles("").is_empty());
     let text = "nextest-version = \"0.9\"\n[profile.default]\nretries = 1\n[profile.ci]\nretries = 3\n\
                     [profile.ci.junit]\npath = \"junit.xml\"\n[profile.\"slow tests\"]\n";
-    std::fs::write(dir.path().join(".config/nextest.toml"), text).unwrap();
-    assert_eq!(nextest_profiles(dir.path()), ["ci", "slow tests"]);
-    std::fs::write(dir.path().join(".config/nextest.toml"), "[profile").unwrap();
-    assert!(nextest_profiles(dir.path()).is_empty());
+    assert_eq!(nextest_profiles(text), ["ci", "slow tests"]);
+    assert!(nextest_profiles("[profile").is_empty());
 }
 
 #[test]

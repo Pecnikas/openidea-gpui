@@ -798,6 +798,9 @@ impl Workspace {
                         let path = path.clone();
                         this.intel.update(cx, |i, cx| i.open(path, None, cx));
                     }
+                    crate::lang::rust::packages::cargo::CargoEvent::SourceElsewhere => {
+                        this.notify(Level::Info, crate::backend::NOT_HERE, cx)
+                    }
                     crate::lang::rust::packages::cargo::CargoEvent::SelectMember => {
                         this.notify(Level::Info, "Select a workspace member in the Cargo window", cx)
                     }

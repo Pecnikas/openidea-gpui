@@ -36,10 +36,11 @@ fn is_nextest(q: &Params) -> bool {
     p(q, "command") == "nextest"
 }
 
-/// The profiles of cargo-nextest that the project at `root` adds to the default one, as `.config/nextest.toml`
-/// lists them.
-pub fn nextest_profiles(root: &std::path::Path) -> Vec<String> {
-    let text = std::fs::read_to_string(root.join(".config/nextest.toml")).unwrap_or_default();
+/// Where a project configures cargo-nextest.
+pub const NEXTEST_CONFIG: &str = ".config/nextest.toml";
+
+/// The profiles that the `text` of a project's [`NEXTEST_CONFIG`] adds to the default one.
+pub fn nextest_profiles(text: &str) -> Vec<String> {
     let Ok(config) = text.parse::<toml::Table>() else { return Vec::new() };
     let profiles = config.get("profile").and_then(toml::Value::as_table);
     profiles.into_iter().flat_map(|p| p.keys()).filter(|name| *name != "default").cloned().collect()

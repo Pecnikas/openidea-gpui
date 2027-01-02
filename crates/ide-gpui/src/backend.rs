@@ -978,10 +978,13 @@ pub fn project_here(host: &Host, window: &str) -> IdeResult<Arc<ide_host::Projec
     host.project(window)
 }
 
+/// What a window on another machine says of something that needs this machine's disk or programs.
+pub const NOT_HERE: &str = "Not available for a project on another machine.";
+
 /// An error that says so in a window on another machine, for what this machine's disk and programs are needed for.
 pub fn here(host: &Host) -> IdeResult<()> {
     match host.remote_link() {
-        Some(_) => Err(IdeError::unavailable("Not available for a project on another machine.")),
+        Some(_) => Err(IdeError::unavailable(NOT_HERE)),
         None => Ok(()),
     }
 }

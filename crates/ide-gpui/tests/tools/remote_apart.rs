@@ -9,9 +9,10 @@ use crate::common::Rig;
 use crate::remote::{
     ALONE, Daemon, click, open, open_in_wsl, project, recovered, save, stand_in_for_wsl, temp, type_at_start,
 };
-use gpui_kit::{AppContext as _, Entity, Task, TestAppContext};
+use gpui_kit::{AppContext as _, Entity, Modifiers, MouseButton, Task, TestAppContext};
 use ide_gpui::config::settings::{Draft, PageScope};
 use ide_gpui::infra::deploy::{ConfigDialog, ServerForm};
+use ide_gpui::shell::workspace::ToolId;
 use ide_workspace::SettingsScope;
 use std::cell::RefCell;
 use std::os::unix::fs::PermissionsExt as _;
@@ -76,13 +77,17 @@ fn apart(cx: &mut TestAppContext, files: &[(&str, &str)], programs: &[(&str, &st
             format!("#!/bin/sh\n{script}"),
         );
     }
-    // Of its own for each test: `Daemon` finds the server by it.
-    let home = Path::new("/mnt").join(format!("home-{}", std::process::id()));
+    let home = home();
     let folder = PathBuf::from(FOLDER);
     stand_in_for_wsl(dir.path(), &own_disk(&here, &folder, &home_here, &home));
     let rig = open_in_wsl(cx, dir, &folder);
     assert!(!folder.exists() && !home.exists(), "the paths exist on this machine, too");
     Some(Apart { _server: Daemon(home.clone()), rig, folder, here, home, home_here, _alone: alone })
+}
+
+/// The user's home over there. Of its own for each test: `Daemon` finds the server by it.
+fn home() -> PathBuf {
+    Path::new("/mnt").join(format!("home-{}", std::process::id()))
 }
 
 fn write(file: &Path, text: &str) {
@@ -182,6 +187,40 @@ fn cargo_dependencies_are_checked_on_the_other_machine(cx: &mut TestAppContext) 
     });
     assert_eq!(found[0].message, "time 0.1.43: Segfault. Fixed in >=0.2.23");
     assert_eq!(found[0].range.start, ide_core::Pos::new(9, 0), "at the entry of the crate");
+}
+
+/// The Cargo window lists what Cargo.lock over there has, and does not look for the sources of a crate here.
+#[gpui_kit::test]
+fn the_cargo_window_shows_the_dependencies_of_the_other_machine(cx: &mut TestAppContext) {
+    let lock = "[[package]]\nname = \"app\"\nversion = \"0.1.0\"\ndependencies = [\"time\"]\n\n\
+                [[package]]\nname = \"time\"\nsource = \"registry+https://github.com/rust-lang/crates.io-index\"\n\
+                version = \"0.1.43\"\n";
+    let settings = format!("[languages.rust]\ntoolchain = \"{}\"\n", home().join(".cargo").display());
+    let files = [("Cargo.toml", MANIFEST), ("Cargo.lock", lock), (".openidea/settings.toml", &settings)];
+    let metadata = serde_json::json!({
+        "workspace_root": FOLDER,
+        "packages": [{
+            "name": "app", "version": "0.1.0", "manifest_path": format!("{FOLDER}/Cargo.toml"), "targets": [],
+            "features": {}, "dependencies": [], "publish": null,
+        }],
+    });
+    let cargo = format!("case \"$1\" in metadata) cat <<'END'\n{metadata}\nEND\n;; esac\n");
+    let Some(mut it) = apart(cx, &files, &[("cargo", &cargo)]) else { return };
+    let ws = it.rig.ws.clone();
+    it.rig.cx.update(|_, cx| ws.update(cx, |w, cx| w.show_tool(ToolId::Cargo, cx)));
+    let twice = |rig: &mut Rig, row: &'static str| {
+        rig.until(row, |cx| cx.debug_bounds(row).is_some());
+        for count in [1, 2] {
+            crate::common::press(&mut rig.cx, row, MouseButton::Left, Modifiers::default(), count);
+        }
+        rig.cx.run_until_parked();
+    };
+    twice(&mut it.rig, "cargo-dependencies-app");
+    twice(&mut it.rig, "cargo-dependency-app-time");
+    it.rig.until("the message", |cx| {
+        let text = ide_gpui::backend::NOT_HERE;
+        ws.read_with(cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text == text))
+    });
 }
 
 #[gpui_kit::test]

@@ -15,7 +15,7 @@ pub use android::{
     unavailable, valid_activity, valid_application_id,
 };
 use cargo::{CARGO, feature_list};
-pub use cargo::{cargo_errors, nextest_profiles};
+pub use cargo::{NEXTEST_CONFIG, cargo_errors, nextest_profiles};
 use dotnet::DOTNET;
 pub use dotnet::{dotnet_program_args, dotnet_resolved};
 use jvm::{APPLICATION, GRADLE, JAR, JUNIT, MAVEN};
