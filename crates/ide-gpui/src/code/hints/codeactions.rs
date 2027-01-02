@@ -1,6 +1,10 @@
 //! The list of quick fixes and intentions, and Generate.
 
 use super::*;
+use crate::edit::editor::HostText;
+
+/// How long the edit of an extraction that was answered without one may take to come.
+const LATE_EDIT: Duration = Duration::from_millis(1500);
 
 /// What the Generate and Refactor items of the text menu keep of the server's actions.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -457,32 +461,38 @@ impl CodeActionProvider for Fixes {
                             return Err(ide_core::IdeError::invalid(why));
                         }
                     }
-                    ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, wanted).await
+                    let version = async || match naming {
+                        true => ide_host::ops::doc::doc_snapshot(&host, &w, doc).await.ok().map(|d| d.version),
+                        false => None,
+                    };
+                    let old = version().await;
+                    ide_host::ops::lsp::lsp_apply_code_action(&host, &w, doc, wanted).await?;
+                    Ok(old.zip(version().await))
                 });
                 (ask, before)
             });
-            if let Err(e) = ask.await {
-                let told = match e.downcast_ref::<ide_core::IdeError>() {
-                    Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => None,
-                    Some(e) => Some(e.message.clone()),
-                    None => Some(e.to_string()),
-                };
-                cx.update(|cx| failed(told, cx));
-                return Err(e);
-            }
+            let versions = match ask.await {
+                Ok(versions) => versions,
+                Err(e) => {
+                    let told = match e.downcast_ref::<ide_core::IdeError>() {
+                        Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => None,
+                        Some(e) => Some(e.message.clone()),
+                        None => Some(e.to_string()),
+                    };
+                    cx.update(|cx| failed(told, cx));
+                    return Err(e);
+                }
+            };
             // The `//nolint` comment silences the issue: it leaves Problems and the editor until the next run.
             if let Some((path, items)) = suppressed.map(|(path, d)| crate::lang::go::golint::forget(&path, &d)) {
                 cx.update(|cx| provider.publish(path, crate::lang::go::golint::SOURCE, items, cx));
             }
-            let Some(before) = before else { return Ok(()) };
-            // The edit reaches the editor through the host's sync, possibly in more than one step.
-            for _ in 0..75 {
-                if cx.update(|cx| *state.read(cx).text() != before) {
-                    break;
-                }
-                cx.background_executor().timer(std::time::Duration::from_millis(20)).await;
-            }
-            cx.background_executor().timer(std::time::Duration::from_millis(30)).await;
+            let (Some(before), Some((old, new))) = (before, versions) else { return Ok(()) };
+            // The edit reaches the editor through the host's sync, possibly in more than one step: all of them are in
+            // at the version the host had after the last. A server may also send its edit after the answer.
+            let edited = HostText::Version(new.max(old + 1));
+            let Ok(shown) = view.update(cx, |v, _| v.host_has(edited)) else { return Ok(()) };
+            futures::future::select(shown, cx.background_executor().timer(LATE_EDIT)).await;
             view.update(cx, |v, cx| crate::code::refactor::introduce::rename_introduced(v, &before, cx)).ok();
             Ok(())
         })

@@ -5,7 +5,7 @@
 
 use crate::code::lsp;
 use crate::debugger::breakpoints::RowEdit;
-use crate::edit::editor::{DocView, HOST_TEXT_POLL};
+use crate::edit::editor::{DocView, HostText};
 use crate::edit::paint::outline::{self, Outline};
 use crate::exec::targets::{self, Target};
 use crate::ui::theme;
@@ -544,12 +544,9 @@ where
             return;
         };
         // However long the host takes: nothing asks again for a text that stays as it is.
-        loop {
-            match this.read_with(cx, |v, _| v.sync_state(len)) {
-                Ok(Some(true)) => break,
-                Ok(Some(false)) => cx.background_executor().timer(HOST_TEXT_POLL).await,
-                _ => return,
-            }
+        let Ok(has) = this.update(cx, |v, _| v.host_has(HostText::Of(len))) else { return };
+        if has.await != Ok(true) {
+            return;
         }
         let Ok((backend, doc)) = this.read_with(cx, |v, _| (v.backend.clone(), v.doc)) else { return };
         let task = cx.update(|cx| {
