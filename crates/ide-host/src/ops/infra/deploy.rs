@@ -282,19 +282,19 @@ pub async fn deploy_server_root(window: &str, host: &Host, server: String) -> Id
     host.remote.server_info(&settings, project.as_ref().map(|p| p.root.as_path()), &server).await
 }
 
-#[command(trust = always)]
+#[command(trust = outside_restricted)]
 pub async fn remote_resolve_root(host: &Host, connection: FsConnection, path: String) -> IdeResult<String> {
     // Resolves `~`, `~/…`, or an explicit remote path to an absolute remote folder path.
     host.remote.resolve_path(&connection, &path).await
 }
 
-#[command(trust = always)]
+#[command(trust = outside_restricted)]
 pub async fn remote_list(host: &Host, connection: FsConnection, path: String) -> IdeResult<Vec<RemoteEntry>> {
     // Entries of a folder on the selected filesystem (`~`: its home directory).
     host.remote.list(&connection, &path).await
 }
 
-#[command(trust = always)]
+#[command(trust = outside_restricted)]
 pub async fn remote_open(host: &Host, connection: FsConnection, path: String) -> IdeResult<IpcPath> {
     // Opens a remote file for editing: a local copy, uploaded back on save.
     Ok(host.remote.open_remote(&connection, &path).await?.into())
@@ -341,7 +341,7 @@ pub async fn remote_download_into(
     r
 }
 
-#[command(trust = always)]
+#[command(trust = outside_restricted)]
 pub async fn deploy_test_connection(
     host: &Host,
     connection: FsConnection,
