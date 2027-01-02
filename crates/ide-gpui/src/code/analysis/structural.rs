@@ -681,7 +681,9 @@ impl Panel {
                 return Err(IdeError::invalid("The project changed. Reopen the analysis."));
             }
             analysis::structural_validate(&host, query).await?;
-            let profile = crate::backend::effective_settings(&host, &w).inspections;
+            // Inspect Code runs where the project is: the profile in effect there is the one to add to.
+            let profile: ide_core::settings::InspectionSettings =
+                crate::backend::project_setting(&host, &w, "inspections").await?;
             let id = format!("structural:{name}");
             if profile.active().contains_key(&id) {
                 return Err(IdeError::invalid("An inspection with this name already exists"));
@@ -702,6 +704,12 @@ impl Panel {
                     (layer, format!("inspections.{map}.{key}.overrides.{id}"))
                 }
             };
+            if layer == SettingsScope::Global && host.remote_link().is_some() {
+                return Err(IdeError::unavailable(
+                    "The inspection profile of this project belongs to the user of the other machine. Choose a profile \
+                     of the project there to save inspections.",
+                ));
+            }
             ops::project::settings_set(&host, &w, layer, key, serde_json::json!(item).to_string())?;
             Ok(name)
         });

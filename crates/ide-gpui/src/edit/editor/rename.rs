@@ -200,7 +200,7 @@ impl DocView {
         };
     }
 
-    /// The user typed, so the next undo is for that.
+    /// The user typed, here or in another view of the file, so the next undo is for that.
     pub(super) fn typed_after_refactoring(&mut self) {
         if matches!(self.file_move, Some(Stage::Running | Stage::UndoAsked)) {
             self.file_move = Some(Stage::Typed);
@@ -239,6 +239,16 @@ impl DocView {
         self.file_move = runs.then_some(Stage::Announced);
     }
 
+    /// Undo was pressed while the Project tree's file move runs: the tree takes it back once it is done.
+    pub(super) fn file_move_undo_asked(&self) -> bool {
+        self.file_move == Some(Stage::UndoAsked)
+    }
+
+    /// The connection was lost: a report that was due may never come, so undo does not wait for it.
+    pub(super) fn forget_running_refactoring(&mut self) {
+        self.refactor = self.refactor.filter(|r| matches!(r.stage, Stage::Done | Stage::Typed));
+    }
+
     /// The Project tree moved this file, or updated its references, as file move `id`: undo goes to the host while the
     /// text is still what the move left.
     pub fn remember_file_move(&mut self, id: u32, cx: &mut Context<Self>) {
@@ -246,9 +256,6 @@ impl DocView {
         if stage == Some(Stage::Typed) {
             self.refactor = None;
             return;
-        }
-        if stage == Some(Stage::UndoAsked) {
-            cx.emit(DocEvent::Refactoring { id, redo: false, file_move: true });
         }
         self.refactor = Some(Refactor {
             id,

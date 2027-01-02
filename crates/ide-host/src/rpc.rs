@@ -34,7 +34,9 @@ use std::sync::{Arc, OnceLock};
 /// 5: `SymbolKind` has `TestSuite` and `Test`; a client that doesn't know them can't read an outline.
 /// 6: fuzzy-match `indices` of file, folder and symbol results are UTF-16 units; a client
 /// of another version would highlight the wrong characters of non-ASCII names.
-pub const PROTOCOL_VERSION: u32 = 6;
+/// 7: `vcs_commit` streams its notes as `CommitNote` (`onNote`), `ErrorData` has more variants, and the window asks for
+/// commands that older servers lack (`doc_path`, `inspect_fix`, `settings_value` and others of remote windows).
+pub const PROTOCOL_VERSION: u32 = 7;
 pub const SESSION_REPLACED: &str = "session_replaced";
 /// The server dropped a streaming argument; a client that doesn't know it keeps the receiver.
 pub const CHANNEL_END: &str = "channel_end";
@@ -523,8 +525,13 @@ fn error_reply(e: IdeError) -> (i64, String) {
 /// The `IdeError` of an `invoke` reply (see [`error_reply`]).
 pub fn error_from_reply(e: ide_jsonrpc::RpcError) -> IdeError {
     match e {
-        ide_jsonrpc::RpcError::Server { message, .. } => serde_json::from_str(&message)
-            .unwrap_or_else(|_| IdeError::new(ide_core::error::ErrorKind::Protocol, message)),
+        ide_jsonrpc::RpcError::Server { message, .. } => serde_json::from_str(&message).unwrap_or_else(|_| {
+            // A peer of another version may send a kind or detail this one does not know: its message still counts.
+            let error: Value = serde_json::from_str(&message).unwrap_or_default();
+            let kind = error.get("kind").and_then(|kind| serde_json::from_value(kind.clone()).ok());
+            let text = error.get("message").and_then(Value::as_str).map(str::to_owned);
+            IdeError::new(kind.unwrap_or(ide_core::error::ErrorKind::Protocol), text.unwrap_or(message))
+        }),
         other => other.into(),
     }
 }
@@ -533,6 +540,23 @@ pub fn error_from_reply(e: ide_jsonrpc::RpcError) -> IdeError {
 mod tests {
     use super::*;
     use ide_core::event::{AskpassKind, McpUiRequest, NotifyLevel};
+
+    #[test]
+    fn an_error_of_a_newer_server_keeps_its_message() {
+        use ide_core::error::ErrorKind;
+        let read = |message: &str| {
+            let e = ide_jsonrpc::RpcError::Server { code: codes::INVALID_PARAMS, message: message.into(), data: None };
+            let e = error_from_reply(e);
+            (e.kind, e.message, e.data.is_some())
+        };
+        let known = r#"{"kind":"notFound","message":"gone","data":{"type":"trashUnavailable"}}"#;
+        assert_eq!(read(known), (ErrorKind::NotFound, "gone".into(), true));
+        assert_eq!(read(&known.replace("trashUnavailable", "later")), (ErrorKind::NotFound, "gone".into(), false));
+        assert_eq!(read(&known.replace("notFound", "later")), (ErrorKind::Protocol, "gone".into(), false));
+        for other in ["plain text", "7", "[]"] {
+            assert_eq!(read(other), (ErrorKind::Protocol, other.into(), false));
+        }
+    }
 
     #[test]
     fn a_server_cannot_raise_desktop_prompts() {

@@ -123,6 +123,37 @@ fn a_working_copy_shows_no_controls_of_git(cx: &mut TestAppContext) {
     );
 }
 
+/// Commits `text` as `name` and returns the revision.
+fn commit(dir: &Path, name: &str, text: &str) -> String {
+    std::fs::write(dir.join(name), text).unwrap();
+    svn(dir, &["add", "-q", "--force", name]);
+    svn(dir, &["commit", "-q", "-m", text.trim(), name]);
+    svn(dir, &["update", "-q"]);
+    svn(dir, &["info", "--show-item", "revision"]).trim().to_owned()
+}
+
+#[gpui_kit::test]
+fn revisions_are_taken_back_newest_first_and_not_committed(cx: &mut TestAppContext) {
+    let Some((mut rig, git, dir, url, _server)) = checkout(cx) else { return };
+    let revisions = vec![commit(&dir, "a.txt", "two\n"), commit(&dir, "a.txt", "three\n")];
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.svn_reverse_merge(revisions, cx)));
+    wait(&mut rig, &git, "the merge", |g| !g.changes.is_empty());
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "one\n");
+    assert!(!svn(&dir, &["status"]).contains('C'), "the other order conflicts");
+    assert_eq!(svn(&dir, &["cat", &format!("{url}/trunk/a.txt")]), "three\n");
+}
+
+#[gpui_kit::test]
+fn taking_revisions_back_stops_at_the_first_conflict(cx: &mut TestAppContext) {
+    let Some((mut rig, git, dir, _, _server)) = checkout(cx) else { return };
+    let (older, conflicting) = (commit(&dir, "b.txt", "b\n"), commit(&dir, "a.txt", "two\n"));
+    commit(&dir, "a.txt", "three\n");
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.svn_reverse_merge(vec![older, conflicting], cx)));
+    wait(&mut rig, &git, "the conflict", |g| !g.changes.is_empty());
+    assert!(svn(&dir, &["status", "a.txt"]).starts_with('C'));
+    assert_eq!(std::fs::read_to_string(dir.join("b.txt")).unwrap(), "b\n", "the older revision is left alone");
+}
+
 #[gpui_kit::test]
 fn a_deleted_file_leaves_subversion_only_when_the_question_is_accepted(cx: &mut TestAppContext) {
     let Some((mut rig, git, dir, ..)) = checkout(cx) else { return };

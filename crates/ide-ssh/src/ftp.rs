@@ -334,6 +334,15 @@ impl FtpFs {
         unlisted.then_some(Facts { is_link: true, mode: None })
     }
 
+    /// Whether the server says so itself: a folder that nobody may enter looks like a missing file to `is_dir`.
+    async fn is_file(&self, path: &str) -> bool {
+        let mut ftp = self.ftp.lock().await;
+        if ftp.size(path).await.is_ok() {
+            return true;
+        }
+        self.mlsd && ftp.mlst(Some(path)).await.is_ok_and(|reply| reply.to_ascii_lowercase().contains("type=file;"))
+    }
+
     async fn set_mode(&self, path: &str, mode: u32) -> bool {
         let command = format!("SITE CHMOD {mode:o} {path}");
         let ok = &[Status::CommandOk, Status::RequestedFileActionOk];
@@ -356,6 +365,9 @@ impl FtpFs {
         let folder = parent(path).unwrap_or_default().to_owned();
         if !folder.is_empty() {
             self.mkdir_all(&folder).await?;
+        }
+        if self.is_dir(path).await {
+            return Err(IdeError::invalid(format!("{path} is a folder")));
         }
         if !self.in_place.lock().expect("no panic under the lock").contains(&folder) {
             let beside = || if folder.is_empty() { staged_upload_name() } else { join(&folder, &staged_upload_name()) };
@@ -415,7 +427,7 @@ impl FtpFs {
             return Err(err(path, e));
         }
         // The server renames onto no name that is taken: the old file makes room, and comes back if that is in vain.
-        if self.rename_raw(path, backup).await.is_ok() {
+        if self.is_file(path).await && self.rename_raw(path, backup).await.is_ok() {
             if self.rename_raw(temp, path).await.is_ok() {
                 self.discard(backup).await;
                 return Ok(None);
@@ -695,6 +707,8 @@ mod tests {
         refuses_stat: bool,
         /// Lists nothing for a link, and has no `MLST`.
         hides_links: bool,
+        /// Lets nobody into the folder `/site/a.txt`.
+        locks_folder: bool,
     }
 
     /// Modes of the files that have another than `644`; `None` for a link.
@@ -722,7 +736,8 @@ mod tests {
                 let (cmd, arg) = line.split_once(' ').unwrap_or((line.as_str(), ""));
                 commands.lock().unwrap().push(line.clone());
                 let exists = files.lock().unwrap().contains_key(arg);
-                if cmd == "STOR" && rules.refuses_new_files && !exists {
+                let is_folder = files.lock().unwrap().contains_key(&format!("{arg}/"));
+                if cmd == "STOR" && (is_folder || rules.refuses_new_files && !exists) {
                     write.write_all(b"553 Could not create file\r\n").await.unwrap();
                     continue;
                 }
@@ -775,6 +790,7 @@ mod tests {
                             "211-Extensions\r\n MLST type*;size*;\r\n211 End\r\n".into()
                         }
                     }
+                    "CWD" if rules.locks_folder && arg == "/site/a.txt" => "550 Permission denied\r\n".into(),
                     "CWD" if folder == "/" || files.lock().unwrap().contains_key(&folder) => "250 OK\r\n".into(),
                     "MKD" => {
                         files.lock().unwrap().insert(folder, Vec::new());
@@ -784,13 +800,16 @@ mod tests {
                         modes.lock().unwrap().remove(arg);
                         "250 Deleted\r\n".into()
                     }
-                    "RNFR" if exists && !rules.refuses_renames => {
+                    "RNFR" if (exists || is_folder) && !rules.refuses_renames => {
                         renamed = arg.to_owned();
                         "350 Ready for RNTO\r\n".into()
                     }
-                    "RNTO" if !(exists && rules.keeps_taken_names) => {
-                        let body = files.lock().unwrap().remove(&renamed).unwrap();
-                        files.lock().unwrap().insert(arg.to_owned(), body);
+                    "RNTO" if !(is_folder || exists && rules.keeps_taken_names) => {
+                        let inside = format!("{renamed}/");
+                        let moved = |name: &String| *name == renamed || name.starts_with(&inside);
+                        let mut files = files.lock().unwrap();
+                        let entries: Vec<_> = files.extract_if(.., |name, _| moved(name)).collect();
+                        files.extend(entries.into_iter().map(|(name, body)| (name.replacen(&renamed, arg, 1), body)));
                         let mut modes = modes.lock().unwrap();
                         modes.remove(arg);
                         if let Some(mode) = modes.remove(&renamed) {
@@ -810,7 +829,14 @@ mod tests {
                         let hidden = rules.hides_links && bits.starts_with('l');
                         format!("{code}-Status:\r\n{}{code} End\r\n", if hidden { "" } else { &entry })
                     }
-                    "SIZE" if exists => "213 3\r\n".into(),
+                    "STAT" if is_folder => {
+                        let known = files.lock().unwrap().clone();
+                        let inside = known.keys().filter_map(|name| name.strip_prefix(&folder));
+                        let entry = |name: &str| format!("-rwxr-xr-x   1 me  me  3 Jan 01 00:00 {name}\r\n");
+                        let entries: String = inside.filter(|name| !name.is_empty()).map(entry).collect();
+                        format!("213-Status:\r\n{entries}213 End\r\n")
+                    }
+                    "SIZE" if exists && !is_folder => "213 3\r\n".into(),
                     "SITE" if arg.starts_with("CHMOD ") && !rules.refuses_chmod => {
                         let (mode, path) = arg["CHMOD ".len()..].split_once(' ').unwrap();
                         modes.lock().unwrap().insert(path.to_owned(), Some(u32::from_str_radix(mode, 8).unwrap()));
@@ -894,6 +920,33 @@ mod tests {
             assert_eq!(files.lock().unwrap()["/site/a.txt"].len(), 300_000);
             assert_eq!(modes.lock().unwrap()["/site/a.txt"], None, "still a link");
             assert!(!commands.lock().unwrap().iter().any(|c| c.starts_with("RN")));
+        }
+    }
+
+    #[tokio::test]
+    async fn an_upload_never_takes_the_place_of_a_folder() {
+        for entries in [&["", "x", "y"][..], &[""], &["", "x"]] {
+            for is_link in [false, true] {
+                for locks_folder in [false, true] {
+                    let files: Files = Arc::default();
+                    let inside = entries.iter().map(|name| (format!("/site/a.txt/{name}"), b"kept".to_vec()));
+                    files.lock().unwrap().extend([("/site/".to_owned(), Vec::new())].into_iter().chain(inside));
+                    if is_link {
+                        files.lock().unwrap().insert("/site/a.txt".into(), Vec::new());
+                    }
+                    let before = files.lock().unwrap().clone();
+                    let (fs, modes, _) = serve(files.clone(), Rules { locks_folder, ..Rules::default() }).await;
+                    if is_link {
+                        modes.lock().unwrap().insert("/site/a.txt".into(), None);
+                    }
+                    let error = fs.write("/site/a.txt", b"new", None).await.unwrap_err();
+                    assert!(*files.lock().unwrap() == before, "{entries:?} {is_link} {locks_folder}: {files:?}");
+                    if !locks_folder {
+                        assert_eq!(error.message, "/site/a.txt is a folder");
+                        assert_eq!(error.kind, ErrorKind::InvalidInput);
+                    }
+                }
+            }
         }
     }
 

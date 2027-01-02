@@ -91,7 +91,7 @@ pub struct FileMoves {
 }
 
 /// Undo records kept per project.
-const MAX_RECORDS: usize = 20;
+pub const MAX_RECORDS: usize = 20;
 
 /// `path` after `moves` (a file inside a moved folder moves with it).
 pub fn moved_path(path: &Path, moves: &[FileMove]) -> PathBuf {
