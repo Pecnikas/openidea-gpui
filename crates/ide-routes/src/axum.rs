@@ -258,6 +258,10 @@ impl<'t> Reader<'t> {
             let args: Vec<Value> = arguments(call.at).into_iter().map(|at| Value { at, ..value.clone() }).collect();
             match (name, args.as_slice()) {
                 ("route" | "api_route" | "route_service", [path, service]) => {
+                    // The `route` of a browser that is driven by a test takes the whole address.
+                    if routes.is_none() && self.program.text(path.at).contains("://") {
+                        return None;
+                    }
                     let listed = if name == "route_service" {
                         Some(vec![("ANY".to_owned(), None)])
                     } else {

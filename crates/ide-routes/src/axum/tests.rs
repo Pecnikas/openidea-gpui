@@ -249,3 +249,25 @@ fn a_route_and_its_handler_lead_to_each_other() {
     assert!(related("src/users.rs", users, 2, 0).is_empty());
     assert!(related("src/main.rs", main, 0, 3).is_empty());
 }
+
+/// A prelude that every module brings in and that brings in every module: once, such a crate took a minute.
+#[test]
+fn modules_that_bring_in_one_another_are_read_at_once() {
+    let names: Vec<String> = (0..12).map(|n| format!("m{n}")).collect();
+    let all: String = names.iter().map(|n| format!("pub mod {n};\npub use {n}::*;\n")).collect();
+    let mut files = vec![("Cargo.toml".to_owned(), MANIFEST.to_owned())];
+    files.push(("src/lib.rs".to_owned(), format!("{all}{}", in_router(".merge(gone()).route(\"/a\", get(show))"))));
+    files.extend(names.iter().map(|n| (format!("src/{n}.rs"), all.replace("pub use ", "pub use crate::"))));
+    files.push(("src/m11.rs".to_owned(), "pub use crate::*;\npub async fn show() {}\n".to_owned()));
+    let files: Vec<(&str, &str)> = files.iter().map(|(p, t)| (p.as_str(), t.as_str())).collect();
+    let started = std::time::Instant::now();
+    assert_eq!(listed(&files), ["GET /a show"]);
+    assert!(started.elapsed() < std::time::Duration::from_secs(10), "{:?}", started.elapsed());
+}
+
+/// Playwright's: no router, whose paths have no scheme.
+#[test]
+fn the_route_of_a_browser_is_no_route() {
+    let text = "async fn t(page: Page) { page.route_service(\"http://app.test/**\", app()).await; }\n";
+    assert_eq!(mistakes(MANIFEST, text), []);
+}
