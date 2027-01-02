@@ -1,10 +1,9 @@
 //! A session's settings, commands, usage and limits.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTokens {
     pub input: u32,
@@ -13,7 +12,7 @@ pub struct AgentTokens {
 }
 
 /// A task the agent runs in the background while the conversation goes on.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentBackgroundTask {
     pub id: String,
@@ -28,7 +27,7 @@ pub struct AgentBackgroundTask {
 }
 
 /// What a background task has printed.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentBackgroundOutput {
     pub text: String,
@@ -39,7 +38,7 @@ pub struct AgentBackgroundOutput {
 }
 
 /// An API request the agent is about to retry.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRetry {
     pub attempt: u32,
@@ -53,33 +52,28 @@ pub struct AgentRetry {
 }
 
 /// Token pricing (Credits per 1M tokens) and context window capacity for one tier.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTokenPricing {
     pub input: f64,
     pub output: f64,
     #[serde(default)]
-    #[specta(optional)]
     pub cache_read: Option<f64>,
     #[serde(default)]
-    #[specta(optional)]
     pub cache_write: Option<f64>,
     #[serde(default)]
-    #[specta(optional)]
     pub context_tokens: Option<u32>,
 }
 
 /// Pricing and context-tier metadata attached to a model [`AgentConfigValue`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentModelPricing {
     /// `"low"`, `"medium"`, `"high"`, or `"very_high"`.
     #[serde(default)]
-    #[specta(optional)]
     pub cost_tier: Option<String>,
     /// Request-based billing multiplier (e.g. `1.0`, `0.33`, `3.0`), when applicable.
     #[serde(default)]
-    #[specta(optional)]
     pub multiplier: Option<f64>,
     /// Token pricing keyed by context tier (`"default"`, `"long_context"`).
     #[serde(default)]
@@ -87,7 +81,7 @@ pub struct AgentModelPricing {
 }
 
 /// One value of a select-type session setting.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConfigValue {
     pub value: String,
@@ -95,20 +89,17 @@ pub struct AgentConfigValue {
     pub description: Option<String>,
     /// Relative cost category from ACP `_meta` (`copilotPriceCategory`, e.g. `low`, `medium`, `high`, `very_high`).
     #[serde(default)]
-    #[specta(optional)]
     pub cost_category: Option<String>,
     /// Usage multiplier from ACP `_meta` (`copilotUsage`, e.g. `1x`, `0x`, `3x`).
     #[serde(default)]
-    #[specta(optional)]
     pub usage_multiplier: Option<String>,
     /// Detailed per-tier token pricing from `_meta.pricing` when available.
     #[serde(default)]
-    #[specta(optional)]
     pub pricing: Option<Box<AgentModelPricing>>,
 }
 
 /// How a setting is changed.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentConfigVia {
     /// `session/set_config_option`.
@@ -121,7 +112,7 @@ pub enum AgentConfigVia {
 }
 
 /// A session setting: an ACP select or boolean config option, or the older `modes` / `models`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConfigOption {
     pub id: String,
@@ -132,18 +123,16 @@ pub struct AgentConfigOption {
     pub current: Option<String>,
     /// Initial default value reported by the agent, preserved across session updates for Reset.
     #[serde(default)]
-    #[specta(optional)]
     pub default_value: Option<String>,
     pub values: Vec<AgentConfigValue>,
     pub via: AgentConfigVia,
     /// An ACP `type: "boolean"` option: `values` are its two states (`"false"`, `"true"`) and
     /// the setter sends a JSON bool rather than a string.
     #[serde(default)]
-    #[specta(optional)]
     pub boolean: Option<bool>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentCommandSource {
     #[default]
@@ -151,7 +140,7 @@ pub enum AgentCommandSource {
     Skill,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCommandChoice {
     pub name: String,
@@ -159,7 +148,7 @@ pub struct AgentCommandChoice {
     pub description: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCommand {
     /// Without the leading `/`.
@@ -174,7 +163,7 @@ pub struct AgentCommand {
     pub choices: Vec<AgentCommandChoice>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentUsage {
     /// Tokens in the context window.
@@ -187,7 +176,7 @@ pub struct AgentUsage {
     pub cost: Option<Box<AgentCost>>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentContextUsage {
     pub categories: Vec<AgentContextCategory>,
@@ -201,7 +190,7 @@ pub struct AgentContextUsage {
     pub reserved_tokens: Option<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct AgentContextCategory {
     pub name: String,
     pub tokens: u32,
@@ -211,7 +200,7 @@ pub struct AgentContextCategory {
     pub group: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCost {
     pub amount: f64,
@@ -220,7 +209,7 @@ pub struct AgentCost {
 }
 
 /// One usage-limit window of an agent's account.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentLimit {
     /// The window as the agent names it: `five_hour`, `seven_day`, `seven_day_opus`…
@@ -232,7 +221,7 @@ pub struct AgentLimit {
 }
 
 /// Authoritative choices for new tasks, independent of any running session's settings.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentModelCatalog {
     pub provider: String,

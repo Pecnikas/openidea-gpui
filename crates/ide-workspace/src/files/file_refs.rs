@@ -142,7 +142,7 @@ pub fn resolve_served(value: &str, base: &Path, from: &Path) -> Option<PathBuf> 
 }
 
 /// An entry offered when completing a path.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PathCompletion {
     pub name: String,

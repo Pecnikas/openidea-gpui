@@ -40,11 +40,10 @@ pub use process::{CondaEnvironment, DetachedProcessKills, DirectStop, ProcessMan
 
 use ide_core::{IdeResult, RunId};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunConfig {
     /// Stable id, e.g. `npm:dev`, `cargo:run:app`, or a uuid for user-defined.
@@ -64,7 +63,6 @@ pub struct RunConfig {
     pub debug_adapter: Option<String>,
     /// "Allow multiple instances": Run on a running config starts another one instead of restarting it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[specta(optional)]
     pub allow_parallel: bool,
     /// Options of user-defined configurations (all optional; old `run.toml` files load unchanged).
     #[serde(flatten)]
@@ -72,7 +70,7 @@ pub struct RunConfig {
 }
 
 /// How a Java launch builds the project before starting (IDEA's Before launch › Build).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum BuildPolicy {
     /// Build the way this project's backend does it: incremental when possible.
@@ -103,7 +101,7 @@ impl BuildPolicy {
 }
 
 /// A step run before a configuration launches; a failing step aborts the launch.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BeforeLaunchTask {
     /// `run` (another configuration id) | `build` (project, or `target` = CMake build id) |
@@ -111,11 +109,9 @@ pub struct BeforeLaunchTask {
     /// `command` (a shell command line) | `toolWindow` (tool window id) |
     /// `maven` / `gradle` (goals or tasks command line).
     pub kind: String,
-    #[specta(optional)]
     #[serde(default)]
     pub target: String,
     /// Build tool project directory, relative to the opened project when possible.
-    #[specta(optional)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project_dir: Option<String>,
 }
@@ -129,109 +125,86 @@ fn is_true(b: &bool) -> bool {
 }
 
 /// Replaces both Compose launch fields; an absent pair inherits the target's current values.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposeOverride {
     pub ports: Vec<String>,
     pub run_options: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunExtras {
     /// Owning module, independent of the working directory; also supplies a JVM application's classpath.
     /// Empty means the project root.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub module: Option<String>,
     /// Values of the configuration type's own form fields (the command line derives from them).
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
-    #[specta(optional)]
     pub params: BTreeMap<String, String>,
     /// Folder in the Run/Debug Configurations tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub folder: Option<String>,
     /// Stored in the workspace (`.openidea/run.local.toml`, not shared) instead of `run.toml`.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[specta(optional)]
     pub local: bool,
     /// Off: the process gets only the configured variables.
     #[serde(default = "yes", skip_serializing_if = "is_true")]
-    #[specta(optional)]
     pub include_system_env: bool,
     /// Environment files (`.env`, `.yaml`/`.yml`, `.json`; relative to the project root) loaded before `env`, in order.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[specta(optional)]
     pub env_files: Vec<String>,
     /// "Redirect input from": the process reads this file as stdin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub stdin_file: Option<String>,
     /// "Save console output to file" (overwritten on each run).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub output_file: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[specta(optional)]
     pub before_launch: Vec<BeforeLaunchTask>,
     /// Before launch build for JVM launches; unset keeps the project's default (incremental).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub build_policy: Option<BuildPolicy>,
     /// Compound configurations: ids of the configurations started together.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[specta(optional)]
     pub compound: Vec<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[specta(optional)]
     pub show_on_stdout: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[specta(optional)]
     pub show_on_stderr: bool,
     /// Overrides Settings › Run › "Show the Run tool window when a process starts".
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub open_tool_window: Option<bool>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[specta(optional)]
     pub focus_tool_window: bool,
     /// "Emulate terminal in output console": the process runs on a pseudo-terminal
     /// (colours, line editing, full-screen programs); the console renders it as a terminal.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[specta(optional)]
     pub emulate_terminal: bool,
     /// Shell command line run on Stop before the process is signalled (e.g. `docker stop <name>`),
     /// with the run's working directory and environment.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub stop_command: Option<String>,
     /// Settings › Run Targets id the process runs on (over SSH); `None` = this machine.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub target: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub compose_override: Option<ComposeOverride>,
     /// The test framework a test configuration runs when detection recognised one that the
     /// command line doesn't name (a `package.json` script running `playwright test`): picks the
     /// test output parser and how a single test is selected.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub test_runner: Option<String>,
     /// Jest / Vitest "Watch for changes": the run stays alive and reruns the tests after each edit.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    #[specta(optional)]
     pub watch: bool,
     /// The plugin executor a launch goes through ("Run with <title>"): the plugin's id. Set
     /// on the launched copy, not saved; the plugin's executor-bound Java agent loads only then.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub executor: Option<String>,
     /// The command line the console shows instead of the one actually run, set while preparing
     /// a launch whose real command is a generated script (an Xcode run); never saved.
     #[serde(skip)]
-    #[specta(skip)]
     pub display: Option<String>,
 }
 
@@ -265,7 +238,7 @@ impl Default for RunExtras {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum OutputChunk {
     Stdout {
@@ -280,7 +253,7 @@ pub enum OutputChunk {
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunInfo {
     pub id: RunId,
@@ -293,7 +266,7 @@ pub struct RunInfo {
 }
 
 /// Snapshot and live output binding returned when reattaching to a running process.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunAttach {
     pub info: RunInfo,
