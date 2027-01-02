@@ -2,7 +2,8 @@
 # Usage: packaging/plugins.sh [key-file]
 # Writes the plugin marketplace of a release into dist/: each plugin of plugins/official as a signed package,
 # and plugins-index.json, which the app reads from the latest release (ide_host::plugins::OFFICIAL_MARKET_INDEX).
-# The key comes from `openidea-plugin keygen`. Without one the marketplace is there and empty.
+# The key comes from `openidea-plugin keygen`. Without one the marketplace is there and empty. With one it has every
+# plugin of plugins/official, or this fails. Their web pages are not checked in: `plugins/build.sh --web` builds them.
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$here/.." && pwd)"
@@ -26,12 +27,22 @@ fi
 for plugin in "$repo"/plugins/official/*/; do
   id="$(basename "$plugin")"
   if [ -d "$plugin/web-src" ] && [ ! -d "$plugin/web" ]; then
-    echo "left out $id: build its page first with plugins/build.sh official/$id" >&2
-    continue
+    echo "$id has no web page: build it first with plugins/build.sh --web" >&2
+    exit 1
   fi
   "$tool" pack "$plugin" --key "$1" --publisher openidea --out "$market/$id.oiplugin"
 done
 "$tool" index "$market" --publisher openidea --name "OpenIDEA GPUI" --key "$1" --out "$market/plugins-index.json"
+# What the app lists is the index, whatever was packed.
+missing=0
+for manifest in "$repo"/plugins/official/*/plugin.toml; do
+  id="$(sed -n 's/^id *= *"\(.*\)".*/\1/p' "$manifest" | head -n 1)"
+  if [ -z "$id" ] || ! grep -qF "\"id\": \"$id\"" "$market/plugins-index.json"; then
+    echo "the index lacks ${id:-the plugin of $manifest}" >&2
+    missing=1
+  fi
+done
+[ "$missing" = 0 ] || exit 1
 rm -f "$dist"/*.oiplugin
 cp "$market"/*.oiplugin "$market/plugins-index.json" "$dist/"
 if [ -d "$market/screenshots" ]; then

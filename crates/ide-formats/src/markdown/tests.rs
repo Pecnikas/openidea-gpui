@@ -376,6 +376,33 @@ fn a_heading_is_renamed_with_the_links_to_it() {
 }
 
 #[test]
+fn a_link_to_another_file_of_a_like_name_stays() {
+    let links = "[a](guide.md#start) [b](Guide.md#start) [c](page.html#start) [d](page#start) [e](page.md#start)\n";
+    let files = [("docs/a.md", links), ("docs/Guide.md", "# Start\n"), ("docs/guide.md", "# Start\n")];
+    let f = Folder::new(&[&files[..], &[("docs/page.md", "# Start\n"), ("docs/page.html", "<h1>")]].concat());
+    // Not on a disk that takes the two for one file.
+    if f.all().len() == 5 {
+        let done = f.renamed("docs/Guide.md", "# St|art\n", "Begin");
+        assert_eq!(done["docs/a.md"], links.replace("Guide.md#start", "Guide.md#begin"));
+        assert_eq!(f.used("docs/guide.md", "# St|art\n").len(), 1);
+    }
+    let done = f.renamed("docs/page.md", "# St|art\n", "Begin");
+    let renamed = links.replace("(page#start", "(page#begin").replace("page.md#start", "page.md#begin");
+    assert_eq!(done["docs/a.md"], renamed);
+}
+
+#[test]
+fn a_note_is_the_one_nearest_to_the_link() {
+    let link = "[[log#Start]] [[./log#Start]]\n";
+    let log = "# Start\n";
+    let f =
+        Folder::new(&[(".obsidian/x", ""), ("a/x.md", link), ("a/log.md", log), ("b/x.md", link), ("b/log.md", log)]);
+    let done = f.renamed("b/log.md", "# St|art\n", "Begin");
+    assert_eq!(done.keys().collect::<Vec<_>>(), ["", "b/x.md"]);
+    assert_eq!(done["b/x.md"], link.replace("Start", "Begin"));
+}
+
+#[test]
 fn a_label_is_renamed_without_changing_what_is_shown() {
     let f = project();
     let text = "[a][one] [one][] [one] ![one]\n\n[o|ne]: LICENSE\n[two]: LICENSE\n";
@@ -430,6 +457,19 @@ fn only_what_a_shown_file_links_to_wakes_its_check() {
     std::fs::write(f.dir.path().join("docs/guide.md"), "# New\n").unwrap();
     assert!(changed("docs/guide.md"));
     assert_eq!(f.problems("README.md", "[a](docs/guide.md#new)\n"), []);
+}
+
+#[test]
+fn the_file_asked_about_first_is_known_to_the_next() {
+    let a = "# A\n\n[b](b.md#b)\n";
+    let f = Folder::new(&[("a.md", a), ("b.md", "# B\n")]);
+    assert_eq!(f.used("a.md", "# |A\n\n[b](b.md#b)\n"), []);
+    assert_eq!(f.used("b.md", "# |B\n"), some(&[("a.md", "b")]));
+    assert_eq!(f.renamed("b.md", "# |B\n", "C")["a.md"], a.replace("#b", "#c"));
+    // Its page goes with a change of it, as any other.
+    std::fs::write(f.dir.path().join("a.md"), "# A\n").unwrap();
+    Markdown.changed(&f.dir.path().join("a.md"));
+    assert_eq!(f.used("b.md", "# |B\n"), []);
 }
 
 #[test]

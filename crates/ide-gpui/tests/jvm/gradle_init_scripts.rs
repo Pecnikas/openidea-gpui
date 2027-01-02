@@ -42,7 +42,7 @@ fn write(root: &Path, files: &[(&str, &str)]) {
 /// Runs `tasks` with every init script; the output, or the failure with it.
 fn run(gradle: &Path, root: &Path, tasks: &[&str]) -> Result<String, String> {
     let scripts = root.parent().unwrap().join("scripts");
-    let mut args = vec!["--console=plain".to_owned()];
+    let mut args = vec!["--console=plain".to_owned(), crate::gradle_isolated::own_registry(root)];
     for name in ["jvm", "encoding", "debug", "profile"] {
         args.extend(["--init-script".to_owned(), scripts.join(format!("{name}.init.gradle")).display().to_string()]);
     }

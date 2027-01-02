@@ -25,6 +25,7 @@ ide-heap = { path = "../crates/ide-heap", features = ["fuzzing"] }
 ide-http = { path = "../crates/ide-http", features = ["fuzzing"] }
 ide-jdwp = { path = "../crates/ide-jdwp", features = ["fuzzing"] }
 ide-jsonrpc = { path = "../crates/ide-jsonrpc", features = ["fuzzing"] }
+ide-language = { path = "../crates/ide-language", features = ["fuzzing"] }
 ide-notebook = { path = "../crates/ide-notebook", features = ["fuzzing"] }
 ide-profiler = { path = "../crates/ide-profiler", features = ["fuzzing"] }
 ide-ssh = { path = "../crates/ide-ssh", features = ["fuzzing"] }
@@ -328,6 +329,13 @@ bench = false
 [[bin]]
 name = "scrollback"
 path = "fuzz_targets/scrollback.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "assigned"
+path = "fuzz_targets/assigned.rs"
 test = false
 doc = false
 bench = false

@@ -140,10 +140,10 @@ fn closed_matches(
     let literals = |path: &Path, text: &str| super::literals_of(project, syntax, path, text);
     let fallback = |path: &Path| docs.configured_encoding_for(path);
     let text = ide_search::TextSource { overlay: &|_| None, fallback: &fallback };
-    let found = std::sync::Mutex::new(Vec::new());
-    let on_file = |file: ide_search::FileMatches| *found.lock().unwrap() = file.matches;
+    let found = parking_lot::Mutex::new(Vec::new());
+    let on_file = |file: ide_search::FileMatches| *found.lock() = file.matches;
     match ide_search::search_in_context(&project.root, &query, None, Some(&literals), text, cancel, &on_file) {
-        Ok(_) => found.into_inner().unwrap(),
+        Ok(_) => found.into_inner(),
         Err(_) => Vec::new(),
     }
 }
@@ -161,14 +161,14 @@ fn scope_targets(
     let mut query = query.clone();
     query.max_matches = u32::MAX;
     query.exclude.extend(project.search_excludes_for(&project.root, &query.scope));
-    let found = std::sync::Mutex::new(Vec::new());
-    super::search_project(project, syntax, &query, cancel, &|file| found.lock().unwrap().push(file.path))?;
+    let found = parking_lot::Mutex::new(Vec::new());
+    super::search_project(project, syntax, &query, cancel, &|file| found.lock().push(file.path))?;
     let real = |path: &Path| dunce::canonicalize(path).unwrap_or_else(|_| path.to_owned());
     let mut skip = std::collections::HashMap::<PathBuf, Vec<Pos>>::new();
     for target in listed {
         skip.entry(real(&target.path.0)).or_default().extend(target.skip.unwrap_or_default());
     }
-    let mut paths = found.into_inner().unwrap();
+    let mut paths = found.into_inner();
     paths.sort();
     let mut seen = std::collections::HashSet::new();
     Ok(paths
