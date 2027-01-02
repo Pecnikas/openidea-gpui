@@ -55,8 +55,21 @@ pub fn pages(cx: &mut App) -> Vec<PageSpec> {
     pages::ensure_builtins(cx);
     let mut pages = cx.default_global::<Registry>().pages.clone();
     pages.extend(crate::plugins::page::settings::pages(cx));
-    // Its choices follow the plugins, unlike the built-in pages, which are made once.
-    if let Some(section) = pages.iter_mut().find(|p| p.id == "vcs.confirmation").and_then(|p| p.sections.first_mut()) {
+    // Choices that follow the imported themes and the plugins, unlike the built-in pages, which are made once.
+    if let Some(page) = pages.iter_mut().find(|p| p.id == "appearance") {
+        let imported = crate::ui::theme::imported::choices(cx);
+        for option in page.sections.iter_mut().flat_map(|s| &mut s.options) {
+            if let Opt::Select { key, options, .. } = option
+                && THEME_KEYS.contains(&key.as_ref())
+            {
+                options.extend(imported.iter().cloned());
+            }
+        }
+    }
+    if ide_host::plugins::enabled()
+        && let Some(section) =
+            pages.iter_mut().find(|p| p.id == "vcs.confirmation").and_then(|p| p.sections.first_mut())
+    {
         section.options.push(crate::plugins::merge::setting(cx));
     }
     pages.sort_by(|a, b| {
@@ -66,6 +79,9 @@ pub fn pages(cx: &mut App) -> Vec<PageSpec> {
 }
 
 const BACKGROUND: &str = "appearance.backgroundImage";
+
+/// The settings that name a theme.
+const THEME_KEYS: [&str; 3] = ["appearance.theme", "appearance.preferredLightTheme", "appearance.preferredDarkTheme"];
 
 /// `editor.fontSize` → `/editor/fontSize`.
 pub fn pointer(key: &str) -> String {
