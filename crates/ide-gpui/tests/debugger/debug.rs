@@ -25,6 +25,11 @@ const PROGRAM: &str = "fn main() {
 const LOOP_LINE: u32 = 4;
 
 fn write_project(rig: &Rig) -> PathBuf {
+    // No test here asks it anything. Where it is missing, a balloon offers to install it and lies over the Debug window.
+    let (host, window) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().host.clone(), w.backend().window.clone()));
+    let scope = ide_workspace::settings::SettingsScope::Global;
+    let enabled = "languageServers.rust-analyzer.enabled".into();
+    ide_host::ops::project::settings_set(&host, &window, scope, enabled, "false".into()).unwrap();
     let dir = rig.project();
     std::fs::create_dir_all(dir.join("src")).unwrap();
     std::fs::write(dir.join("Cargo.toml"), common::debuggable_manifest("dbgtest")).unwrap();

@@ -439,9 +439,8 @@ fn wait(rig: &mut common::Rig, secs: u64, what: &str, mut done: impl FnMut(&mut 
 /// `rust-analyzer.exe`. Here a missing server fails the test.
 #[gpui_kit::test]
 fn go_to_definition_with_rust_analyzer_opens_the_other_file(cx: &mut TestAppContext) {
-    let exe = format!("rust-analyzer{}", std::env::consts::EXE_SUFFIX);
-    let path = std::env::var_os("PATH").unwrap_or_default();
-    assert!(std::env::split_paths(&path).any(|dir| dir.join(&exe).is_file()), "{exe} is on PATH");
+    // rustup puts a file of this name on PATH without the server, too.
+    assert!(ide_core::needs::on_path("rust-analyzer").is_some(), "rust-analyzer is not installed");
     let manifest = "[package]\nname = \"tiny\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
     let main = "mod shapes;\nuse shapes::Point;\n\nfn main() {\n    let p = Point { alpha: 1 };\n    let n: i32 = \"text\";\n    println!(\"{}\", p.alpha + n);\n}\n";
     let shapes = "pub struct Point {\n    pub alpha: i32,\n}\n";

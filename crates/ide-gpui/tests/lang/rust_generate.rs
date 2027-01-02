@@ -74,6 +74,7 @@ fn open_text(cx: &mut TestAppContext, main: &str) -> (common::Rig, Entity<DocVie
 
 #[gpui_kit::test]
 fn generate_implements_missing_members_and_adds_derives_and_accessors(cx: &mut TestAppContext) {
+    ide_core::require!("rust-analyzer");
     let (mut rig, view) = open(cx);
     let text = |cx: &VisualTestContext| view.read_with(cx, |v, cx| v.text(cx));
 
@@ -142,6 +143,7 @@ const IMPORTS: &str = concat!(
 
 #[gpui_kit::test]
 fn optimize_imports_drops_an_unused_one_and_completion_imports_what_it_inserts(cx: &mut TestAppContext) {
+    ide_core::require!("rust-analyzer");
     let manifest: &[u8] = b"[package]\nname = \"gen\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
     let mut rig = common::rig_with(cx, &[("Cargo.toml", manifest), ("src/main.rs", IMPORTS.as_bytes())]);
     rig.trust();
@@ -206,6 +208,7 @@ const BOOK: &str = concat!(
 /// rust-analyzer offers no getters for a struct that has one, and writes into the first impl.
 #[gpui_kit::test]
 fn the_chosen_accessors_go_into_the_impl_generate_was_invoked_in(cx: &mut TestAppContext) {
+    ide_core::require!("rust-analyzer");
     let (mut rig, view) = open_text(cx, BOOK);
     let text = |cx: &VisualTestContext| view.read_with(cx, |v, cx| v.text(cx));
     list_at(&mut rig, &view, 12, 0, "generate", "Generate a getter method");
