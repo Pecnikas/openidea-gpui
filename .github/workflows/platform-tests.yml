@@ -116,7 +116,6 @@ jobs:
           TARGETS: ${{ inputs.targets }}
           REPEAT: ${{ inputs.repeat || 1 }}
         run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           if [ "$RUNNER_OS" = Windows ]; then
             [ "$(command -v lldb-dap)" = /c/lldb/bin/lldb-dap ] || { echo "::error::lldb-dap is $(command -v lldb-dap)"; exit 1; }
             lldb-dap --version
