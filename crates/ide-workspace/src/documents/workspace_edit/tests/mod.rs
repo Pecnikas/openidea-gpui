@@ -890,3 +890,33 @@ fn a_replacement_is_kept_when_the_opened_file_cannot_be_put_back() {
     assert!(fs::read(&link).unwrap().is_empty(), "the opened file is left truncated");
     fs::remove_dir_all(recovery).unwrap();
 }
+
+/// An editor takes the refactoring for over once its text is put back, and an undo pressed meanwhile for nothing.
+#[test]
+fn what_a_failed_refactoring_puts_back_belongs_to_none() {
+    let tmp = tempfile::tempdir().unwrap();
+    let [first, second] = ["a.txt", "b.txt"].map(|name| tmp.path().join(name));
+    fs::write(&first, "old\n").unwrap();
+    fs::write(&second, "old\n").unwrap();
+    let events = Arc::new(parking_lot::Mutex::new(Vec::new()));
+    let sink = events.clone();
+    let docs = Documents::new(
+        Arc::new(move |event| sink.lock().push(event)),
+        Box::new(|_, _| ide_core::LanguageId::plain_text()),
+    );
+    docs.open(&first).unwrap();
+    docs.apply_workspace_edit_inner(&replace_old(&[&first, &second]), true, &mut |index| {
+        if index == 1 { Err(IdeError::new(ErrorKind::Io, "injected commit failure")) } else { Ok(()) }
+    })
+    .unwrap_err();
+    let patches: Vec<bool> = events
+        .lock()
+        .iter()
+        .filter_map(|event| match event {
+            IdeEvent::DocPatched { refactoring, .. } => Some(refactoring.is_some()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(patches, [true, false]);
+    assert_eq!(fs::read_to_string(&first).unwrap(), "old\n");
+}
