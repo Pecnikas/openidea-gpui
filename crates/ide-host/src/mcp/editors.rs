@@ -215,7 +215,9 @@ async fn project_problems(call: Call) -> IdeResult<Output> {
     let mut files: Vec<Value> = Vec::new();
     for (path, problem) in page.take(problems, &mut out) {
         match files.last_mut() {
-            Some(file) if file["filePath"] == path.as_str() => file["problems"].as_array_mut().unwrap().push(problem),
+            Some(file) if file["filePath"] == path.as_str() => {
+                file["problems"].as_array_mut().expect("built as an array").push(problem)
+            }
             _ => files.push(json!({ "filePath": path, "problems": [problem] })),
         }
     }
