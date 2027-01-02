@@ -9,7 +9,6 @@ license.workspace = true
 ide-core.workspace = true
 ide-syntax.workspace = true
 serde.workspace = true
-specta.workspace = true
 tree-sitter.workspace = true
 
 [dev-dependencies]

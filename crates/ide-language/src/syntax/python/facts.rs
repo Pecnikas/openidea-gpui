@@ -7,12 +7,11 @@
 use crate::syntax::lines::LineIndex;
 use crate::{LanguageId, Syntax};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use tree_sitter::{Node, Tree};
 
 /// One Python module's classes, in source order.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PythonFacts {
     pub classes: Vec<PythonClassFacts>,
@@ -23,7 +22,7 @@ pub struct PythonFacts {
 /// A `# noinspection Id1,Id2` comment (PyCharm's) and the code it covers: the statement
 /// right below it (a whole `def` / `class` with its decorators), or the whole file when it
 /// sits among the file's leading comments, followed by a blank line.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PythonSuppression {
     pub ids: Vec<String>,
@@ -31,7 +30,7 @@ pub struct PythonSuppression {
 }
 
 /// A class definition and the methods it declares.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PythonClassFacts {
     pub name: String,
@@ -45,7 +44,7 @@ pub struct PythonClassFacts {
 }
 
 /// A method definition the inspections can reason about.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PythonMethodFacts {
     pub name: String,
@@ -69,7 +68,7 @@ pub struct PythonMethodFacts {
 }
 
 /// What a method body does, for the shapes a check can decide without guessing.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum MethodBody {
     /// `pass`, `...`, a docstring, or nothing at all.

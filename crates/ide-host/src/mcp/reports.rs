@@ -3,18 +3,17 @@ use ide_command::command;
 use ide_core::{Diagnostic, IpcPath, Range};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashMap};
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileProblems {
     pub path: IpcPath,
     pub items: Vec<Diagnostic>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FocusedEditor {
     pub path: IpcPath,

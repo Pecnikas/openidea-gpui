@@ -7,7 +7,6 @@ use ide_command::command;
 use ide_core::{IdeResult, IpcPath};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::net::IpAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -206,7 +205,7 @@ fn wait_until_free(address: IpAddr, port: u16) {
 }
 
 /// What Settings › Agents › IDE MCP Server shows.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerStatus {
     pub running: bool,

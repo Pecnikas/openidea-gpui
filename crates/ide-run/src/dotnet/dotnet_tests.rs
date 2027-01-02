@@ -15,7 +15,6 @@ use ide_core::cli_process::{CliTool, Decoding};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
@@ -28,7 +27,7 @@ const DOTNET: CliTool = CliTool::new("dotnet", Decoding::ToolOutput);
 const BUILD_TIMEOUT: Duration = Duration::from_secs(600);
 const LIST_TIMEOUT: Duration = Duration::from_secs(120);
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DotnetTestDiscovery {
     /// The test assembly; TRX reports name it as the tests' `codeBase`.
@@ -38,7 +37,7 @@ pub struct DotnetTestDiscovery {
     pub tests: Vec<DiscoveredTest>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DiscoveredTest {
     /// Fully qualified class name; nested classes are joined with `+`.
