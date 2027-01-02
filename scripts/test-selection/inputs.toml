@@ -102,6 +102,11 @@ tests = ["ide-core:ignored_tests"]
 paths = ["Cargo.toml", "crates/*/Cargo.toml"]
 tests = ["ide-core:one_version"]
 
+# Looks for what the base of the app refers to.
+[[input]]
+paths = ["crates/ide-gpui/src/**"]
+tests = ["ide-core:gpui_base_layer"]
+
 # Looks for test files that no test binary has.
 [[input]]
 paths = ["crates/**/*.rs"]
@@ -171,7 +176,7 @@ packages = ["ide-host", "ide-lsp"]
 [jobs.linux-rest]
 except = ["ide-host", "ide-lsp", "ide-gpui"]
 # Selected by nearly every change, and seconds long: not worth a job of half an hour.
-ignore = ["ide-core:ignored_tests", "ide-core:test_modules", "ide-core:nextest_filters"]
+ignore = ["ide-core:ignored_tests", "ide-core:test_modules", "ide-core:nextest_filters", "ide-core:gpui_base_layer"]
 
 [jobs.linux-gpui]
 packages = ["ide-gpui"]

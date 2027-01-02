@@ -481,12 +481,9 @@ fn relevant_change(root: &Path, path: &Path, excluded: &dyn Fn(&Path) -> bool) -
     };
     // Build outputs and generated sources (e.g. KSP's `.kt` under target/) never trigger,
     // so a build cannot schedule itself.
-    if relative.components().any(|c| {
-        matches!(
-            c.as_os_str().to_str(),
-            Some("target" | "build" | "out" | "bin" | ".git" | "node_modules" | ".openidea")
-        )
-    }) || excluded(relative)
+    if relative.iter().any(|part| part == ".git" || part == "node_modules" || part == ".openidea")
+        || ide_core::folders::in_output_dir(root, path)
+        || excluded(relative)
     {
         return false;
     }
@@ -674,7 +671,8 @@ mod tests {
         assert!(relevant_change(dir.path(), &path, &settings));
         settings.project_structure.excluded.push("module/src/main/kotlin".into());
         assert!(!relevant_change(dir.path(), &path, &settings));
-        assert!(!relevant_change(dir.path(), &dir.path().join("module/src/build/pkg"), &Default::default()));
+        assert!(!relevant_change(dir.path(), &dir.path().join("module/target/pkg"), &Default::default()));
+        assert!(relevant_change(dir.path(), &dir.path().join("module/src/main/kotlin/build"), &Default::default()));
     }
 
     #[test]
