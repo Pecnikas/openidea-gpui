@@ -1,7 +1,10 @@
 //! Gradle build scripts (`build.gradle(.kts)`, `settings.gradle(.kts)`) and version catalogs (`*.versions.toml`):
 //! the `group:artifact:version` coordinates they declare, the coordinate under the caret for completion, and whether
 //! Maven Central has a newer stable version.
+mod repositories;
+
 use super::{DependencyUpdate, ManifestDependency};
+pub use repositories::Repository;
 use std::cmp::Ordering;
 
 /// Whether `name` is a file this module reads.
@@ -38,7 +41,7 @@ fn plain_version(v: &str) -> bool {
 }
 
 /// The string literals of a line-oriented text, as byte ranges of their contents (quotes excluded). Kotlin and Groovy
-/// strings in double or single quotes; comments (`//`, `#` in TOML) end the line.
+/// strings in double or single quotes; comments (`//` and `/* … */`, `#` in TOML) have none.
 fn strings(text: &str, toml: bool) -> Vec<(usize, usize)> {
     let mut out = Vec::new();
     let bytes = text.as_bytes();
@@ -49,6 +52,10 @@ fn strings(text: &str, toml: bool) -> Vec<(usize, usize)> {
             while i < bytes.len() && bytes[i] != b'\n' {
                 i += 1;
             }
+            continue;
+        }
+        if !toml && bytes[i..].starts_with(b"/*") {
+            i = text[i + 2..].find("*/").map_or(bytes.len(), |end| i + 2 + end + 2);
             continue;
         }
         if b == b'"' || b == b'\'' {
@@ -213,36 +220,14 @@ pub const PLUGIN_PORTAL: &str = "https://plugins.gradle.org/m2";
 
 /// The Maven repositories a settings script resolves plugins from (`pluginManagement { repositories { … } }`), as far
 /// as their addresses are written out; the Gradle Plugin Portal when it names none, as Gradle does.
-pub fn plugin_repositories(settings: &str) -> Vec<String> {
+pub fn plugin_repositories(settings: &str) -> Vec<Repository> {
     let code: Vec<(usize, char)> = code_chars(settings);
     let block = block_in(settings, &code, 0..settings.len(), "pluginManagement")
         .and_then(|outer| block_in(settings, &code, outer, "repositories"));
-    let Some(block) = block else { return vec![PLUGIN_PORTAL.to_owned()] };
-    let mut found: Vec<(usize, String)> = Vec::new();
-    for (name, address) in [
-        ("gradlePluginPortal", PLUGIN_PORTAL),
-        ("mavenCentral", ide_core::addresses::MAVEN_CENTRAL),
-        ("google", "https://dl.google.com/dl/android/maven2"),
-    ] {
-        found.extend(words(settings, &code, block.clone(), name).map(|at| (at, address.to_owned())));
+    match block {
+        Some(block) => repositories::repositories(settings, &code, block),
+        None => vec![Repository::unfiltered(PLUGIN_PORTAL)],
     }
-    for (from, to) in strings(settings, false) {
-        let address = &settings[from..to];
-        if block.contains(&from) && address.starts_with("https://") && !address.contains('$') {
-            let before = settings[..from - 1].trim_end_matches([' ', '(', '=', '\t']);
-            if ["maven", "url", "uri", "setUrl"].iter().any(|w| before.ends_with(w)) {
-                found.push((from, address.trim_end_matches('/').to_owned()));
-            }
-        }
-    }
-    found.sort();
-    let mut out: Vec<String> = Vec::new();
-    for (_, address) in found {
-        if !out.contains(&address) {
-            out.push(address);
-        }
-    }
-    out
 }
 
 /// The characters outside strings and comments.
@@ -290,7 +275,17 @@ fn block_in(
     range: std::ops::Range<usize>,
     name: &str,
 ) -> Option<std::ops::Range<usize>> {
-    words(text, code, range.clone(), name).find_map(|at| {
+    blocks_in(text, code, range, name).next().map(|(_, block)| block)
+}
+
+/// The blocks `name { … }` within `range`: where the word stands, and the inside.
+fn blocks_in<'a>(
+    text: &'a str,
+    code: &'a [(usize, char)],
+    range: std::ops::Range<usize>,
+    name: &'a str,
+) -> impl Iterator<Item = (usize, std::ops::Range<usize>)> + 'a {
+    words(text, code, range.clone(), name).filter_map(move |at| {
         let after = at + name.len();
         let open =
             after + text[after..].find(|c: char| !c.is_whitespace()).filter(|i| text[after + i..].starts_with('{'))?;
@@ -302,7 +297,7 @@ fn block_in(
                 _ => {}
             }
             if depth == 0 {
-                return Some(open + 1..i);
+                return Some((at, open + 1..i));
             }
         }
         None
@@ -573,9 +568,11 @@ mod tests {
 
     #[test]
     fn plugins_come_from_the_repositories_of_the_settings() {
-        assert_eq!(plugin_repositories(""), [PLUGIN_PORTAL]);
+        let addresses =
+            |settings: &str| -> Vec<String> { plugin_repositories(settings).into_iter().map(|r| r.address).collect() };
+        assert_eq!(addresses(""), [PLUGIN_PORTAL]);
         let elsewhere = "dependencyResolutionManagement { repositories { mavenCentral() } }";
-        assert_eq!(plugin_repositories(elsewhere), [PLUGIN_PORTAL]);
+        assert_eq!(addresses(elsewhere), [PLUGIN_PORTAL]);
         let kotlin = r#"pluginManagement {
     // repositories { mavenLocal() }
     includeBuild("build-logic")
@@ -591,7 +588,7 @@ mod tests {
 }
 dependencyResolutionManagement { repositories { mavenCentral() } }"#;
         assert_eq!(
-            plugin_repositories(kotlin),
+            addresses(kotlin),
             [
                 "https://dl.google.com/dl/android/maven2",
                 "https://repo.example.com/plugins",
@@ -599,12 +596,24 @@ dependencyResolutionManagement { repositories { mavenCentral() } }"#;
                 PLUGIN_PORTAL
             ]
         );
-        assert_eq!(plugin_repositories(&kotlin.replace('\n', "\r\n")), plugin_repositories(kotlin));
+        assert_eq!(addresses(&kotlin.replace('\n', "\r\n")), addresses(kotlin));
         let other = "// ё\npluginManagementё { repositories { mavenCentral() } }";
-        assert_eq!(plugin_repositories(other), [PLUGIN_PORTAL]);
+        assert_eq!(addresses(other), [PLUGIN_PORTAL]);
         let groovy =
             "pluginManagement { repositories { maven { url 'https://repo.example.com/m2' }\n mavenCentral() } }";
-        assert_eq!(plugin_repositories(groovy), ["https://repo.example.com/m2", "https://repo1.maven.org/maven2"]);
+        assert_eq!(addresses(groovy), ["https://repo.example.com/m2", "https://repo1.maven.org/maven2"]);
+        let removed = r#"pluginManagement { repositories { /* maven("https://retired.example/m2")
+            don't */ gradlePluginPortal() /* google() */ } }"#;
+        assert_eq!(addresses(removed), [PLUGIN_PORTAL]);
+    }
+
+    #[test]
+    fn dependencies_inside_block_comments_do_not_count() {
+        let text = "/* implementation(\"com.example:old:1.0\") isn't used */\nimplementation(\"com.example:new:2.0\")";
+        let found: Vec<_> = dependencies("build.gradle.kts", text).into_iter().map(|d| d.package).collect();
+        assert_eq!(found, ["com.example:new"]);
+        let glob = "exclude(\"**/*.txt\")\nimplementation(\"com.example:new:2.0\") // \"*/\"";
+        assert_eq!(dependencies("build.gradle.kts", glob).len(), 1);
     }
 
     #[test]
