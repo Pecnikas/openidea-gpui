@@ -622,6 +622,22 @@ fn undo_after_the_server_was_started_again_leaves_the_moves_of_the_new_one_alone
     machine.runtime.shutdown_background();
 }
 
+/// The manifest lookups join the folder of the other machine with a name; on Windows that puts a `\` between them.
+#[gpui_kit::test]
+fn a_path_joined_on_windows_is_found_on_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, rig) = remote(cx, &[("app/Cargo.toml", "[package]\n")]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let joined = |rest: &str| PathBuf::from(format!("{}{rest}", folder.display()));
+    let manifest = joined(r"\app\Cargo.toml");
+    assert!(!backend.exists(&manifest), "on Linux and macOS a backslash is part of a name");
+    backend.host.remote_link().unwrap().spell_as_on_windows();
+    assert!(backend.is_file(&manifest) && backend.is_dir(&joined(r"\app")));
+    assert!(!backend.exists(&joined(r"\app\none")));
+    assert_eq!(ide_gpui::backend::read_text(&backend.host, &manifest).unwrap(), "[package]\n");
+    machine.runtime.shutdown_background();
+}
+
 /// The two machines of these tests share a disk, so the file is out of sight until the server is asked to move it: the
 /// window must not look for it on its own computer.
 #[gpui_kit::test]
