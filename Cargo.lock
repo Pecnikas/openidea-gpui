@@ -6391,6 +6391,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ide-codegen"
+version = "0.1.56"
+dependencies = [
+ "ide-core",
+ "ide-text",
+ "regex",
+ "serde",
+ "serde_json",
+ "syn 2.0.119",
+ "tempfile",
+ "toml 0.9.12+spec-1.1.0",
+]
+
+[[package]]
 name = "ide-command"
 version = "0.1.56"
 dependencies = [
@@ -6648,6 +6662,7 @@ dependencies = [
  "ide-android-preview",
  "ide-build",
  "ide-buildfiles",
+ "ide-codegen",
  "ide-core",
  "ide-coverage",
  "ide-dap",
