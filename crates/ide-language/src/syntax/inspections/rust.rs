@@ -50,7 +50,9 @@ fn calls<'t>(ask: &Ask<'t>) -> Vec<(Node<'t>, &'t str)> {
                 let modifiers = node.named_children(&mut cursor).find(|c| c.kind() == "function_modifiers");
                 let words = modifiers.map_or("", |m| &ask.text[m.byte_range()]);
                 let name = node.child_by_field_name("name").map_or("", |n| &ask.text[n.byte_range()]);
-                inside = (words.split_whitespace().any(|w| w == "async"), name);
+                // One that asks whether it is on a runtime blocks only where there is none.
+                let asks = ask.text[node.byte_range()].contains("Handle::try_current(");
+                inside = (!asks && words.split_whitespace().any(|w| w == "async"), name);
             }
             // A closure may go to `spawn_blocking`; one that is async has a block of its own.
             "closure_expression" => inside.0 = false,
@@ -166,6 +168,12 @@ mod tests {
         let fixed = text.replace("std::fs::read_to_string(p)", "tokio::fs::read_to_string|(p).await");
         let expected = [("std::fs::read_to_string".to_owned(), Some(fixed)), ("std::fs::read_dir".to_owned(), None)];
         assert_eq!(found("rust-blocking-files-in-async", text), expected);
+    }
+
+    #[test]
+    fn code_that_asks_for_a_runtime_first() {
+        let text = "async fn a() {\n    if tokio::runtime::Handle::try_current().is_ok() { return b().await; }\n    std::thread::sleep(D);\n}\n";
+        assert_eq!(found("rust-blocking-in-async", text), []);
     }
 
     #[test]
