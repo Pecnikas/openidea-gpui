@@ -727,6 +727,51 @@ fn an_unlinked_maven_project_joins_those_the_other_machine_has(cx: &mut TestAppC
     machine.runtime.shutdown_background();
 }
 
+/// Each is shown and changed from the list the project's machine has: nothing of it is lost.
+#[gpui_kit::test]
+fn lists_of_the_project_are_shown_and_changed_as_the_other_machine_has_them(cx: &mut TestAppContext) {
+    use ide_gpui::infra::deploy::{ConfigDialog, ConfigEvent};
+    use ide_gpui::lang::rust::packages::cargofeatures;
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = "[[deployment.groups]]\nid = \"kept-group\"\nname = \"Kept\"\n\
+                [[deployment.servers]]\nid = \"kept-server\"\nname = \"Kept\"\nkind = \"local\"\nrootPath = \"/srv\"\n\
+                [[scopes]]\nname = \"note.txt\"\npattern = \"file:note.txt\"\n\
+                [[fileColors.colors]]\nscope = \"note.txt\"\ncolor = \"green\"\n\
+                [languages.rust]\nfeatures = [\"app/kept\"]\n";
+    let manifest = "[package]\nname = \"app\"\nversion = \"0.1.0\"\n\n[features]\nkept = []\nadded = []\n";
+    let (machine, folder, mut rig) = remote(cx, &[(".openidea/settings.toml", kept), ("Cargo.toml", manifest)]);
+    let stored = || std::fs::read_to_string(folder.join(".openidea/settings.toml")).unwrap();
+    let ws = rig.ws.clone();
+
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.deployment_configuration(window, cx)));
+    let dialog = ws.read_with(&rig.cx, |w, _| w.deploy_dialog::<ConfigDialog>()).unwrap();
+    rig.until("the servers", |cx| dialog.read_with(cx, |d, _| d.servers.len() == 1 && d.groups.len() == 1));
+    dialog.update(&mut rig.cx, |_, cx| cx.emit(ConfigEvent::AddGroup("Added".into())));
+    rig.until("the group", |cx| dialog.read_with(cx, |d, _| d.groups.len() == 2));
+    assert!(stored().contains("kept-group") && stored().contains("group-added"), "{}", stored());
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.close_dialog(window, cx)));
+
+    let view = open_at(&mut rig, &folder, "Cargo.toml", "added");
+    let feature = |cx: &mut VisualTestContext, row| view.read_with(cx, |v, _| v.decor.marks.feature_at(row));
+    rig.until("the chosen feature", |cx| feature(cx, 5) == Some(("app/kept".into(), true)));
+    view.update(&mut rig.cx, |v, cx| cargofeatures::toggle(v, "app/added".into(), cx));
+    rig.until("the other feature", |cx| feature(cx, 6) == Some(("app/added".into(), true)));
+    assert!(stored().contains("app/kept") && stored().contains("app/added"), "{}", stored());
+
+    let backend = ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let color = |cx: &mut VisualTestContext, name: &str| {
+        let colors = cx.update(|_, cx| ide_gpui::ui::filecolor::resolver(&backend, cx));
+        colors.color_name(&folder.join(name), ide_gpui::ui::filecolor::Place::EditorTabs).map(str::to_owned)
+    };
+    rig.until("the colour", |cx| color(cx, "note.txt").as_deref() == Some("green"));
+    let editors = ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    editors.update(&mut rig.cx, |a, cx| a.set_file_color(&folder.join("Cargo.toml"), Some("blue"), cx));
+    rig.until("the new colour", |cx| color(cx, "Cargo.toml").as_deref() == Some("blue"));
+    assert_eq!(color(&mut rig.cx, "note.txt").as_deref(), Some("green"));
+    assert_eq!(stored().matches("note.txt").count(), 3, "{}", stored());
+    machine.runtime.shutdown_background();
+}
+
 #[gpui_kit::test]
 fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestAppContext) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
