@@ -255,7 +255,7 @@ impl Panel {
                 })
             })
             .collect();
-        let root = backend.host.project(&backend.window).map(|p| p.root.clone()).unwrap_or_default();
+        let root = backend.host.project_root(&backend.window).unwrap_or_default();
         let mut panel = Self {
             workspace,
             backend,
@@ -361,7 +361,7 @@ impl Panel {
         cx.notify()
     }
     pub fn open(&mut self, i: usize, window: &mut Window, cx: &mut Context<Self>) {
-        if !self.backend.host.project(&self.backend.window).is_ok_and(|p| p.root == self.root) {
+        if !self.backend.host.project_root(&self.backend.window).is_ok_and(|root| root == self.root) {
             self.clear(cx);
             self.error = Some("The project changed. Reopen the analysis.".into());
             return;
@@ -513,7 +513,7 @@ impl Panel {
         let restrict = self.restrict.clone();
         let root = self.root.clone();
         let task = self.backend.call(cx, move |host, w| async move {
-            if host.project(&w)?.root != root {
+            if host.project_root(&w)? != root {
                 return Err(IdeError::invalid("The project changed. Reopen the analysis."));
             }
             if mode == Mode::GoVet {
@@ -677,11 +677,11 @@ impl Panel {
         };
         let root = self.root.clone();
         let task = self.backend.call(cx, move |host, w| async move {
-            if host.project(&w)?.root != root {
+            if host.project_root(&w)? != root {
                 return Err(IdeError::invalid("The project changed. Reopen the analysis."));
             }
             analysis::structural_validate(&host, query).await?;
-            let profile = host.project(&w)?.settings.effective().inspections;
+            let profile = crate::backend::effective_settings(&host, &w).inspections;
             let id = format!("structural:{name}");
             if profile.active().contains_key(&id) {
                 return Err(IdeError::invalid("An inspection with this name already exists"));
@@ -785,7 +785,7 @@ impl Panel {
     fn commit(&mut self, edit: WorkspaceEdit, n: usize, cx: &mut Context<Self>) {
         let root = self.root.clone();
         let task = self.backend.call(cx, move |host, w| async move {
-            if host.project(&w)?.root != root {
+            if host.project_root(&w)? != root {
                 return Err(IdeError::invalid("The project changed. Run the search again."));
             }
             ops::lsp::apply_workspace_edit(&host, &w, edit).await

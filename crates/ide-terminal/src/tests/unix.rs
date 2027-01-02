@@ -329,56 +329,84 @@ fn env_is_applied() {
     assert!(out.contains("xterm-256color|OpenIDEA|42"), "{out:?}");
 }
 
+/// Gives `opts` the home folder `home`, for zsh too. Ubuntu's `/etc/zsh/zshrc` sets up completion, which asks a question
+/// before the first prompt where others may write to one of its folders, as on GitHub's runners; not with this variable.
 #[cfg(unix)]
-#[test]
-fn activation_precedes_the_first_prompt_without_echo_or_history() {
-    let home = std::env::temp_dir().join(format!("openidea-activation-{}", std::process::id()));
+fn set_home(opts: &mut TerminalOptions, home: &Path) {
+    for key in ["HOME", "ZDOTDIR"] {
+        opts.env.insert(key.into(), home.to_string_lossy().into_owned());
+    }
+    opts.env.insert("skip_global_compinit".into(), "1".into());
+}
+
+/// Whether `shell`, such as `/bin/zsh`, is there; says so where the test has to skip itself.
+#[cfg(unix)]
+fn has_shell(shell: &str) -> bool {
+    let found = Path::new(shell).exists();
+    if !found {
+        let name = shell.rsplit('/').next().unwrap();
+        ide_core::needs::skipped(name, &format!("there is no {shell}"));
+    }
+    found
+}
+
+#[cfg(unix)]
+fn check_activation(shell: &str) {
+    if !has_shell(shell) {
+        return;
+    }
+    let home =
+        std::env::temp_dir().join(format!("openidea-activation-{}-{}", std::process::id(), shell.replace('/', "")));
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join("activate me"), "export VIRTUAL_ENV=/test/env\necho activation-output >&2\n").unwrap();
-    for shell in ["/bin/bash", "/bin/zsh"] {
-        if !Path::new(shell).exists() {
-            continue;
-        }
-        let h = harness();
-        let mut opts = sh("");
-        opts.shell = Some(shell.into());
-        opts.args = vec!["-i".into()];
-        opts.cwd = home.clone().into();
-        opts.shell_integration = true;
-        for key in ["HOME", "ZDOTDIR"] {
-            opts.env.insert(key.into(), home.to_string_lossy().into_owned());
-        }
-        let (tx, rx) = mpsc::channel();
-        let info = h
-            .manager
-            .spawn_shell(
-                opts,
-                Some("source './activate me'"),
-                "test".into(),
-                h.sink.clone(),
-                Box::new(move |chunk| {
-                    let _ = tx.send(chunk);
-                }),
-            )
-            .unwrap();
-        let first = read_until(&rx, "\x1b]133;B\x07");
-        h.manager.write(info.id, "history\n").unwrap();
-        let history = read_until(&rx, "\x1b]133;B\x07");
-        h.manager.write(info.id, "exit\n").unwrap();
-        wait_exit(&h, info.id);
-        assert!(first.contains("VIRTUAL_ENV=/test/env\x07"), "{shell}: {first:?}");
-        assert_eq!(first.matches("activation-output").count(), 1, "{shell}: {first:?}");
-        assert!(!first.contains("activate me"), "{shell}: {first:?}");
-        assert!(!history.contains("activate me"), "{shell}: {history:?}");
-    }
+    let h = harness();
+    let mut opts = sh("");
+    opts.shell = Some(shell.into());
+    opts.args = vec!["-i".into()];
+    opts.cwd = home.clone().into();
+    opts.shell_integration = true;
+    set_home(&mut opts, &home);
+    let (tx, rx) = mpsc::channel();
+    let info = h
+        .manager
+        .spawn_shell(
+            opts,
+            Some("source './activate me'"),
+            "test".into(),
+            h.sink.clone(),
+            Box::new(move |chunk| {
+                let _ = tx.send(chunk);
+            }),
+        )
+        .unwrap();
+    let first = read_until(&rx, "\x1b]133;B\x07");
+    h.manager.write(info.id, "history\n").unwrap();
+    let history = read_until(&rx, "\x1b]133;B\x07");
+    h.manager.write(info.id, "exit\n").unwrap();
+    wait_exit(&h, info.id);
+    assert!(first.contains("VIRTUAL_ENV=/test/env\x07"), "{shell}: {first:?}");
+    assert_eq!(first.matches("activation-output").count(), 1, "{shell}: {first:?}");
+    assert!(!first.contains("activate me"), "{shell}: {first:?}");
+    assert!(!history.contains("activate me"), "{shell}: {history:?}");
     std::fs::remove_dir_all(home).unwrap();
 }
 
 #[cfg(unix)]
 #[test]
+fn activation_precedes_the_first_prompt_of_bash_without_echo_or_history() {
+    check_activation("/bin/bash");
+}
+
+#[cfg(unix)]
+#[test]
+fn activation_precedes_the_first_prompt_of_zsh_without_echo_or_history() {
+    check_activation("/bin/zsh");
+}
+
+#[cfg(unix)]
+#[test]
 fn bash_integration_reports_cwd() {
-    if !Path::new("/bin/bash").exists() {
-        ide_core::needs::skipped("bash", "there is no /bin/bash");
+    if !has_shell("/bin/bash") {
         return;
     }
     let h = harness();
@@ -400,9 +428,12 @@ fn bash_integration_reports_cwd() {
 /// non-ASCII letters: the integration prints them percent-encoded in the OSC 7 URL, and the
 /// session's working directory is the folder.
 #[cfg(unix)]
-#[test]
-fn integration_reports_folders_named_with_url_characters() {
-    let root = std::env::temp_dir().join(format!("openidea-osc7-test-{}", std::process::id()));
+fn check_folders_named_with_url_characters(shell: &str) {
+    if !has_shell(shell) {
+        return;
+    }
+    let root =
+        std::env::temp_dir().join(format!("openidea-osc7-test-{}-{}", std::process::id(), shell.replace('/', "")));
     let home = root.join("home");
     std::fs::create_dir_all(&home).unwrap();
     let folders = [
@@ -415,34 +446,40 @@ fn integration_reports_folders_named_with_url_characters() {
         std::fs::create_dir_all(root.join(name)).unwrap();
     }
     let mut wrong = Vec::new();
-    for shell in ["/bin/zsh", "/bin/bash"] {
-        if !Path::new(shell).exists() {
-            continue;
+    let h = harness();
+    let mut opts = sh("");
+    opts.shell = Some(shell.into());
+    opts.args = Vec::new();
+    opts.shell_integration = true;
+    set_home(&mut opts, &home);
+    let (info, rx) = spawn_collect(&h, opts);
+    read_until(&rx, "\x1b]133;B\x07");
+    for (name, encoded) in folders {
+        let dir = root.join(name).to_string_lossy().into_owned();
+        h.manager.write(info.id, &format!("cd '{dir}'\n")).unwrap();
+        let out = read_until(&rx, "\x1b]133;B\x07");
+        let url = out.rsplit_once("\x1b]7;").and_then(|(_, rest)| rest.split_once('\x07')).map(|(url, _)| url);
+        let cwd = h.manager.list_key("test").first().map(|s| s.cwd.clone());
+        if !url.is_some_and(|url| url.ends_with(encoded)) || cwd.as_deref() != Some(dir.as_str()) {
+            wrong.push(format!("{shell} {name:?}: url {url:?}, session cwd {cwd:?}"));
         }
-        let h = harness();
-        let mut opts = sh("");
-        opts.shell = Some(shell.into());
-        opts.args = Vec::new();
-        opts.shell_integration = true;
-        opts.env.insert("HOME".into(), home.to_string_lossy().into_owned());
-        opts.env.insert("ZDOTDIR".into(), home.to_string_lossy().into_owned());
-        let (info, rx) = spawn_collect(&h, opts);
-        read_until(&rx, "\x1b]133;B\x07");
-        for (name, encoded) in folders {
-            let dir = root.join(name).to_string_lossy().into_owned();
-            h.manager.write(info.id, &format!("cd '{dir}'\n")).unwrap();
-            let out = read_until(&rx, "\x1b]133;B\x07");
-            let url = out.rsplit_once("\x1b]7;").and_then(|(_, rest)| rest.split_once('\x07')).map(|(url, _)| url);
-            let cwd = h.manager.list_key("test").first().map(|s| s.cwd.clone());
-            if !url.is_some_and(|url| url.ends_with(encoded)) || cwd.as_deref() != Some(dir.as_str()) {
-                wrong.push(format!("{shell} {name:?}: url {url:?}, session cwd {cwd:?}"));
-            }
-        }
-        h.manager.write(info.id, "exit\n").unwrap();
-        let _ = wait_exit(&h, info.id);
     }
+    h.manager.write(info.id, "exit\n").unwrap();
+    let _ = wait_exit(&h, info.id);
     let _ = std::fs::remove_dir_all(&root);
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+#[cfg(unix)]
+#[test]
+fn bash_integration_reports_folders_named_with_url_characters() {
+    check_folders_named_with_url_characters("/bin/bash");
+}
+
+#[cfg(unix)]
+#[test]
+fn zsh_integration_reports_folders_named_with_url_characters() {
+    check_folders_named_with_url_characters("/bin/zsh");
 }
 
 /// Shell integration in a real shell: OSC 133 B after the prompt, the Python environment at
@@ -450,7 +487,7 @@ fn integration_reports_folders_named_with_url_characters() {
 /// command mode (where Ctrl-E Ctrl-U would not), so the next Enter runs nothing.
 #[cfg(unix)]
 fn check_prompt_integration(shell: &str, vi: &str) {
-    if !Path::new(shell).exists() {
+    if !has_shell(shell) {
         return;
     }
     let home = std::env::temp_dir().join(format!("openidea-prompt-test-{}-{}", std::process::id(), vi.len()));
@@ -461,8 +498,7 @@ fn check_prompt_integration(shell: &str, vi: &str) {
         opts.shell = Some(shell.into());
         opts.args = Vec::new();
         opts.shell_integration = true;
-        opts.env.insert("HOME".into(), home.to_string_lossy().into_owned());
-        opts.env.insert("ZDOTDIR".into(), home.to_string_lossy().into_owned());
+        set_home(&mut opts, &home);
         opts.env.insert("VIRTUAL_ENV".into(), "/tmp/openidea-venv".into());
         let (info, rx) = spawn_collect(&h, opts);
         let mut out = read_until(&rx, "\x1b]133;B\x07");
@@ -501,8 +537,7 @@ fn bash_integration_marks_the_prompt_and_clears_the_line() {
 #[cfg(unix)]
 #[test]
 fn bash_integration_survives_a_trailing_semicolon_in_prompt_command() {
-    if !Path::new("/bin/bash").exists() {
-        ide_core::needs::skipped("bash", "there is no /bin/bash");
+    if !has_shell("/bin/bash") {
         return;
     }
     let home = std::env::temp_dir().join(format!("openidea-prompt-command-test-{}", std::process::id()));

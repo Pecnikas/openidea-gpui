@@ -2,6 +2,7 @@
 //! then java-debug (inside jdtls) or the Kotlin adapter is asked to launch it.
 
 use crate::exec::launch::join;
+use crate::lang::jvm::build::{GRADLE_SCRIPTS, is_gradle_root};
 use crate::lang::jvm::java::javarun::{self, JavaArgs};
 use ide_core::{IdeError, IdeResult};
 use ide_dap::LaunchConfig;
@@ -10,6 +11,12 @@ use ide_host::ops;
 use ide_run::RunConfig;
 use serde_json::{Map, Value, json};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+/// Set by integration tests: a configuration's `testJavaDebugServer` parameter then names a local DAP server that
+/// stands in for jdtls. The app never sets it, so the parameter means nothing there.
+#[doc(hidden)]
+pub static TEST_DEBUG_SERVER: AtomicBool = AtomicBool::new(false);
 
 pub const JAVA_ADAPTER: &str = "java-debug";
 
@@ -111,8 +118,7 @@ async fn imported_name(host: &Host, window: &str, root: &Path, main_class: Optio
 /// build's top directory holds no `src`: its modules do, so the whole tree counts there, except
 /// hidden and generated folders, `buildSrc` and builds of their own (a nested `settings.gradle*`).
 fn has_sources(module: &Path, ext: &str) -> bool {
-    let has_settings = |d: &Path| d.join("settings.gradle").exists() || d.join("settings.gradle.kts").exists();
-    let multi = has_settings(module);
+    let multi = is_gradle_root(module);
     let mut pending = vec![if multi { module.to_path_buf() } else { module.join("src") }];
     while let Some(dir) = pending.pop() {
         let Ok(entries) = std::fs::read_dir(&dir) else { continue };
@@ -122,9 +128,9 @@ fn has_sources(module: &Path, ext: &str) -> bool {
             let name = name.to_string_lossy();
             if kind.is_dir() {
                 let skip = multi
-                    && (name.starts_with('.')
-                        || matches!(&*name, "build" | "bin" | "node_modules" | "buildSrc")
-                        || has_settings(&entry.path()));
+                    && (name == "buildSrc"
+                        || !ide_core::folders::is_searched_dir(module, &entry.path())
+                        || is_gradle_root(&entry.path()));
                 if !skip {
                     pending.push(entry.path());
                 }
@@ -347,8 +353,7 @@ fn attach_project_dir(dir: &Path, config: &RunConfig) -> Option<PathBuf> {
         let module = config.extras.params.get("module").map_or("", |m| m.trim().trim_matches(':'));
         return Some(dir.join(module.replace(':', "/")));
     }
-    let top =
-        config.kind == "gradle" && (dir.join("settings.gradle").exists() || dir.join("settings.gradle.kts").exists());
+    let top = config.kind == "gradle" && is_gradle_root(dir);
     if !top {
         return Some(dir.to_path_buf());
     }
@@ -361,8 +366,7 @@ fn attach_project_dir(dir: &Path, config: &RunConfig) -> Option<PathBuf> {
     let mut apps = Vec::new();
     let mut pending = vec![(dir.to_path_buf(), 0)];
     while let Some((module, depth)) = pending.pop() {
-        let script =
-            ["build.gradle.kts", "build.gradle"].iter().find_map(|f| std::fs::read_to_string(module.join(f)).ok());
+        let script = GRADLE_SCRIPTS.iter().find_map(|f| std::fs::read_to_string(module.join(f)).ok());
         if depth > 0 && script.is_some_and(|s| APPLICATION.is_match(&s)) {
             apps.push(module.clone());
         }
@@ -432,10 +436,10 @@ pub async fn attach_launch(
         Debugger::Java => {}
     }
     // Integration tests can substitute a local DAP server for jdtls without changing the attach request.
-    #[cfg(feature = "test-support")]
-    let recorded = config.extras.params.get("testJavaDebugServer").and_then(|s| s.parse::<u16>().ok());
-    #[cfg(not(feature = "test-support"))]
-    let recorded: Option<u16> = None;
+    let recorded = TEST_DEBUG_SERVER
+        .load(Ordering::Relaxed)
+        .then(|| config.extras.params.get("testJavaDebugServer")?.parse::<u16>().ok())
+        .flatten();
     let server = match recorded {
         Some(server) => server,
         None => {

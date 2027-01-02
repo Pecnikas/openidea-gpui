@@ -8,6 +8,7 @@ import plan as planner
 
 RULES = {
     "nothing": {"paths": ["docs/**", "*.md"]},
+    "everything": {"paths": ["settings.toml"]},
     "input": [{"paths": ["languages/**"], "crates": ["low"]}, {"paths": ["samples/**"], "tests": ["top:smoke"]}],
     "jobs": {"top": {"packages": ["top"]}, "rest": {"except": ["top"], "ignore": ["low:lists"]}, "app": {"builds": ["top"]}},
 }
@@ -100,6 +101,9 @@ class PlanTest(unittest.TestCase):
             self.assertEqual(self.selected("docs/a.md", path), planner.ALL, path)
         self.assertEqual(self.selected(), planner.ALL)
 
+    def test_a_file_may_be_known_to_reach_everything(self):
+        self.assertEqual(self.selected("docs/a.md", "settings.toml"), planner.ALL)
+
     def test_the_lock_file_selects_the_users_of_what_changed(self):
         def locked(before, after):
             files = {"before": {"Cargo.lock": LOCK}, "after": {"Cargo.lock": LOCK.replace(before, after)}}
@@ -150,7 +154,7 @@ class CheckTest(unittest.TestCase):
     FILES = {
         "crates/low/src/lib.rs": 'include_str!("../../../languages/go.toml"); include_str!("../data/own.txt")',
         "crates/top/tests/smoke.rs": "",
-        "languages/go.toml": "", "samples/a/b.txt": "", "docs/a.md": "", "README.md": "", "other/a.txt": "",
+        "settings.toml": "", "languages/go.toml": "", "samples/a/b.txt": "", "docs/a.md": "", "README.md": "", "other/a.txt": "",
     }
 
     def problems(self, file="crates/top/src/lib.rs", text="", rules=RULES):
@@ -161,6 +165,9 @@ class CheckTest(unittest.TestCase):
         self.assertEqual(self.problems(), [])
         self.assertEqual(self.problems(text='Path::new(env!("CARGO_MANIFEST_DIR")).join("../../samples")'), [])
         self.assertEqual(self.problems(text='join("../outside.txt");\n // include_str!("../../../other/a.txt")'), [])
+
+    def test_a_read_of_what_reaches_everything_passes(self):
+        self.assertEqual(self.problems(text='include_str!("../../../settings.toml")'), [])
 
     def test_unknown_reads_fail(self):
         for text in (
@@ -194,6 +201,19 @@ class CheckTest(unittest.TestCase):
             self.assertEqual(len(self.problems(text=text, rules=rules)), count, glob)
         rules = {**RULES, "computed": [{"file": "crates/top/src/lib.rs", "reads": ["samples/**"]}]}
         self.assertEqual(len(self.problems(rules=rules)), 1, "an entry nobody needs")
+
+    def test_what_the_plan_ignores_is_run_by_the_job_lists(self):
+        workflow = """jobs:
+  lists:
+    steps:
+      - run: cargo test --locked -p low --test lists --test more
+  other:
+    steps:
+      - run: cargo test -p low --test own
+"""
+        for names, missing in ((["low:lists", "low:more"], []), (["low:lists", "low:own"], ["low:own"]), (["top:lists"], ["top:lists"])):
+            self.assertEqual(check.unlisted({"jobs": {"rest": {"ignore": names}}}, workflow), missing)
+        self.assertEqual(check.unlisted(RULES, "jobs:\n"), ["low:lists"])
 
 
 if __name__ == "__main__":

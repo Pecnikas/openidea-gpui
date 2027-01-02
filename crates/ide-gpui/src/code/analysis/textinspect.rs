@@ -2,6 +2,7 @@
 //! text has rested, with their fixes in Show Context Actions (Alt+Enter).
 
 use crate::backend::{Backend, BackendEvent};
+use crate::code::analysis::CHECK_DELAY;
 use crate::code::analysis::inspections::{is_on, is_shown, producer_name, profile_of};
 use crate::code::lsp::{Intel, pos_at};
 use crate::edit::editor::DocView;
@@ -12,9 +13,7 @@ use ide_core::{Diagnostic, IdeEvent, LanguageId, Severity};
 use ide_language::{Finding, Intention, IntentionStyle};
 use std::ops::Range;
 use std::path::Path;
-use std::time::Duration;
 
-const DELAY: Duration = Duration::from_millis(300);
 /// Not for files with a JSON schema, whose types are checked against that.
 const WITHOUT_SCHEMA: &str = "yaml-incompatible-types";
 /// Not for the sources of tests.
@@ -93,7 +92,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.text_inspections.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let asked = this.update(cx, |v, cx| {
             let text = v.text(cx);
@@ -102,7 +101,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
             let may_block =
                 v.language == "rust" && may_block(&crate::exec::targets::slashes(&v.rel_path().to_string_lossy()));
             let task = v.backend.call(cx, move |host, w| async move {
-                let settings = host.project(&w)?.settings.effective();
+                let settings = crate::backend::effective_settings(&host, &w);
                 let (profile, style) = (profile_of(&settings), style_of(unit, &settings));
                 let wanted = |producer: &str| !(may_block && producer.starts_with("rust-blocking"));
                 let syntax = host.syntax();
@@ -216,7 +215,7 @@ impl CodeActionProvider for Fixes {
             let Some((backend, language, unit, mut found)) = asked else { return Ok(Vec::new()) };
             let task = cx.update(|cx| {
                 backend.call(cx, move |host, w| async move {
-                    let settings = host.project(&w)?.settings.effective();
+                    let settings = crate::backend::effective_settings(&host, &w);
                     let (profile, style) = (profile_of(&settings), style_of(unit, &settings));
                     let syntax = host.syntax();
                     found.retain(|f| is_on(&profile, f.producer));

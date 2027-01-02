@@ -4,7 +4,6 @@ use crate::api::Repo;
 use crate::cli;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
@@ -13,7 +12,7 @@ const POINTER: &str = "version https://git-lfs.github.com/spec/v1";
 /// LFS pointer files are a few hundred bytes at most.
 const MAX_POINTER: u64 = 1024;
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LfsStatus {
     /// `git lfs` runs.

@@ -1,7 +1,7 @@
 //! Paths on the IPC boundary are `/`-separated on every OS, so the UI can split,
 //! join and compare them without caring about Windows. Path fields of IPC types
 //! are [`IpcPath`]: a `PathBuf` (derefs to `Path`) that serializes `C:\a\b` (and `\\?\C:\a\b`) as
-//! `C:/a/b` and is a plain `string` in the generated bindings.
+//! `C:/a/b` and is a plain string in JSON.
 //!
 //! Incoming paths need nothing: Windows accepts `C:/a/b`, and `Path` equality
 //! and hashing are component-wise.
@@ -30,9 +30,8 @@ pub fn to_ipc(p: &Path) -> String {
 }
 
 /// A path field of an IPC type.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord, specta::Type)]
-#[specta(transparent)]
-pub struct IpcPath(#[specta(type = String)] pub PathBuf);
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct IpcPath(pub PathBuf);
 
 impl IpcPath {
     pub fn into_path_buf(self) -> PathBuf {
