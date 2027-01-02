@@ -284,7 +284,7 @@ pub fn project_workspace_member_set(
     Ok(())
 }
 
-#[command(trust = always, remote = queued)]
+#[command(trust = always, remote = local)]
 pub fn cancel_request(host: &Host, id: RequestId) {
     host.cancel_request(id);
 }
