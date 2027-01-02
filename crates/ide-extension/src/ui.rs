@@ -10,14 +10,13 @@ use crate::index::ContributionIndex;
 use crate::point::{Disposable, ExtensionPoint, Package, Placement, Prepared};
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 /// One projected declaration.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UiContribution {
     pub plugin_id: String,
@@ -26,7 +25,6 @@ pub struct UiContribution {
     /// Stable within (plugin, point): the client keys its registrations on it.
     pub key: String,
     /// The validated declaration, shaped by the point.
-    #[specta(type = specta_typescript::Unknown)]
     pub decl: serde_json::Value,
 }
 

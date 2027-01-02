@@ -795,7 +795,7 @@ impl Debugger {
     }
 
     /// An install of js-debug that offered `retry` ends with `result`, without downloading anything.
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn finish_install_for_test(
         &mut self,
         retry: (PathBuf, ide_run::RunConfig),

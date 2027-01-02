@@ -14,7 +14,6 @@ use crate::plugins::PluginHost;
 use ide_core::{IdeError, IdeResult};
 use ide_extension::{Package, check_relative};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Component, Path, PathBuf};
 
 /// Most files under one web root.
@@ -91,7 +90,7 @@ pub(in crate::plugins) fn web_files(pkg: &Package, entry: &str, what: &str) -> R
 }
 
 /// The page of a web view, for the client to load in its frame.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebPage {
     /// `<plugin id>/<revision>/<entry>` under the `openidea-plugin` scheme. The
@@ -101,7 +100,7 @@ pub struct WebPage {
 }
 
 /// A web frame's API 1.3 PTY request. The frame never supplies an executable path or cwd.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebPtyCommand {
     pub program: String,

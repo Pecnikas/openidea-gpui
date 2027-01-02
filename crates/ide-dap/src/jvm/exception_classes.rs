@@ -10,11 +10,10 @@ use crate::session::Session;
 use ide_jvm_inspect::ExceptionClassSpec;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use specta::Type;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExceptionClassBreakpoint {
     pub id: String,
@@ -29,7 +28,7 @@ pub struct ExceptionClassBreakpoint {
 }
 
 /// What a session's exception class breakpoints can do.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExceptionClassSupport {
     /// Whose class names the session takes: `java`.

@@ -1103,8 +1103,7 @@ async fn a_checkout_reports_progress_and_can_be_cancelled() {
     assert!(started.elapsed() < Duration::from_secs(10));
 }
 
-/// What `smoke/svn.test.ts` checks, through `openidea-server`'s protocol (in-memory, as
-/// `tests/remote/rpc.rs` does) so that CI's Rust job runs it: the server finds the working copy of a
+/// Through `openidea-server`'s protocol (in-memory, as `tests/remote/rpc.rs` does): the server finds the working copy of a
 /// trusted project and lists, commits and logs it with svn non-interactive. (Review T2.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_working_copy_through_the_server_protocol() {

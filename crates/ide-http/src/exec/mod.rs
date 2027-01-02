@@ -17,7 +17,6 @@ pub(crate) use save::save_body;
 pub use send::{MAX_REDIRECTS, execute};
 pub(crate) use send::{check_sendable, execute_with_sink, sent_headers};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -35,14 +34,13 @@ pub const MAX_BODY: usize = 16 * 1024 * 1024;
 pub const MAX_RAW_HISTORY_BODY: usize = 256 * 1024 * 1024;
 
 /// A request ready to send: variables substituted, includes read.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreparedRequest {
     pub name: Option<String>,
     pub method: String,
     pub url: String,
     pub headers: Vec<(String, String)>,
-    #[specta(type = Option<String>)]
     pub body: Option<RequestBody>,
 }
 
@@ -104,7 +102,7 @@ pub(crate) struct ResponseSink<'a> {
 }
 
 /// One followed redirect: the response and the `Location` it pointed to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RedirectHop {
     pub status: u16,
@@ -112,7 +110,7 @@ pub struct RedirectHop {
     pub location: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpResponse {
     pub status: u16,
@@ -155,7 +153,7 @@ pub struct HttpResponse {
 }
 
 /// Live progress of a single HTTP request, emitted as response headers and body chunks arrive.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum HttpStreamEvent {
     /// Response headers arrived (after any followed redirects).
