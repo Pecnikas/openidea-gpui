@@ -335,6 +335,52 @@ mod tests {
     }
 
     #[test]
+    fn the_socket_folder_is_created_for_the_user_alone_and_narrowed_when_it_is_open() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mode = |dir: &Path| std::fs::metadata(dir).unwrap().mode() & 0o777;
+        let dir = run_dir(tmp.path(), "s.sock").unwrap();
+        assert_eq!(dir, tmp.path().join("run"));
+        assert_eq!(mode(&dir), 0o700);
+        for open in [0o755, 0o770, 0o701] {
+            std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(open)).unwrap();
+            ensure_private_dir(&dir).unwrap();
+            assert_eq!(mode(&dir), 0o700, "was {open:o}");
+        }
+    }
+
+    /// Anybody can create `/tmp/openidea-<uid>` first: what they put there must not hold the socket.
+    #[test]
+    fn a_socket_folder_somebody_else_prepared_is_refused() {
+        let tmp = tempfile::tempdir().unwrap();
+        let refused = |dir: &Path| {
+            let error = ensure_private_dir(dir).unwrap_err();
+            assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+            error.to_string()
+        };
+        let target = tmp.path().join("target");
+        std::fs::create_dir(&target).unwrap();
+        std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let link = tmp.path().join("link");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        assert!(refused(&link).contains("is not a private directory"));
+        assert_eq!(std::fs::metadata(&target).unwrap().mode() & 0o777, 0o755, "the link is not followed");
+        let file = tmp.path().join("file");
+        std::fs::write(&file, "").unwrap();
+        assert!(refused(&file).contains("is not a private directory"));
+
+        // Only root can give a folder away; for everybody else `/` is somebody else's.
+        let foreign = if rustix::process::geteuid().is_root() {
+            let dir = tmp.path().join("foreign");
+            std::fs::create_dir(&dir).unwrap();
+            std::os::unix::fs::chown(&dir, Some(65534), None).unwrap();
+            dir
+        } else {
+            PathBuf::from("/")
+        };
+        assert!(refused(&foreign).contains("is owned by uid"));
+    }
+
+    #[test]
     fn an_exited_process_nobody_reaped_does_not_exist() {
         assert!(process_exists(std::process::id() as i32));
         let mut child = Command::new("sleep").arg("60").spawn().unwrap();

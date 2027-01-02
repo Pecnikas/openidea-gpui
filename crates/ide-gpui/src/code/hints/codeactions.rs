@@ -233,8 +233,7 @@ impl CodeActionProvider for Fixes {
                             range,
                             version,
                         ));
-                        let project = host.project(&w)?;
-                        let read = |path: &std::path::Path| project.text_of(path).ok();
+                        let read = |path: &std::path::Path| crate::backend::text_of(&host, &w, path).ok();
                         let levels =
                             crate::lang::rust::rustlint::levels(&snap.path, &snap.text, &rust_problems, range, &read);
                         // The pages stay last.

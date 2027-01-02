@@ -2,7 +2,6 @@
 
 pub mod cmake;
 pub mod cppcode;
-pub mod cppgen;
 pub mod cpptests;
 pub mod headersource;
 pub mod sanitizers;

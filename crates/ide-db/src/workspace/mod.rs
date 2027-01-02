@@ -6,7 +6,6 @@ use crate::manager::DbManager;
 use crate::{DbDriver, QueryResult, sql};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::io::{BufWriter, Write};
 use std::time::{Duration, Instant};
 use tempfile::{NamedTempFile, TempPath};
@@ -20,7 +19,7 @@ const MAX_RESULT_COLUMNS: usize = 256;
 const WORKSPACE_INPUT_LIMITS: WorkspaceInputLimits =
     WorkspaceInputLimits { max_rows: 100_000, max_cell_bytes: 1_048_576, max_bytes: 16_777_216 };
 
-#[derive(Debug, Deserialize, Serialize, Type)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", rename = "DbWorkspaceJoinRelation")]
 pub struct WorkspaceJoinRelation {
     pub source_id: String,
@@ -29,14 +28,14 @@ pub struct WorkspaceJoinRelation {
     pub table: String,
 }
 
-#[derive(Debug, Deserialize, Serialize, Type)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", rename = "DbWorkspaceJoinColumn")]
 pub struct WorkspaceJoinColumn {
     pub relation: u32,
     pub column: String,
 }
 
-#[derive(Debug, Deserialize, Serialize, Type)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", rename = "DbWorkspaceJoinCondition")]
 pub struct WorkspaceJoinCondition {
     /// The right relation is the next table in the chain.
@@ -44,7 +43,7 @@ pub struct WorkspaceJoinCondition {
     pub right_column: String,
 }
 
-#[derive(Debug, Deserialize, Serialize, Type)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", rename = "DbWorkspaceJoinProjection")]
 pub struct WorkspaceJoinProjection {
     pub relation: u32,
@@ -52,7 +51,7 @@ pub struct WorkspaceJoinProjection {
     pub column: Option<String>,
 }
 
-#[derive(Debug, Deserialize, Serialize, Type)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", rename = "DbWorkspaceJoinPlan")]
 pub struct WorkspaceJoinPlan {
     pub tables: Vec<WorkspaceJoinRelation>,

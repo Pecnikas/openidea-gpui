@@ -1,11 +1,10 @@
 //! Types shared by the runtime and the host.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::PathBuf;
 use std::time::Duration;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NotificationLevel {
     Info,
@@ -14,7 +13,7 @@ pub enum NotificationLevel {
 }
 
 /// Whether the IDE window is light or dark, as `ui.appearance()` reports it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Appearance {
     #[default]
@@ -51,7 +50,7 @@ pub struct Invocation {
     pub confirmed_tool_call: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitActionBranch {
     pub name: String,
@@ -59,7 +58,7 @@ pub struct GitActionBranch {
     pub remote: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitActionCommit {
     pub repository: String,
@@ -67,7 +66,7 @@ pub struct GitActionCommit {
     pub subject: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GitActionContext {
     pub repositories: Vec<String>,
     pub branch: Option<GitActionBranch>,
@@ -75,7 +74,7 @@ pub struct GitActionContext {
     pub commits: Vec<GitActionCommit>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RevisionComparison {
     pub repository: String,
@@ -85,14 +84,14 @@ pub struct RevisionComparison {
     pub right_label: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProjectViewNodeKind {
     File,
     Directory,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ProjectViewNativeNode {
     pub id: String,
     pub path: String,
@@ -100,7 +99,7 @@ pub struct ProjectViewNativeNode {
     pub kind: ProjectViewNodeKind,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ProjectViewProjectionNode {
     ExistingNode {
@@ -160,7 +159,7 @@ impl std::fmt::Display for HostError {
 }
 
 /// A plugin's status bar item.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StatusItem {
     pub text: String,
@@ -169,12 +168,11 @@ pub struct StatusItem {
     pub command: Option<String>,
     /// Opened on click instead of running `command` when not empty (API 1.14).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[specta(optional)]
     pub menu: Vec<StatusMenuEntry>,
 }
 
 /// An entry of a plugin status bar item's menu (API 1.14, `ui.set-status-item-menu`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StatusMenuEntry {
     /// Runs one of the plugin's commands with `argument`.
@@ -192,7 +190,7 @@ pub enum StatusMenuEntry {
 }
 
 /// A plugin's highlight rule for Run and Debug console output (API 1.12, `ui.set-console-rules`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsoleRule {
     pub pattern: String,
@@ -208,7 +206,7 @@ pub struct ConsoleRule {
 }
 
 /// A clickable link rule for Run and Debug console output (API 1.21, `ui.set-console-links`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConsoleLinkRule {
     pub pattern: String,
@@ -225,7 +223,7 @@ pub struct ConsoleLinkRule {
 pub const MAX_PICK_ITEMS: usize = 5000;
 
 /// An entry of a plugin's `pick`, `pick-many` or `pick-at`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PickItem {
     pub key: String,
@@ -233,7 +231,7 @@ pub struct PickItem {
     pub description: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct PickerPage {
     pub items: Vec<PickItem>,
     pub next: Option<String>,
@@ -251,7 +249,7 @@ pub enum PickerStep {
 }
 
 /// Where `ui.pick-at` shows its list: 0-based `line` of `path` in the call's window.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PickAnchor {
     pub path: String,
@@ -259,14 +257,14 @@ pub struct PickAnchor {
 }
 
 /// A group of file extensions in a plugin's native chooser.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PluginFileFilter {
     pub name: String,
     pub extensions: Vec<String>,
 }
 
 /// A host-inspected replacement. Times are milliseconds since the Unix epoch.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgramChange {
     pub capability: String,
@@ -281,7 +279,7 @@ pub struct ProgramChange {
 
 /// What a plugin asks the user (`ui.pick`, `ui.pick-many`, `ui.input`,
 /// `ui.input-multiline`, `ui.confirm`, `ui.message`, `ui.read-key`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Prompt {
     #[serde(rename_all = "camelCase")]
@@ -344,7 +342,7 @@ pub enum Prompt {
 }
 
 /// Kinds of workbench events a plugin can subscribe to (`on-event:<kind>`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum EventKind {
     DocumentChanged,
@@ -497,7 +495,7 @@ impl EventKind {
 }
 
 /// How the user started an action.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ActionSource {
     Keyboard,
@@ -522,7 +520,7 @@ impl ActionSource {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActionPerformed {
     pub action: String,
@@ -532,7 +530,7 @@ pub struct ActionPerformed {
 }
 
 /// Debounced worktree changes. Paths use the same absolute form as `file-saved`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FilesChanged {
     /// Canonical absolute root of the project where changes occurred (API 1.18).
     #[serde(default)]
@@ -550,7 +548,7 @@ pub struct FilesChanged {
 /// classes it redefined, and the failure message when the reload failed (or the "JVM contains
 /// obsolete methods" note). A plugin's agent refreshes its framework registrations in that JVM
 /// without redefining the classes again, which would drop their breakpoints.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavaClassesRedefined {
     pub session: String,
@@ -560,7 +558,7 @@ pub struct JavaClassesRedefined {
 }
 
 /// The focused editor's input mode and optional visual sub-mode.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct InputMode {
     pub path: String,
     pub mode: String,
@@ -569,7 +567,7 @@ pub struct InputMode {
 
 /// The caret moved in the focused editor. Positions are 0-based; `col` counts
 /// UTF-16 code units, as everywhere in the plugin API.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CaretMoved {
     pub path: String,
@@ -581,7 +579,7 @@ pub struct CaretMoved {
 }
 
 /// Coarse syntax class at the focused editor’s primary insertion point.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EditorSyntaxContext {
     Code,
@@ -592,7 +590,7 @@ pub enum EditorSyntaxContext {
 }
 
 /// A semantic transition, not a keystroke or document delta.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorSyntaxSnapshot {
     /// Absolute in desktop IPC; canonical project-relative path at the guest boundary.
@@ -603,12 +601,11 @@ pub struct EditorSyntaxSnapshot {
     pub document_version: u64,
     /// Host admission identity. Never accepted from IPC or serialized to the guest.
     #[serde(skip)]
-    #[specta(skip)]
     pub admission: u64,
 }
 
 /// One UTF-16 replacement in a locally edited editor document.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DocumentTextChange {
     pub from: u32,
     pub to: u32,
@@ -616,7 +613,7 @@ pub struct DocumentTextChange {
 }
 
 /// Local changes accepted by the editor's shared document model.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentChanged {
     pub path: String,
@@ -628,7 +625,7 @@ pub struct DocumentChanged {
     pub changes: Vec<DocumentTextChange>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebsocketReady {
     pub plugin_id: String,
@@ -644,7 +641,7 @@ pub struct WebSocketRequest {
 }
 
 /// Frames received from a host-owned WebSocket and its transport state.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebSocketBatch {
     pub messages: Vec<Vec<u8>>,
@@ -666,7 +663,7 @@ pub struct PluginResolvableCompletionList {
 }
 
 /// One usage-limit window reported by an agent (API 1.24).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentUsageLimit {
     pub window: String,
@@ -675,14 +672,14 @@ pub struct AgentUsageLimit {
 }
 
 /// Payload delivered to `agent-limits-changed` event subscribers (API 1.24).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentLimitsChangedEvent {
     pub provider: String,
 }
 
 /// Payload delivered to `http-environment-changed` event subscribers.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpEnvironmentChangedEvent {
     pub path: String,
@@ -690,7 +687,7 @@ pub struct HttpEnvironmentChangedEvent {
 }
 
 /// Stdout/stderr output chunk delivered to `run-output` event subscribers (API 1.21).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunOutputEvent {
     pub run_id: String,
@@ -701,7 +698,7 @@ pub struct RunOutputEvent {
 
 /// Paths whose problems changed, delivered to `problems-changed-paths`
 /// subscribers (API 1.26).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProblemsChangedPathsEvent {
     /// Deduplicated workspace paths whose problems changed.
@@ -715,7 +712,7 @@ pub struct ProblemsChangedPathsEvent {
 }
 
 /// A workbench event delivered to plugins.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "value")]
 pub enum WorkbenchEvent {
     DocumentChanged(DocumentChanged),
@@ -835,7 +832,7 @@ pub struct RepositoryInfo {
 }
 
 /// A file a pending commit changes (WIT `commit.commit-change`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitChange {
     pub repository: String,
@@ -849,7 +846,7 @@ pub struct CommitChange {
 }
 
 /// What Commit would commit (WIT `commit.commit-draft`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitDraft {
     pub revision: u64,
@@ -859,7 +856,7 @@ pub struct CommitDraft {
 }
 
 /// A problem a plugin's before-commit check reported (WIT `commit-checker.commit-problem`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitProblem {
     pub message: String,
@@ -1095,7 +1092,7 @@ pub struct ProviderDocument {
     pub text: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename = "PluginLocation")]
 pub struct Location {
     pub path: PathBuf,
@@ -1187,7 +1184,7 @@ pub enum RenamePolicyDecision {
 }
 
 /// Target range and optional placeholder returned by `rename-provider.prepare-rename` (API 1.21).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrepareRenameResult {
     pub range: ide_core::Range,
@@ -1206,7 +1203,7 @@ pub struct PluginInlayHint {
 
 /// One node of an editor syntax snapshot (`syntax-decorations-provider`).
 /// `parent` indexes this same list.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntaxNodeSnapshot {
     pub name: String,
@@ -1215,7 +1212,7 @@ pub struct SyntaxNodeSnapshot {
 }
 
 /// A theme-token mark returned by one plugin. `plugin` is assigned by the host.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntaxDecoration {
     pub plugin: String,
@@ -1226,7 +1223,7 @@ pub struct SyntaxDecoration {
 }
 
 /// A mark's own foreground for dark and for light themes.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntaxForeground {
     pub dark: String,
@@ -1243,7 +1240,7 @@ pub struct PluginSyntaxMark {
 
 /// Answer of `plugin_syntax_decorations`. `stale` means the document changed
 /// while the plugins were running; `marks` is then empty.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntaxDecorationBatch {
     pub version: u64,
@@ -1255,7 +1252,7 @@ pub struct SyntaxDecorationBatch {
     pub marks: Vec<SyntaxDecoration>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewButton {
     pub id: String,
@@ -1264,7 +1261,7 @@ pub struct ViewButton {
     pub enabled: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewTreeItem {
     pub key: String,
@@ -1276,7 +1273,7 @@ pub struct ViewTreeItem {
     pub expanded: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewListItem {
     pub key: String,
@@ -1285,7 +1282,7 @@ pub struct ViewListItem {
     pub detail: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "value")]
 pub enum FieldValue {
     Label(String),
@@ -1296,7 +1293,7 @@ pub enum FieldValue {
     Choice { options: Vec<String>, selected: String },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewField {
     pub key: String,
@@ -1305,14 +1302,14 @@ pub struct ViewField {
 }
 
 /// A sortable table's order: the column and the direction.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TableSort {
     pub column: u32,
     pub descending: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ViewTable {
     pub columns: Vec<String>,
@@ -1326,7 +1323,7 @@ pub struct ViewTable {
     pub sort: Option<TableSort>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "value")]
 pub enum ViewBody {
     Message(String),
@@ -1338,7 +1335,7 @@ pub enum ViewBody {
 }
 
 /// What a view or custom editor shows.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct View {
     pub toolbar: Vec<ViewButton>,
@@ -1347,7 +1344,7 @@ pub struct View {
 }
 
 /// A tab of the Services pane of a plugin's node (`detail-provider.detail`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceTab {
     pub id: String,
@@ -1355,7 +1352,7 @@ pub struct ServiceTab {
     pub body: ServicePane,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum ServicePane {
     Message(String),
@@ -1365,7 +1362,7 @@ pub enum ServicePane {
     Log(ServiceLog),
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceLog {
     pub program: String,
@@ -1374,7 +1371,7 @@ pub struct ServiceLog {
 }
 
 /// A switch above the log; when on, `args` are appended and the program restarts.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ServiceLogToggle {
     pub id: String,
@@ -1383,7 +1380,7 @@ pub struct ServiceLogToggle {
 }
 
 /// The table rows the UI shows.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Viewport {
     pub first_row: u32,
@@ -1391,7 +1388,7 @@ pub struct Viewport {
 }
 
 /// A user action in a view.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum ViewEvent {
     Button { id: String },
@@ -1433,7 +1430,7 @@ pub struct ClipboardContent {
 }
 
 /// A notification button that runs one of the publishing plugin's commands.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotificationAction {
     pub label: String,
@@ -1442,7 +1439,7 @@ pub struct NotificationAction {
 }
 
 /// An open editor reported by its window.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenEditor {
     pub path: String,
@@ -1451,7 +1448,7 @@ pub struct OpenEditor {
     pub active: bool,
 }
 /// Find in Files options.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextQuery {
     pub pattern: String,
@@ -1462,27 +1459,27 @@ pub struct TextQuery {
     pub exclude: Vec<String>,
 }
 /// A search hit, using UTF-16 coordinates.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct TextMatch {
     pub location: Location,
     pub line: String,
 }
 /// Bounded search results.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TextSearch {
     pub matches: Vec<TextMatch>,
     pub limit_hit: bool,
 }
 /// A file's problems from one producer.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FileProblems {
     pub path: String,
     pub source: String,
     pub diagnostics: Vec<ide_core::Diagnostic>,
 }
 /// An editor decoration.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Decoration {
     pub range: ide_core::Range,
@@ -1502,21 +1499,19 @@ pub struct Decoration {
     /// An inline label (API 1.25 `set-labels`): drawn over the text at `range.start`
     /// (an empty range) instead of marking it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub label: Option<String>,
     /// Typography override for the decoration (API 1.26 `set-fonts` / `set-label-fonts`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub font: Option<DecorationFont>,
 }
 /// Colors of a styled editor decoration (API 1.17).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DecorationColors {
     pub foreground: Option<String>,
     pub background: Option<String>,
 }
 /// Font family of a decoration (API 1.26).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DecorationFontFamily {
     /// The editor's configured font family.
@@ -1527,7 +1522,7 @@ pub enum DecorationFontFamily {
     Ui,
 }
 /// Font weight of a decoration (API 1.26).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DecorationFontWeight {
     Normal,
@@ -1536,7 +1531,7 @@ pub enum DecorationFontWeight {
     Bold,
 }
 /// Font style of a decoration (API 1.26).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DecorationFontStyle {
     Normal,
@@ -1544,24 +1539,20 @@ pub enum DecorationFontStyle {
 }
 /// Typography override of an editor decoration (API 1.26). Unset dimensions
 /// keep the decoration's normal styling.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DecorationFont {
     /// Font family; `None` keeps the editor font.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub family: Option<DecorationFontFamily>,
     /// Font size as a percentage of the editor font size, 50-200.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub size_percent: Option<u16>,
     /// Font weight.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub weight: Option<DecorationFontWeight>,
     /// Font style.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub style: Option<DecorationFontStyle>,
 }
 
@@ -1573,7 +1564,7 @@ impl DecorationFont {
 }
 /// A hover-card action button (API 1.21): runs one of the plugin's declared commands
 /// as if the user ran it from Find Action, then closes the card. No new capability.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CardAction {
     pub icon: Option<String>,
@@ -1583,7 +1574,7 @@ pub struct CardAction {
     pub argument: Option<String>,
 }
 /// A plugin banner above a file's text editors (API 1.27).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct EditorNotice {
     pub level: String,
     pub text: String,
@@ -1591,7 +1582,7 @@ pub struct EditorNotice {
     pub actions: Vec<CardAction>,
 }
 /// A tree decoration.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FileDecoration {
     pub badge: Option<String>,
     pub style: String,
@@ -1604,7 +1595,7 @@ pub struct FileDecoration {
     pub icon: Option<String>,
 }
 /// Commit metadata, date in Unix seconds.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitInfo {
     pub id: String,
@@ -1617,7 +1608,7 @@ pub struct CommitInfo {
     pub parents: Vec<String>,
 }
 /// One zero-based line's attribution, date in Unix seconds.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct BlameLine {
     pub line: u32,
     pub commit: String,
@@ -1814,7 +1805,7 @@ pub struct PluginDataSource {
 pub const MAX_RUN_ANYTHING_ITEMS: usize = 100;
 
 /// A Run Anything entry from a plugin's `run-anything-provider` export (API 1.18).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunAnythingItem {
     pub label: String,
@@ -1827,7 +1818,7 @@ pub struct RunAnythingItem {
 pub const MAX_RUN_CONFIG_COMPLETIONS: usize = 200;
 
 /// A completion for a field of a plugin's own run configuration (API 1.18).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunConfigCompletion {
     pub label: String,
@@ -1917,7 +1908,7 @@ pub struct PluginDatabaseQueryResult {
 }
 
 /// Optional text for an editor tab; neither field changes the document identity.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct EditorTabPresentation {
     pub title: Option<String>,
     pub tooltip: Option<String>,

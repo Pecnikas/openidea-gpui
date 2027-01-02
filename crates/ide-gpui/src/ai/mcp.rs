@@ -1,4 +1,4 @@
-//! The IDE's MCP server in the native window (`features/mcp`): a tool call that changes the project asks here first
+//! The IDE's MCP server in the native window: a tool call that changes the project asks here first
 //! (Allow / Deny); the server follows the `mcpServer.enabled` setting, switched in Tools and shown in the status bar.
 
 use crate::backend::Backend;

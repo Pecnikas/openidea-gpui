@@ -8,7 +8,6 @@
 
 use ide_core::{LanguageId, Range, SymbolKind};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -145,7 +144,7 @@ pub struct LanguageConfig {
 
 /// `[editing]` of a language definition: plain data for the editor's typing rules. It replaces the rules the editor
 /// has built in for the language.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EditingRules {
     /// A line whose code ends with one of these indents the next line (`{ ( [` always do).
@@ -202,7 +201,7 @@ impl EditingRules {
 /// `[rainbow-brackets]` of a language definition: node names of its editor (Lezer)
 /// grammar, so angle brackets are coloured only where the syntax tree says they
 /// delimit something, never in comparisons or shifts.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RainbowBracketNodes {
     /// Nodes spanning `<` … `>` whose delimiters pair up: type argument and parameter lists.
@@ -255,7 +254,7 @@ pub struct FrameworkFiles {
     pub stop_markers: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all(serialize = "camelCase", deserialize = "kebab-case"))]
 pub struct IndentConfig {
     // Plugin languages also round-trip through the desktop's JSON representation.
@@ -460,7 +459,7 @@ fn default_transport() -> String {
 }
 
 /// The UI-facing view of a language.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LanguageInfo {
     pub id: LanguageId,
@@ -472,31 +471,24 @@ pub struct LanguageInfo {
     pub indent: Option<IndentConfig>,
     /// A debug adapter is configured (breakpoints make sense in these files).
     #[serde(default)]
-    #[specta(optional)]
     pub debuggable: bool,
     /// Names of the configured language servers (Settings › Inspections).
     #[serde(default)]
-    #[specta(optional)]
     pub language_servers: Vec<String>,
     /// Exact file names and file-name patterns of the definition (Settings › File Types).
     #[serde(default)]
-    #[specta(optional)]
     pub filenames: Vec<String>,
     /// First-line regex of the definition (shebangs, `<?php`).
     #[serde(default)]
-    #[specta(optional)]
     pub first_line: Option<String>,
     /// Content of a new scratch file; `$END$` marks where the caret goes.
     #[serde(default)]
-    #[specta(optional)]
     pub scratch_template: Option<String>,
     /// Syntax nodes whose `<` `>` rainbow brackets colour (Color Scheme › Rainbow brackets).
     #[serde(default)]
-    #[specta(optional)]
     pub rainbow_brackets: RainbowBracketNodes,
     /// Typing rules (`[editing]`): indentation where the language has no editor mode, pairing.
     #[serde(default)]
-    #[specta(optional)]
     pub editing: EditingRules,
 }
 
@@ -521,7 +513,7 @@ impl From<&LanguageConfig> for LanguageInfo {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FoldKind {
     Region,
@@ -530,7 +522,7 @@ pub enum FoldKind {
     Compact,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FoldRange {
     pub start_line: u32,
     pub end_line: u32,
@@ -538,7 +530,7 @@ pub struct FoldRange {
 }
 
 /// A symbol definition extracted for the project index.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SymbolTag {
     pub name: String,
