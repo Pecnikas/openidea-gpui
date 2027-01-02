@@ -180,8 +180,10 @@ fn upload_sync_and_a_wrong_password_against_a_real_sftp_server(cx: &mut TestAppC
     assert!(on_screen(&mut rig, "sync-row-css/site.css"));
     click(&mut rig, "sync-run");
     until_remote(&mut rig, "/config/site/css/site.css", "body {}");
-    assert_eq!(remote("/config/site/index.html").as_deref(), Some("<h1>hello</h1>"));
+    until_remote(&mut rig, "/config/site/index.html", "<h1>hello</h1>");
     rig.until("the dialog to close", |cx| ws.read_with(cx, |w, _| w.deploy_dialog::<SyncDialog>().is_none()));
+    // Remote Host lists the server again after the sync. Still at it below, it would ask for the password as well.
+    rig.until("the new listing", |cx| panel.read_with(cx, |p, _| p.entry("/config/site/css").is_some()));
 
     // A wrong password asks again with the error; cancelling uploads nothing.
     let ssh = rig.ws.read_with(&rig.cx, |w, _| w.deployment_settings().servers[0].ssh_config.clone());
