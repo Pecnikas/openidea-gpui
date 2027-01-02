@@ -1,7 +1,7 @@
 //! The edits waiting in one editor's file, moved along with its text until the next answer.
 
 use super::{End, MOVED_ON, Queue, QueueEvent, WORKING, paint, sentence};
-use crate::edit::editor::DocView;
+use crate::edit::editor::{DocView, HostText};
 use crate::edit::paint::decor;
 use crate::ui::prompt::Level;
 use gpui_kit::component::input::{
@@ -463,10 +463,20 @@ pub fn arrive(view: &mut DocView, cx: &mut Context<DocView>) {
 /// Waits until the host holds the editor's text; false when it cannot get there.
 pub async fn settled(view: &WeakEntity<DocView>, cx: &mut AsyncApp) -> bool {
     loop {
-        match view.read_with(cx, |v, cx| v.sync_state(v.state.read(cx).text().len())) {
-            Ok(Some(true)) => return true,
-            Ok(Some(false)) => cx.background_executor().timer(Duration::from_millis(10)).await,
-            _ => return false,
+        // What an input method is still composing is in the editor alone: such a text does not get there.
+        let wait = view.update(cx, |v, cx| {
+            let has = v.sync_state(v.state.read(cx).text().len())?;
+            Some((!has).then(|| v.host_has(HostText::Latest)))
+        });
+        let Ok(Some(wait)) = wait else { return false };
+        // Looked at once more after the wait: text may have been typed since.
+        match wait {
+            None => return true,
+            Some(has) => {
+                if has.await != Ok(true) {
+                    return false;
+                }
+            }
         }
     }
 }

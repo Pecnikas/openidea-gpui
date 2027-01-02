@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
+use std::hash::{BuildHasher as _, RandomState};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 macro_rules! id_type {
-    ($($(#[$doc:meta])* $name:ident),* $(,)?) => {$(
+    ($($(#[$doc:meta])* $name:ident = $first:expr),* $(,)?) => {$(
         $(#[$doc])*
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
         #[serde(transparent)]
@@ -11,7 +13,7 @@ macro_rules! id_type {
         impl $name {
             /// Allocates a process-unique id.
             pub fn next() -> Self {
-                static NEXT: AtomicU32 = AtomicU32::new(1);
+                static NEXT: LazyLock<AtomicU32> = LazyLock::new(|| AtomicU32::new($first));
                 Self(NEXT.fetch_add(1, Ordering::Relaxed))
             }
         }
@@ -24,21 +26,28 @@ macro_rules! id_type {
     )*};
 }
 
+/// Where the ids of requests start. They cross machines, and a server remembers a cancel for a request that it does not
+/// know yet: with the same small numbers in every process, it would fall on a request of an IDE that started again.
+fn random_first() -> u32 {
+    // Half of the numbers stay ahead: a later request has a higher id.
+    (RandomState::new().hash_one(std::process::id()) as u32 >> 1).max(1)
+}
+
 id_type!(
     /// An open document buffer.
-    DocId,
+    DocId = 1,
     /// A cancellable, streaming backend request issued by the UI.
-    RequestId,
+    RequestId = random_first(),
     /// An integrated terminal session.
-    TerminalId,
+    TerminalId = 1,
     /// A process started from a run configuration.
-    RunId,
+    RunId = 1,
     /// A debug adapter session.
-    DebugSessionId,
+    DebugSessionId = 1,
     /// A running language server instance.
-    ServerId,
+    ServerId = 1,
     /// A long-running background task shown in the status bar.
-    TaskId,
+    TaskId = 1,
 );
 
 /// Language identifier, e.g. `rust`, `typescript`, `kotlin`. Matches LSP `languageId`.

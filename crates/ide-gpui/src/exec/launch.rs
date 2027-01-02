@@ -64,8 +64,9 @@ struct NextestLine {
     filters: Vec<String>,
     /// The options that `cargo nextest list` needs to select the same tests.
     list: Vec<String>,
-    /// Whether `-E` selects tests: the test harness does not know that language.
-    filterset: bool,
+    /// Whether nextest has to say which tests it selects: the harness does not know the language of `-E`, and
+    /// `--run-ignored only` means other tests to it.
+    asks_nextest: bool,
 }
 
 /// Options that only matter to a run, such as the retries, drop out.
@@ -148,7 +149,7 @@ fn nextest_line(args: &[String]) -> NextestLine {
             line.cargo.push(a.clone());
             line.list.push(a.clone());
         } else if SELECT_VALUE.contains(&name) {
-            line.filterset |= SELECT_VALUE[..3].contains(&name);
+            line.asks_nextest |= SELECT_VALUE[..3].contains(&name) || name == "--run-ignored";
             line.list.push(a.clone());
             line.list.extend((name == a).then(|| it.next()).flatten().cloned());
         } else if !a.starts_with('-') {
@@ -193,8 +194,8 @@ fn cargo_launch(rc: &RunConfig, cwd: &str, adapter: &str) -> LaunchConfig {
         // nextest builds the same test binaries as `cargo test`; its own `run` subcommand is not an argument.
         let rest = if sub == "nextest" { rest.strip_prefix(&["run".to_owned()][..]).unwrap_or(rest) } else { rest };
         let nextest = (sub == "nextest").then(|| nextest_line(rest));
-        // nextest itself says which tests its filter language selects.
-        let list = nextest.as_ref().filter(|n| n.filterset).map(|n| {
+        // nextest itself says which tests its own options select.
+        let list = nextest.as_ref().filter(|n| n.asks_nextest).map(|n| {
             let dashes = (!program_args.is_empty()).then(|| "--".to_owned());
             let toolchain = toolchain.map(str::to_owned).into_iter();
             let list = toolchain.chain(["nextest", "list", "--message-format", "json"].map(str::to_owned));
@@ -1343,6 +1344,10 @@ mod tests {
         // Where the profile may come from.
         let args = ["--config-file", "ci.toml", "--tool-config-file=t:t.toml", "-P", "ci", "-E", "test(a)"];
         assert_eq!(list(&args), whole(&args));
+        for ignored in ["only", "all"] {
+            let args = ["-p", "app", "--run-ignored", ignored, "live"];
+            assert_eq!(list(&args), whole(&args), "the harness leaves ignored tests out by itself");
+        }
         assert_eq!(list(&["--profile", "ci", "foo"]), json!(null), "names reach the test binary as they are");
         let l = launch(&rc("cargo", "cargo", &["+nightly", "nextest", "run", "-E", "all()"], Some("codelldb")));
         assert_eq!(extra(&l)["cargo"]["nextestList"][0], "+nightly");

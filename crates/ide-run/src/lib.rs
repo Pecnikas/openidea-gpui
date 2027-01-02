@@ -43,6 +43,11 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// The environment variable of an Android run and its Stop: where the run keeps its process id and what Stop needs to
+/// know. Stop signals the process group that it finds there, so each run has a path of its own, in a folder of the user
+/// alone.
+pub const ANDROID_RUN_STATE: &str = "OPENIDEA_ANDROID_RUN_STATE";
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunConfig {

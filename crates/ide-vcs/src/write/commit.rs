@@ -106,8 +106,10 @@ pub(crate) fn commit(
         report_output(&cli::run_env_cancellable(r.root(), &args, stdin, &[], cancel)?, output);
     }
     // A commit concluding a merge brings back the local changes put aside for it.
-    if let Err(e) = crate::commit::preserve::restore(r) {
-        note(CommitNote::ChangesNotBack(e.message));
+    match crate::commit::preserve::restore_or_conflicts(r) {
+        Ok(None) => {}
+        Ok(Some(text)) => note(CommitNote::ChangesInConflict(text.to_owned())),
+        Err(e) => note(CommitNote::ChangesNotBack(e.message)),
     }
     let repo = r.gix()?;
     Ok(repo.head_id().map_err(gx)?.detach().to_string())

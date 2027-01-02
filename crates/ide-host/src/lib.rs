@@ -976,9 +976,16 @@ impl Host {
         self.requests.end(id);
     }
 
-    /// Cancels request `id`, also when it has not begun yet (it then starts out cancelled).
+    /// Cancels request `id`, also when it has not begun yet (it then starts out cancelled). In a remote window it runs
+    /// here or on the project's machine, so both are told; the one that does not know it forgets it after a while.
     pub fn cancel_request(&self, id: RequestId) {
         self.requests.cancel(id);
+        if let Some(link) = self.remote_link() {
+            let mut call = link.call("cancel_request");
+            call.arg("id", &id);
+            // Without a connection there is nothing left to stop over there.
+            call.queue().ok();
+        }
     }
 
     /// The lock an open of `window` holds from its check for the current project to its

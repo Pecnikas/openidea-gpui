@@ -140,8 +140,20 @@ fn clicks(cx: &mut TestAppContext, state: State) {
     end_sessions(&mut rig);
 }
 
-/// Ends every debug session, also those a click or an action started.
+/// Ends every run and debug session, also those a click or an action started: Install in the balloon of Run with
+/// Coverage builds cargo-llvm-cov, which would go on long after the test.
 fn end_sessions(rig: &mut Rig) {
+    let run = run_entity(rig);
+    rig.until("the end of the runs", |cx| {
+        run.update(cx, |r, cx| {
+            let live: Vec<usize> =
+                (0..r.tab_count()).filter(|t| r.tab_config(*t).is_some_and(|c| r.is_running(&c.id))).collect();
+            for tab in &live {
+                r.stop(*tab, cx);
+            }
+            live.is_empty()
+        })
+    });
     let dbg = rig.ws.read_with(&rig.cx, |w, _| w.debugger().clone());
     rig.until("the end", |cx| {
         dbg.update(cx, |d, cx| {

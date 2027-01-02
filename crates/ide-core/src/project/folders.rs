@@ -6,8 +6,8 @@ use std::ffi::OsStr;
 use std::io::Read;
 use std::path::Path;
 
-/// Names that build tools give their output.
-const OUTPUT_NAMES: [&str; 4] = ["target", "build", "out", "dist"];
+/// Names that build tools give their output. Sources may have them, too: see [`is_output_dir`].
+pub const OUTPUT_NAMES: [&str; 4] = ["target", "build", "out", "dist"];
 
 /// Output only beside a JVM or .NET project; elsewhere `bin` holds scripts.
 const IDE_OUTPUT_NAMES: [&str; 2] = ["bin", "obj"];
@@ -60,12 +60,31 @@ pub fn is_output_dir(root: &Path, dir: &Path) -> bool {
 
 /// Whether `path`, a file or folder that may be gone, lies in build output below `root`.
 pub fn in_output_dir(root: &Path, path: &Path) -> bool {
+    any_folder(root, path, |dir| is_output_dir(root, dir))
+}
+
+/// [`in_output_dir`] for a list of the project's files. A `bin` counts only when it is surely jdtls's: a search for
+/// code loses nothing with the scripts that Gradle and Maven projects keep there, the list would.
+pub fn in_unlisted_output(root: &Path, path: &Path) -> bool {
+    any_folder(root, path, |dir| {
+        let ide_output = IDE_OUTPUT_NAMES.iter().any(|name| dir.ends_with(name));
+        if ide_output { is_jdt_output(dir) } else { is_output_dir(root, dir) }
+    })
+}
+
+fn any_folder(root: &Path, path: &Path, holds: impl Fn(&Path) -> bool) -> bool {
     let Ok(relative) = path.strip_prefix(root) else { return false };
     let mut dir = root.to_path_buf();
     relative.iter().any(|part| {
         dir.push(part);
-        is_output_dir(root, &dir)
+        holds(&dir)
     })
+}
+
+/// The `bin/` folder jdtls compiles into next to the `.project` and `.classpath` it wrote: copies of the sources
+/// (Kotlin files too), not the user's.
+pub fn is_jdt_output(dir: &Path) -> bool {
+    dir.ends_with("bin") && dir.parent().is_some_and(|p| p.join(".classpath").is_file() && p.join(".project").is_file())
 }
 
 /// Whether a search of the project's own files enters `dir`, a folder below `root`: no hidden one, no packages of
@@ -224,6 +243,20 @@ mod tests {
     fn bin_holds_scripts_where_nothing_is_built_into_it() {
         let p = project(&[("package.json", ""), ("bin/cli.js", "")]);
         assert!(!output(&p, "bin"));
+    }
+
+    #[test]
+    fn a_list_of_files_keeps_scripts_and_leaves_out_the_copies_of_jdtls() {
+        let p = project(&[
+            ("build.gradle", ""),
+            ("bin/start.sh", ""),
+            ("core/.project", ""),
+            ("core/.classpath", ""),
+            ("core/bin/main/A.kt", "package main"),
+        ]);
+        let unlisted = |path: &str| in_unlisted_output(p.path(), &p.path().join(path));
+        assert!(!unlisted("bin/start.sh") && in_output_dir(p.path(), &p.path().join("bin/start.sh")));
+        assert!(unlisted("core/bin/main/A.kt") && unlisted("build/classes/A.class"));
     }
 
     #[test]
