@@ -666,34 +666,44 @@ fn files_are_known_by_their_names() {
     }
 }
 
-/// The longest files that come up are read on a keystroke. The limit is far from what it takes, for slow machines.
+/// The longest files that come up are read on a keystroke, and nothing that is never closed makes the reading quadratic.
+/// Compared with an eighth of the same file, because a limit in seconds says more about the machine: linear time is
+/// eight times as long, quadratic time 64 times.
 #[test]
-fn thousands_of_lines_are_read_at_once() {
-    let sums: String =
-        (0..20_000).map(|n| format!("example.com/m{} v1.{n}.0/go.mod h1:{}=\n", n / 2, "a".repeat(43))).collect();
-    let packages: String = (0..8_000).map(|n| format!("    \"package-{n}\": \"^{n}.0.0\",\n")).collect();
-    let package = format!("{{\n  \"dependencies\": {{\n{packages}  }}\n}}\n");
-    let cargo = (0..8_000).map(|n| format!("crate-{n} = {{ version = \"{n}.0\" }}\n")).collect::<String>();
-    for (manifest, text, least) in [
-        (Manifest::GoSum, sums, 60_000),
-        (Manifest::PackageJson, package, 16_000),
-        (Manifest::Cargo, format!("[dependencies]\n{cargo}"), 8_000),
+fn the_time_to_read_a_file_grows_with_its_length_only() {
+    type Text = fn(usize) -> String;
+    let sums: Text = |lines| {
+        (0..lines).map(|n| format!("example.com/m{} v1.{n}.0/go.mod h1:{}=\n", n / 2, "a".repeat(43))).collect()
+    };
+    let packages: Text = |lines| {
+        let packages: String = (0..lines).map(|n| format!("    \"package-{n}\": \"^{n}.0.0\",\n")).collect();
+        format!("{{\n  \"dependencies\": {{\n{packages}  }}\n}}\n")
+    };
+    let cargo: Text = |lines| {
+        let crates: String = (0..lines).map(|n| format!("crate-{n} = {{ version = \"{n}.0\" }}\n")).collect();
+        format!("[dependencies]\n{crates}")
+    };
+    for (manifest, text, length, least) in [
+        (Manifest::GoSum, sums, 20_000, 60_000),
+        (Manifest::PackageJson, packages, 8_000, 16_000),
+        (Manifest::Cargo, cargo, 8_000, 8_000),
+        (Manifest::Cargo, |n| "a = [\n".repeat(n), 50_000, 0),
+        (Manifest::PackageJson, |n| "{\"a\": [".repeat(n), 50_000, 0),
+        (Manifest::GradleKotlin, |n| "a(\"${".repeat(n), 50_000, 0),
+        (Manifest::GradleGroovy, |n| "'".repeat(n), 100_000, 0),
     ] {
-        let start = std::time::Instant::now();
-        assert!(manifest.paints(&text).len() >= least, "{manifest:?}");
-        let took = start.elapsed();
-        println!("{manifest:?}: {} KB in {took:?}", text.len() / 1024);
-        assert!(took.as_secs() < 2, "{manifest:?}: {took:?}");
-    }
-    // Nothing that is never closed makes the reading quadratic.
-    for (manifest, text) in [
-        (Manifest::Cargo, "a = [\n".repeat(50_000)),
-        (Manifest::PackageJson, "{\"a\": [".repeat(50_000)),
-        (Manifest::GradleKotlin, "a(\"${".repeat(50_000)),
-        (Manifest::GradleGroovy, "'".repeat(100_000)),
-    ] {
-        let start = std::time::Instant::now();
-        manifest.paints(&text);
-        assert!(start.elapsed().as_secs() < 2, "{manifest:?}: {:?}", start.elapsed());
+        // The shortest of a few: another program can only make it longer.
+        let time = |text: &str| {
+            let once = |_| {
+                let start = std::time::Instant::now();
+                manifest.paints(text);
+                start.elapsed()
+            };
+            (0..3).map(once).min().unwrap()
+        };
+        let (short, long) = (text(length / 8), text(length));
+        assert!(manifest.paints(&long).len() >= least, "{manifest:?}");
+        let (short, long) = (time(&short).max(std::time::Duration::from_millis(1)), time(&long));
+        assert!(long < short * 32, "{manifest:?}: {short:?} for an eighth, {long:?} for all");
     }
 }
