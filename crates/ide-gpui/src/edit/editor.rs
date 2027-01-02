@@ -470,6 +470,8 @@ pub struct DocView {
     recovery: Recovery,
     /// Hash of the disk text the buffer is based on, when known.
     base: Option<u64>,
+    /// Permission bits the file had on the project's machine when its text was read last.
+    mode: Option<u32>,
     save_base: Option<u64>,
     rec_first: Option<Instant>,
     rec_last: Instant,
@@ -1188,6 +1190,7 @@ impl DocView {
             backend,
             recovery,
             base: (!info.dirty).then(|| recovery::hash(&info.text)),
+            mode: info.mode,
             save_base: None,
             rec_first: None,
             rec_last: Instant::now(),
