@@ -80,8 +80,11 @@ impl Provider {
         text: &Rope,
         offset: usize,
         cx: &App,
-    ) -> Option<(crate::lang::jvm::build::catalog::Catalog, crate::lang::jvm::build::catalog::Entry, lsp_types::Range)>
-    {
+    ) -> Option<(
+        Arc<crate::lang::jvm::build::catalog::CatalogFile>,
+        crate::lang::jvm::build::catalog::Entry,
+        lsp_types::Range,
+    )> {
         let view = self.view.upgrade()?;
         let (path, root) = {
             let v = view.read(cx);
@@ -104,25 +107,26 @@ impl Provider {
         if !crate::lang::jvm::build::catalog::is_script(&path) {
             return None;
         }
-        let (catalogs, _) = crate::lang::jvm::build::catalog::file_catalogs(&path, &root);
-        let (from, to, _) = crate::lang::jvm::build::catalog::chain_at(&line, offset - start)?;
-        let (catalog, entry) = crate::lang::jvm::build::catalog::lookup(&catalogs, &line, offset - start)?;
+        let (from, to, segments) = crate::lang::jvm::build::catalog::chain_at(&line, offset - start)?;
+        let file = crate::lang::jvm::build::catalog::file_catalog(&path, &root, segments[0])?;
+        let entry = crate::lang::jvm::build::catalog::entry(&file.catalog, &segments[1..])?.clone();
         let origin = lsp_types::Range::new(text.offset_to_position(start + from), text.offset_to_position(start + to));
-        Some((catalog.clone(), entry.clone(), origin))
+        Some((file, entry, origin))
     }
 
     /// In a Gradle build script, a version catalog accessor (`libs.ktor.client`) leads to its alias in the TOML file.
     fn catalog_definition(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::LocationLink> {
-        let (catalog, entry, origin) = self.catalog_entry(text, offset, cx)?;
+        let (file, entry, origin) = self.catalog_entry(text, offset, cx)?;
+        let path = &file.catalog.path;
         let alias_end = entry.col + entry.alias.encode_utf16().count() as u32;
         let range = ide_core::Range::new(Pos::new(entry.line, entry.col), Pos::new(entry.line, alias_end));
         self.note.set(None);
-        *self.definitions.borrow_mut() = vec![Location { path: catalog.path.clone().into(), range, uri: None }];
+        *self.definitions.borrow_mut() = vec![Location { path: path.clone().into(), range, uri: None }];
         let to_lsp = |p: Pos| lsp_types::Position::new(p.line, p.col);
         let target = lsp_types::Range::new(to_lsp(range.start), to_lsp(range.end));
         Some(lsp_types::LocationLink {
             origin_selection_range: Some(origin),
-            target_uri: uri_of(&catalog.path)?,
+            target_uri: uri_of(path)?,
             target_range: target,
             target_selection_range: target,
         })

@@ -247,6 +247,49 @@ fn hovering_a_catalog_accessor_shows_its_coordinates(cx: &mut TestAppContext) {
     assert!(!off.contains("io.ktor"), "{off}");
 }
 
+/// The catalog is a pipe, which a read waits on until somebody writes to it.
+#[cfg(unix)]
+#[gpui_kit::test]
+fn completion_in_a_build_script_does_not_wait_for_its_catalog(cx: &mut TestAppContext) {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let script = "dependencies {\n  implementation(libs.)\n  add(\"api\", libs.findLibrary(\"\").get())\n}\n";
+    let mut rig = rig_java(cx, &[("gradle/wrapper", b""), ("build.gradle", script.as_bytes()), ("A.java", b"")]);
+    let view = open_at(&mut rig, "build.gradle", "libs.");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let provider = state.read_with(&rig.cx, |s, _| s.lsp().completion_provider.clone()).expect("a provider");
+    let text = state.read_with(&rig.cx, |s, _| s.text().clone());
+    let pipe = rig.project().join("gradle/libs.versions.toml");
+    for place in ["libs.)", "\").get"] {
+        assert!(std::process::Command::new("mkfifo").arg(&pipe).status().unwrap().success());
+        let at = script.find(place).unwrap() + if place.starts_with("libs") { "libs.".len() } else { 0 };
+        let returned = Arc::new(AtomicBool::new(false));
+        let (asked, to) = (returned.clone(), pipe.clone());
+        let writer = std::thread::spawn(move || {
+            let limit = std::time::Instant::now() + Duration::from_secs(5);
+            while !asked.load(Ordering::SeqCst) && std::time::Instant::now() < limit {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let in_time = asked.load(Ordering::SeqCst);
+            std::fs::write(to, "[libraries]\nktor-client = \"io.ktor:client:2.3.4\"\n").unwrap();
+            in_time
+        });
+        let trigger_kind = lsp_types::CompletionTriggerKind::INVOKED;
+        let context = lsp_types::CompletionContext { trigger_kind, trigger_character: None };
+        let task = rig.cx.update(|window, cx| provider.completions(&text, at, context, window, cx));
+        returned.store(true, Ordering::SeqCst);
+        let answer = std::rc::Rc::new(std::cell::RefCell::new(None));
+        let found = answer.clone();
+        rig.cx.update(|_, cx| cx.spawn(async move |_| *found.borrow_mut() = Some(task.await)).detach());
+        rig.until("the completions", |_| answer.borrow().is_some());
+        assert!(writer.join().unwrap(), "the editor waited for the catalog at {place}");
+        let found = format!("{:?}", answer.borrow_mut().take());
+        assert!(found.contains("io.ktor:client:2.3.4"), "{place}: {found}");
+        std::fs::remove_file(&pipe).unwrap();
+    }
+}
+
 #[gpui_kit::test]
 fn a_dependency_declared_twice_is_marked_and_removed_from_the_context_actions(cx: &mut TestAppContext) {
     let dependency = |group: &str, version: &str| {
