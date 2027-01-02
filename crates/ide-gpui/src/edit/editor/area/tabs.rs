@@ -35,8 +35,8 @@ impl EditorArea {
         }
         rows.push(Row::Sep);
         if let Some(rel) = relative.as_deref().filter(|r| crate::ui::filecolor::pattern(r).is_some()) {
-            let settings = self.services.backend.effective();
-            let current = crate::ui::filecolor::own(&settings, rel);
+            let (scopes, colors) = crate::ui::filecolor::stored(&self.services.backend);
+            let current = crate::ui::filecolor::own(&scopes, &colors, rel);
             let mut colours: Vec<Row> = crate::ui::filecolor::NAMES
                 .iter()
                 .enumerate()
@@ -248,23 +248,37 @@ impl EditorArea {
         cx.notify();
     }
 
-    fn set_file_color(&mut self, path: &Path, color: Option<&str>, cx: &mut Context<Self>) {
+    pub fn set_file_color(&mut self, path: &Path, color: Option<&str>, cx: &mut Context<Self>) {
         let Some(rel) = self.root.as_ref().and_then(|r| path.strip_prefix(r).ok()).map(|p| p.display().to_string())
         else {
             return;
         };
+        if crate::ui::filecolor::pattern(&rel).is_none() {
+            return;
+        }
+        use crate::ui::filecolor::{COLORS, SCOPES, set_color, set_scope};
         let backend = self.services.backend.clone();
-        let settings = backend.effective();
-        let Some((scopes, colors)) = crate::ui::filecolor::with_own(&settings, &rel, color) else { return };
-        let (scopes, colors) = (serde_json::to_string(&scopes), serde_json::to_string(&colors));
-        let (Ok(scopes), Ok(colors)) = (scopes, colors) else { return };
-        let task = backend.call(cx, move |host, w| async move {
-            use ide_workspace::SettingsScope::Project;
-            ide_host::ops::project::settings_set(&host, &w, Project, "scopes".into(), scopes)?;
-            ide_host::ops::project::settings_set(&host, &w, Project, "fileColors".into(), colors)
-        });
+        let (file, color) = (rel.clone(), color.map(str::to_owned));
+        let colored = color.is_some();
+        let scopes = backend.change_project(
+            SCOPES,
+            move |mut scopes| {
+                set_scope(&mut scopes, &file, colored);
+                vec![(SCOPES, serde_json::json!(scopes))]
+            },
+            cx,
+        );
+        let colors = backend.change_project(
+            COLORS,
+            move |mut colors| {
+                set_color(&mut colors, &rel, color.as_deref());
+                vec![(COLORS, serde_json::json!(colors))]
+            },
+            cx,
+        );
         cx.spawn(async move |_, cx| {
-            if task.await.is_ok() {
+            let (scopes, colors) = (scopes.await, colors.await);
+            if scopes.is_ok() || colors.is_ok() {
                 // The tab and the project view take the new colour.
                 cx.update(|cx| {
                     crate::ui::filecolor::invalidate(&backend.window, cx);

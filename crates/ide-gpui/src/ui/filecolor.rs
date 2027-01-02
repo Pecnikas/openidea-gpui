@@ -4,7 +4,7 @@
 
 use crate::backend::Backend;
 use gpui_kit::{App, Global, Hsla};
-use ide_core::settings::{FileColor, FileColorSettings, NamedScope, Settings};
+use ide_core::settings::{FileColor, FileColorSettings, NamedScope};
 use ide_search::{ScopeContext, ScopePattern};
 use ide_workspace::roots::{ProjectRoots, RootKind};
 use std::collections::HashMap;
@@ -70,9 +70,14 @@ pub struct Resolver {
 }
 
 impl Resolver {
-    pub fn new(settings: &Settings, root: Option<PathBuf>, roots: Option<ProjectRoots>) -> Self {
-        let scopes = settings.scopes.iter().map(|s| (s.name.clone(), ScopePattern::parse(&s.pattern).ok())).collect();
-        Self { settings: settings.file_colors.clone(), scopes, root, roots }
+    pub fn new(
+        named: &[NamedScope],
+        colors: FileColorSettings,
+        root: Option<PathBuf>,
+        roots: Option<ProjectRoots>,
+    ) -> Self {
+        let scopes = named.iter().map(|s| (s.name.clone(), ScopePattern::parse(&s.pattern).ok())).collect();
+        Self { settings: colors, scopes, root, roots }
     }
 
     /// Whether `path` is in the scope named `scope`: a built-in one or one of the settings.
@@ -135,6 +140,14 @@ impl Resolver {
     }
 }
 
+pub const SCOPES: &str = "scopes";
+pub const COLORS: &str = "fileColors";
+
+/// The scopes and File Colors of the project of `backend`'s window.
+pub fn stored(backend: &Backend) -> (Vec<NamedScope>, FileColorSettings) {
+    (backend.project_value(SCOPES, |s| s.scopes.clone()), backend.project_value(COLORS, |s| s.file_colors.clone()))
+}
+
 /// The resolvers of the open windows, built on first use and dropped when the settings change.
 #[derive(Default)]
 struct Cache(HashMap<Arc<str>, Rc<Resolver>>);
@@ -146,10 +159,10 @@ pub fn resolver(backend: &Backend, cx: &mut App) -> Rc<Resolver> {
     if let Some(found) = cx.default_global::<Cache>().0.get(&backend.window) {
         return found.clone();
     }
-    let settings = backend.effective();
+    let (scopes, colors) = stored(backend);
     let project = backend.local_project();
     let root = backend.host.project_root(&backend.window).ok();
-    let resolver = Rc::new(Resolver::new(&settings, root, project.map(|p| p.roots())));
+    let resolver = Rc::new(Resolver::new(&scopes, colors, root, project.map(|p| p.roots())));
     cx.default_global::<Cache>().0.insert(backend.window.clone(), resolver.clone());
     resolver
 }
@@ -176,29 +189,34 @@ pub fn pattern(rel: &str) -> Option<String> {
 }
 
 /// The colour `rel` was given through its own scope, lower case.
-pub fn own(settings: &Settings, rel: &str) -> Option<String> {
+pub fn own(scopes: &[NamedScope], colors: &FileColorSettings, rel: &str) -> Option<String> {
     let pattern = pattern(rel)?;
-    settings.scopes.iter().find(|s| s.name == rel && s.pattern == pattern)?;
-    let found = settings.file_colors.colors.iter().find(|c| c.scope == rel)?;
+    scopes.iter().find(|s| s.name == rel && s.pattern == pattern)?;
+    let found = colors.colors.iter().find(|c| c.scope == rel)?;
     Some(found.color.to_lowercase())
 }
 
-/// The scopes and File Colors with `rel` given `color` in front, or with its scope and colour removed.
-pub fn with_own(settings: &Settings, rel: &str, color: Option<&str>) -> Option<(Vec<NamedScope>, FileColorSettings)> {
-    let pattern = pattern(rel)?;
-    let mut scopes: Vec<NamedScope> = settings.scopes.iter().filter(|s| s.name != rel).cloned().collect();
-    let mut colors = settings.file_colors.clone();
+/// Gives `rel` its own scope for a colour, or takes it out.
+pub fn set_scope(scopes: &mut Vec<NamedScope>, rel: &str, colored: bool) {
+    let Some(pattern) = pattern(rel) else { return };
+    scopes.retain(|s| s.name != rel);
+    if colored {
+        scopes.push(NamedScope { name: rel.into(), pattern });
+    }
+}
+
+/// Puts `color` for `rel`'s own scope in front, or takes it out.
+pub fn set_color(colors: &mut FileColorSettings, rel: &str, color: Option<&str>) {
     colors.colors.retain(|c| c.scope != rel);
     if let Some(color) = color {
-        scopes.push(NamedScope { name: rel.into(), pattern });
         colors.colors.insert(0, FileColor { scope: rel.into(), color: color.into() });
     }
-    Some((scopes, colors))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ide_core::settings::Settings;
     use ide_workspace::roots::SourceFolder;
 
     #[test]
@@ -208,7 +226,7 @@ mod tests {
             ..Default::default()
         };
         s.file_colors.colors.insert(0, FileColor { scope: "Generated".into(), color: "#112233".into() });
-        let r = Resolver::new(&s, Some("/p".into()), None);
+        let r = Resolver::new(&s.scopes, s.file_colors.clone(), Some("/p".into()), None);
         let name = |path: &str, place| r.color_name(Path::new(path), place).map(str::to_owned);
         assert_eq!(name("/p/gen/a.rs", Place::EditorTabs).as_deref(), Some("#112233"));
         assert_eq!(name("/p/src/a_test.go", Place::ProjectView).as_deref(), Some("green"), "Tests");
@@ -217,14 +235,14 @@ mod tests {
         assert!(r.tint(Path::new("/p/gen/a.rs"), Place::EditorTabs, gpui_kit::white()).is_some());
 
         s.file_colors.editor_tabs = false;
-        let r = Resolver::new(&s, Some("/p".into()), None);
+        let r = Resolver::new(&s.scopes, s.file_colors.clone(), Some("/p".into()), None);
         assert_eq!(r.color_name(Path::new("/p/gen/a.rs"), Place::EditorTabs), None, "not in tabs");
         assert!(r.color_name(Path::new("/p/gen/a.rs"), Place::ProjectView).is_some());
         s.file_colors.project_view = false;
-        let r = Resolver::new(&s, Some("/p".into()), None);
+        let r = Resolver::new(&s.scopes, s.file_colors.clone(), Some("/p".into()), None);
         assert!(r.color_name(Path::new("/p/gen/a.rs"), Place::Popups).is_some());
         s.file_colors.enabled = false;
-        let r = Resolver::new(&s, Some("/p".into()), None);
+        let r = Resolver::new(&s.scopes, s.file_colors.clone(), Some("/p".into()), None);
         assert_eq!(r.color_name(Path::new("/p/gen/a.rs"), Place::Popups), None);
         assert_eq!(css("Gray"), Some(gpui_kit::rgb(0x8c8c8c).into()));
     }
@@ -245,7 +263,7 @@ mod tests {
         let root = |path: &str, kind| SourceFolder { path: path.into(), kind, detected_from: None };
         let detected = vec![root("src/main/java", RootKind::Source), root("src/test/java", RootKind::Test)];
         let roots = ProjectRoots::compute(detected, &Default::default());
-        let r = Resolver::new(&Settings { scopes, ..Default::default() }, Some("/p".into()), Some(roots));
+        let r = Resolver::new(&scopes, FileColorSettings::default(), Some("/p".into()), Some(roots));
         let has = |scope: &str, path: &str| r.in_scope(scope, Path::new(path));
         assert!(has("Orders", "/p/src/main/java/com/acme/api/Client.java"));
         assert!(!has("Orders", "/p/src/test/java/com/acme/AppTest.java"));
@@ -259,14 +277,16 @@ mod tests {
 
     #[test]
     fn a_colour_goes_in_front_and_clearing_removes_it() {
-        let s = Settings::default();
-        let (scopes, file_colors) = with_own(&s, "src/a.rs", Some("blue")).unwrap();
-        let s = Settings { scopes, file_colors, ..s };
-        assert_eq!(own(&s, "src/a.rs").as_deref(), Some("blue"));
-        assert_eq!(s.file_colors.colors[0].scope, "src/a.rs");
-        let (scopes, file_colors) = with_own(&s, "src/a.rs", None).unwrap();
-        let s = Settings { scopes, file_colors, ..s };
-        assert_eq!(own(&s, "src/a.rs"), None);
-        assert!(with_own(&s, "a b.rs", Some("blue")).is_none());
+        let (mut scopes, mut colors) = (Vec::new(), FileColorSettings::default());
+        set_scope(&mut scopes, "src/a.rs", true);
+        set_color(&mut colors, "src/a.rs", Some("blue"));
+        assert_eq!(own(&scopes, &colors, "src/a.rs").as_deref(), Some("blue"));
+        assert_eq!(colors.colors[0].scope, "src/a.rs");
+        set_scope(&mut scopes, "src/a.rs", false);
+        set_color(&mut colors, "src/a.rs", None);
+        assert_eq!(own(&scopes, &colors, "src/a.rs"), None);
+        assert!(scopes.is_empty());
+        set_scope(&mut scopes, "a b.rs", true);
+        assert!(scopes.is_empty(), "no pattern can hold it");
     }
 }
