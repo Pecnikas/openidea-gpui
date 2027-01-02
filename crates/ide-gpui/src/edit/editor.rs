@@ -61,6 +61,7 @@ mod symbols;
 mod sync;
 mod templates;
 mod view;
+mod waiting;
 
 pub use area::{AreaEvent, EditorArea, ExtraTab, TabMark, ViewTab};
 use format::{TypedFormat, same_prefix, touch};
@@ -68,12 +69,10 @@ pub use format::{apply_format, formatted_lines, formatted_message};
 pub(crate) use format::{apply_text_edits, shift_through};
 use saving::save_cleaning;
 pub(crate) use saving::{SaveStep, is_script_language, organize_imports_action, save_step};
+pub use waiting::HostText;
 
 /// Pause in typing after which a Rust file is saved for the external linter (Run external linter on the fly).
 const IDLE_SAVE: Duration = Duration::from_millis(1000);
-
-/// Between two looks at whether the host has the text of the editor ([`DocView::sync_state`]).
-pub(crate) const HOST_TEXT_POLL: Duration = Duration::from_millis(10);
 
 pub enum DocEvent {
     /// The text changed: lists of places in the file follow.
@@ -179,6 +178,18 @@ struct Refactor {
     file_move: bool,
     /// The refactoring changed this editor's text: only then it left a history step to skip when the host undoes it.
     touched: bool,
+    stage: Stage,
+}
+
+/// Whether the host has changed every file of a refactoring. It says so after the editor shows the change of its own.
+#[derive(Clone, Copy, PartialEq)]
+enum Stage {
+    Running,
+    /// Undo was pressed meanwhile: it is done for all files once they are written.
+    UndoAsked,
+    /// The user typed meanwhile: the next undo is an ordinary one.
+    Typed,
+    Done,
 }
 
 /// Scrolls the caret line to the middle when it is outside the visible rows or near their edge.
@@ -370,7 +381,8 @@ pub struct DocView {
     ),
     pub find: crate::edit::find::Find,
     refactor: Option<Refactor>,
-    host_undo: bool,
+    /// The refactoring that the host undoes or redoes right now: its id, and whether it is a file move.
+    host_undo: Option<(u32, bool)>,
     /// F1 or ctrl-J asked for the hover: the diagnostic goes into it (the pointer gets the kit's popover instead).
     pub(crate) key_hover: bool,
     plain_tab: bool,
@@ -430,6 +442,8 @@ pub struct DocView {
     save_auto: bool,
     /// The wanted automatic save is the idle one: it skips the actions on save so the text stays as typed.
     save_idle: bool,
+    /// Who waits for the host to have the text ([`DocView::host_has`]).
+    waiting: Vec<waiting::Waiter>,
     /// Runs the idle save of a Rust file; a new edit or an explicit save drops it.
     idle_task: Option<Task<()>>,
     /// The next edit event is the editor's own (restored text): it does not start the pause.
@@ -1107,7 +1121,7 @@ impl DocView {
             format_inputs: (known, info.editorconfig.clone(), detected),
             find,
             refactor: None,
-            host_undo: false,
+            host_undo: None,
             key_hover: false,
             plain_tab: false,
             away: 0,
@@ -1148,6 +1162,7 @@ impl DocView {
             save_wanted: false,
             save_auto: false,
             save_idle: false,
+            waiting: Vec::new(),
             idle_task: None,
             idle_skip: false,
             idle_refused: false,
@@ -1231,6 +1246,7 @@ impl DocView {
             changes: changes.changes,
             workspace_edit: false,
             from_disk: false,
+            refactoring: None,
         });
         if self.state.read(cx).is_composing() || !self.held.is_empty() {
             self.held.push(event);

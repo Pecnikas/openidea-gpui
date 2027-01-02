@@ -284,6 +284,41 @@ fn undo_id(events: &Mutex<Vec<IdeEvent>>) -> u32 {
         .expect("successful transaction has one undo record")
 }
 
+/// The refactoring each change of an open document belongs to, in the order the editors hear of them.
+fn patches(events: &Mutex<Vec<IdeEvent>>) -> Vec<Option<u32>> {
+    let named = |event: &IdeEvent| match event {
+        IdeEvent::DocPatched { refactoring, .. } => Some(*refactoring),
+        _ => None,
+    };
+    events.lock().iter().filter_map(named).collect()
+}
+
+#[test]
+fn a_change_names_its_refactoring_before_that_is_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let [a, b] = ["a.txt", "b.txt"].map(|name| tmp.path().join(name));
+    std::fs::write(&a, "old\n").unwrap();
+    std::fs::write(&b, "old\n").unwrap();
+    let (docs, events) = recorded_documents();
+    docs.open(&a).unwrap();
+    docs.open(&b).unwrap();
+    for by_agent in [false, true] {
+        events.lock().clear();
+        let edit = WorkspaceEdit { files: vec![edit(&a, "new"), edit(&b, "new")], ..Default::default() };
+        if by_agent { docs.apply_agent_workspace_edit(&edit) } else { docs.apply_workspace_edit(&edit) }.unwrap();
+        let id = undo_id(&events);
+        assert_eq!(patches(&events), [Some(id), Some(id)], "by_agent: {by_agent}");
+        let reported = |e: &IdeEvent| matches!(e, IdeEvent::WorkspaceEditApplied { .. });
+        let changed = |e: &IdeEvent| matches!(e, IdeEvent::DocPatched { .. });
+        let seen = events.lock().clone();
+        assert!(seen.iter().rposition(changed) < seen.iter().position(reported));
+
+        events.lock().clear();
+        docs.undo_workspace_edit(id).unwrap();
+        assert_eq!(patches(&events), [None, None], "an undo is no refactoring");
+    }
+}
+
 #[test]
 fn applied_event_lists_the_files_the_edit_renamed() {
     for by_agent in [false, true] {
