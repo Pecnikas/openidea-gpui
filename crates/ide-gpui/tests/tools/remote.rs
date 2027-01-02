@@ -640,6 +640,24 @@ fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestApp
     machine.runtime.shutdown_background();
 }
 
+#[gpui_kit::test]
+#[ignore = "needs python3"]
+fn the_python_console_runs_on_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("pyproject.toml", "[project]\nname = \"repl\"\nversion = \"0\"\n")]);
+    let made =
+        std::process::Command::new("python3").args(["-m", "venv", "--without-pip"]).arg(folder.join(".venv")).status();
+    assert!(made.unwrap().success());
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    rig.cx.dispatch_action(ide_gpui::lang::py::pyconsole::ShowPythonConsole);
+    rig.cx.update(|window, _| window.refresh());
+    let console = rig.ws.read_with(&rig.cx, |w, _| w.python_console());
+    rig.until("the driver", |cx| {
+        console.read_with(cx, |c, _| c.status == ide_gpui::lang::py::pyconsole::Status::Idle && c.header.is_some())
+    });
+    machine.runtime.shutdown_background();
+}
+
 /// Puts a `wsl.exe` on the `PATH` that runs the commands for the distribution `Test-1.0` on this machine, after a
 /// notice in UTF-16 as the real one prints it. `special` is a shell script that sees the command first.
 fn stand_in_for_wsl(dir: &Path, special: &str) {
