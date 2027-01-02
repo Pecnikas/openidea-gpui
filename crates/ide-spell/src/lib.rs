@@ -221,6 +221,9 @@ impl CustomDictionary {
     }
 }
 
+/// Largest dictionary file that is read.
+pub const MAX_DICTIONARY_BYTES: u64 = 64 << 20;
+
 /// The `.aff` next to a Hunspell `.dic` (`de_DE.dic` → `de_DE.aff`), if there is one.
 pub fn affix_file(path: &Path) -> Option<PathBuf> {
     if !path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dic")) {
@@ -245,7 +248,9 @@ fn dictionary_file(path: &Path) -> Arc<CustomDictionary> {
         return dict.clone();
     }
     let read = |p: &Path| {
-        std::fs::read_to_string(p).map_err(|e| tracing::debug!("custom dictionary {}: {e}", p.display())).ok()
+        ide_core::bounded::read_regular(p, MAX_DICTIONARY_BYTES)
+            .map_err(|e| tracing::debug!("custom dictionary {}: {e}", p.display()))
+            .ok()
     };
     let text = read(path).unwrap_or_default();
     let hunspell = aff.as_deref().and_then(read).and_then(|aff| {
