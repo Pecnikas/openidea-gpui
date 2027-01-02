@@ -73,9 +73,8 @@ jobs:
           cache-key: ${{ runner.os == 'macOS' && 'ci-macos' || 'platform-windows' }}
           nextest: "true"
           save-cache: ${{ github.event_name == 'schedule' && matrix.save == true }}
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Dev profile
+      # As ci.yml's variables do. Windows does not have these, and they would change the key of its cache.
+      - name: Build without debug information
         run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
       - name: Test tools
         env:
