@@ -673,9 +673,9 @@ impl EditorArea {
                             .rounded(metrics::control_radius())
                             .hover(|d| d.bg(p.toolbar_hover))
                             .child(icons::icon("close", px(12.), cx))
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, window, cx| {
                                 cx.stop_propagation();
-                                this.close_diff(id, cx)
+                                this.close_diff_asking(id, window, cx)
                             })),
                     )
                     .on_click(cx.listener(move |this, _, _, cx| {

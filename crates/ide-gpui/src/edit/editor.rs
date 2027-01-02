@@ -852,11 +852,11 @@ impl DocView {
         let rename_marks = crate::code::refactor::rename::new_marks(&state, cx);
         let path = info.path.to_path_buf();
         let mut decor = state.update(cx, Decor::new);
-        setup::fold_chip(&state, &decor.fold_tints, cx);
         decor.look = crate::edit::paint::rainbow::Look::of(&settings);
         let agent_button = settings.editor.appearance.agent_selection_button;
         let plugin_marks = state.update(cx, crate::plugins::editor::decorations::Marks::new);
         let lens = Lens::default();
+        setup::fold_chip(&state, &decor.fold_tints, &lens.chipless, cx);
         let review = crate::ai::agent::changes::review::Review::default();
         state.update(cx, |state, cx| lens.install(state, review.shown.clone(), cx));
         state.update(cx, |state, cx| {
@@ -936,7 +936,7 @@ impl DocView {
                 cx.notify()
             }),
             cx.observe_global::<gpui_kit::component::Theme>(|this, cx| {
-                setup::fold_chip(&this.state, &this.decor.fold_tints, cx);
+                setup::fold_chip(&this.state, &this.decor.fold_tints, &this.lens.chipless, cx);
                 this.plugin_marks.paint(cx);
                 this.show_plugin_messages(cx);
                 crate::ai::agent::changes::review::hunks::recolour(this, cx);

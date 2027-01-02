@@ -84,6 +84,7 @@ pub struct Side {
     pub(super) places: Places,
     /// The rows kept free: notes, and those that put the two sides level.
     pub(super) kept: Rc<RefCell<Vec<Spacer>>>,
+    pub(super) chipless: setup::Chipless,
     pub(super) fill: RangeDecorationCollection,
     pub(super) gutter: GutterDecorationCollection,
     language: String,
@@ -124,7 +125,8 @@ impl Side {
         let known = crate::edit::indent::convention(host, language);
         let state = setup::editor(host, setup::Kind { path, language, plain, searchable: true }, "", window, cx);
         setup::set_indent(&state, crate::edit::indent::effective(&settings, language, known, None, detected), cx);
-        setup::fold_chip(&state, &FoldTints::default(), cx);
+        let chipless = setup::Chipless::default();
+        setup::fold_chip(&state, &FoldTints::default(), &chipless, cx);
         let places: Places = Rc::default();
         let kept: Rc<RefCell<Vec<Spacer>>> = Rc::default();
         Asker::install(link.clone(), places.clone(), cx.weak_entity(), &state, cx);
@@ -151,6 +153,7 @@ impl Side {
             state,
             places,
             kept,
+            chipless,
             fill,
             gutter,
             language: language.to_owned(),

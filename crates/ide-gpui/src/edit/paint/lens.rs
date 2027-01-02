@@ -103,6 +103,8 @@ pub struct Lens {
     task: Option<Task<()>>,
     /// What a diff viewer keeps free in this view: its notes, and the rows that put its two sides level.
     pub(crate) kept: Rc<RefCell<Vec<Spacer>>>,
+    /// The folds that the diff viewer names in a row of its own.
+    pub(crate) chipless: crate::edit::editor::setup::Chipless,
 }
 
 type Shown = Rc<RefCell<crate::ai::agent::changes::review::hunks::Shown>>;

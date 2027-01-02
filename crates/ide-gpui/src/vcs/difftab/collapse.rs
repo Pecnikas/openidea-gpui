@@ -2,7 +2,7 @@
 //! in their place says how many, and a click opens them.
 
 use super::{CONTEXT, DiffTab, Hunk};
-use gpui_kit::component::input::{EditorState, FoldRange, Position, Spacer};
+use gpui_kit::component::input::{EditorState, FoldRange, Position, RopeExt as _, Spacer};
 use gpui_kit::*;
 use std::ops::Range;
 
@@ -63,9 +63,16 @@ fn is_folded(state: &Entity<EditorState>, lines: &Range<usize>, cx: &App) -> boo
     state.read(cx).display_map().folded_ranges().iter().any(|f| f.start_line + 1 == lines.start)
 }
 
-/// Another fold of the file starts where the one of `lines` would.
+/// Another fold of the file starts where the one of `lines` would, or is going to when the text is parsed: behind an
+/// opening bracket.
 fn is_taken(state: &Entity<EditorState>, lines: &Range<usize>, cx: &App) -> bool {
     let at = lines.start - 1;
+    let text = state.read(cx).text();
+    let end = text.line_end_offset(at);
+    let last = text.chars_at(end).reversed().find(|c| !c.is_whitespace());
+    if last.is_some_and(|c| matches!(c, '{' | '(' | '[')) {
+        return true;
+    }
     state.read(cx).fold_candidates().iter().any(|c| c.start_line == at && c.end_line != lines.end)
 }
 

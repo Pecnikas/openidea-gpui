@@ -559,11 +559,11 @@ pub fn bind(cx: &mut App) {
         KeyBinding::new("cmd-shift-k", GitPush, ws),
         KeyBinding::new("cmd-k", GitCommit, ws),
         KeyBinding::new("cmd-alt-k", GitCommitAndPush, ws),
-        KeyBinding::new("ctrl-alt-shift-down", crate::vcs::difftab::NextChange, Some("DiffTab")),
-        KeyBinding::new("ctrl-alt-shift-up", crate::vcs::difftab::PreviousChange, Some("DiffTab")),
         // In a diff F7 goes to the next difference, also while a debugger is stopped: elsewhere it is Step Into.
         KeyBinding::new("f7", crate::vcs::difftab::NextChange, Some("DiffTab")),
         KeyBinding::new("shift-f7", crate::vcs::difftab::PreviousChange, Some("DiffTab")),
+        KeyBinding::new("ctrl-alt-shift-down", crate::vcs::difftab::NextChange, Some("DiffTab")),
+        KeyBinding::new("ctrl-alt-shift-up", crate::vcs::difftab::PreviousChange, Some("DiffTab")),
         KeyBinding::new(if MAC { "ctrl-shift-right" } else { "alt-shift-right" }, NextFile, DIFF),
         KeyBinding::new(if MAC { "ctrl-shift-left" } else { "alt-shift-left" }, PreviousFile, DIFF),
         KeyBinding::new(if MAC { "ctrl-shift-right" } else { "alt-shift-right" }, NextFile, DIFF_EDITOR),

@@ -5,6 +5,8 @@ use crate::edit::paint::decor;
 use crate::ui::theme;
 use gpui_kit::component::input::{EditorState, InputHighlighterFactory, TabSize};
 use gpui_kit::*;
+use std::cell::RefCell;
+use std::collections::HashSet;
 use std::path::Path;
 use std::rc::Rc;
 
@@ -60,12 +62,18 @@ pub(crate) fn set_indent(state: &Entity<EditorState>, indent: crate::edit::inden
     });
 }
 
+/// Lines whose fold has no chip: a diff viewer says in a row of its own what it folded there.
+pub(crate) type Chipless = Rc<RefCell<HashSet<usize>>>;
+
 /// The `\u{2026}` chip of a folded block, in the colour of the current theme.
-pub(crate) fn fold_chip(state: &Entity<EditorState>, tints: &decor::FoldTints, cx: &mut App) {
-    let (chip, tints) = (theme::palette(cx).fold_placeholder, tints.clone());
+pub(crate) fn fold_chip(state: &Entity<EditorState>, tints: &decor::FoldTints, chipless: &Chipless, cx: &mut App) {
+    let (chip, tints, chipless) = (theme::palette(cx).fold_placeholder, tints.clone(), chipless.clone());
     state.update(cx, |state, cx| {
         state.set_fold_placeholder_renderer(
             Some(Rc::new(move |line| {
+                if chipless.borrow().contains(&line) {
+                    return Empty.into_any_element();
+                }
                 let chip = tints.borrow().get(&line).copied().unwrap_or(chip);
                 div().mx(px(4.)).px(px(4.)).rounded(px(4.)).bg(chip).child("\u{2026}").into_any_element()
             })),

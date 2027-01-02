@@ -607,6 +607,7 @@ impl DiffTab {
             let places = u.places.clone();
             let row = |side, line| places.borrow().row_of(side, line);
             let mut own = self.collapsed_rows(|h| row(DiffSide::Modified, h.new.start));
+            u.chipless.replace(own.iter().map(Spacer::line).collect());
             own.extend(self.note_rows(None, &row));
             u.keep(own, cx);
             return;
@@ -615,6 +616,12 @@ impl DiffTab {
         let right = p.right_state(cx);
         let line = |_, line| line;
         let mut own = [self.collapsed_rows(|h| h.old.start), self.collapsed_rows(|h| h.new.start)];
+        let folds = |k: usize| own[k].iter().map(Spacer::line).collect();
+        p.left.chipless.replace(folds(0));
+        match &p.right {
+            Right::Live(doc) => doc.read(cx).lens.chipless.replace(folds(1)),
+            Right::Side(side) => side.chipless.replace(folds(1)),
+        };
         own[0].extend(self.note_rows(Some(DiffSide::Original), &line));
         own[1].extend(self.note_rows(Some(DiffSide::Modified), &line));
         let mut all = own.clone();

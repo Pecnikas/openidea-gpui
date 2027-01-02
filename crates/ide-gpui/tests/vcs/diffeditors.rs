@@ -491,6 +491,33 @@ fn a_comment_stands_beneath_its_line_and_one_is_written_at_the_caret(cx: &mut Te
 }
 
 #[gpui_kit::test]
+fn a_comment_that_was_not_posted_survives_the_next_diff(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    std::fs::write(rig.project().join("a.txt"), numbered(5)).unwrap();
+    commit_all(&mut rig);
+    std::fs::write(rig.project().join("a.txt"), numbered(6)).unwrap();
+    commit(&rig, "second");
+    let tab = show_revs(&mut rig, &["a.txt"], "HEAD", DiffMode::Split);
+    let post: Poster = std::rc::Rc::new(|_, _| gpui_kit::Task::ready(Ok(())));
+    rig.cx.update(|_, cx| {
+        tab.update(cx, |t, cx| {
+            t.set_review(Vec::new(), post, cx);
+            t.start_comment(DiffLinePosition::new("a.txt", DiffSide::Modified, 6), cx);
+        })
+    });
+    frames(&mut rig);
+    rig.cx.simulate_input("half a thought");
+    show_revs(&mut rig, &["a.txt"], "HEAD", DiffMode::Split);
+    let kept = rig.ws.read_with(&rig.cx, |w, cx| {
+        let area = w.editors().read(cx);
+        area.extra_keys().iter().filter_map(|key| area.extra(key)?.downcast::<DiffTab>().ok()).collect::<Vec<_>>()
+    });
+    assert_eq!(kept, std::slice::from_ref(&tab), "the diff with the comment is a tab of its own");
+    assert!(tab.read_with(&rig.cx, |t, cx| t.has_unsent_comment(cx)));
+}
+
+#[gpui_kit::test]
 fn three_files_are_compared_in_three_level_editors(cx: &mut TestAppContext) {
     let texts = [
         ("a.rs", "// top\nfn a() {}\nfn b() {}\n"),

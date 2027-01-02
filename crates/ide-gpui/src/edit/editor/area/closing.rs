@@ -72,7 +72,7 @@ impl EditorArea {
 
     pub fn close_active(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.diff_tab().is_some_and(|(_, front)| front) {
-            return self.close_diff(self.focus, cx);
+            return self.close_diff_asking(self.focus, window, cx);
         }
         if let Some(key) = self.front_extra() {
             return self.close_extra_asking(&key, window, cx);
