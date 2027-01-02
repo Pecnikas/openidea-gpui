@@ -541,6 +541,37 @@ fn save_as_writes_the_text_on_the_other_machine(cx: &mut TestAppContext) {
     machine.runtime.shutdown_background();
 }
 
+/// The prompt found the path free, and another program made the file before Save was clicked.
+#[gpui_kit::test]
+fn save_as_leaves_a_file_alone_that_was_made_after_the_path_was_checked(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let view = open(&mut rig, &folder.join("note.txt"));
+    type_at_start(&mut rig, &view, "one ");
+    let target = folder.join("copy.txt");
+    let (ws, overlay) = rig.ws.read_with(&rig.cx, |w, _| (rig.ws.clone(), w.overlay().clone()));
+    rig.cx.update(|window, cx| view.update(cx, |v, cx| v.save_as(window, cx)));
+    let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).expect("the path");
+    let typed = target.to_string_lossy().into_owned();
+    rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value(typed, window, cx)));
+    rig.until_clocked("the path to be free", |cx| {
+        overlay.read_with(cx, |o, cx| o.verdict(cx)).is_some_and(|(_, allowed)| allowed)
+    });
+    std::fs::write(&target, "another writer's\n").unwrap();
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Save", window, cx)));
+    let said = |cx: &VisualTestContext| -> Vec<String> {
+        overlay.read_with(cx, |o, _| o.log().iter().map(|e| e.text.clone()).collect())
+    };
+    rig.until("an answer", |cx| {
+        let moved = ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == target));
+        moved || said(cx).iter().any(|t| t.starts_with("Not saved"))
+    });
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "another writer's\n");
+    assert!(said(&rig.cx).iter().any(|t| t.contains("already exists")), "{:?}", said(&rig.cx));
+    view.read_with(&rig.cx, |v, cx| assert!(v.is_dirty() && v.text(cx) == "one text\n", "the tab keeps its text"));
+    machine.runtime.shutdown_background();
+}
+
 /// The connection is lost after the open file changed and before the server could say that the refactoring is done.
 #[gpui_kit::test]
 fn undo_works_after_the_connection_was_lost_during_a_refactoring(cx: &mut TestAppContext) {
