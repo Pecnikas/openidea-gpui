@@ -22,6 +22,7 @@ mod profiler;
 mod remote;
 mod remote_host;
 mod run;
+mod rust_databases;
 mod services;
 mod ssh_session;
 mod term;

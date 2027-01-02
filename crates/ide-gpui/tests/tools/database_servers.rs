@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 
 const SCHEMA: &str = "oi_gui";
 
-struct Client {
-    rig: Rig,
+pub(super) struct Client {
+    pub(super) rig: Rig,
     panel: Entity<DatabasePanel>,
     console: Entity<Console>,
     id: String,
@@ -39,7 +39,7 @@ fn press(rig: &mut Rig, keys: &str) {
 }
 
 /// Fills in the network form for the server `variable` names, and opens a console on it.
-fn connect(cx: &mut TestAppContext, variable: &str, driver: DbDriver, database: &str) -> Option<Client> {
+pub(super) fn connect(cx: &mut TestAppContext, variable: &str, driver: DbDriver, database: &str) -> Option<Client> {
     let need = if driver == DbDriver::Mysql { "mysql" } else { "postgres" };
     let server = ide_core::needs::variable(variable, need)?;
     let mut server = server.splitn(4, ':').map(str::to_owned);
