@@ -2,6 +2,8 @@
 //! bundler puts before every stylesheet, read without running it.
 
 use crate::syntax::parse;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
 use tree_sitter::{Language, Node};
 
@@ -17,7 +19,10 @@ pub fn bundler_aliases(text: &str, dir: &Path) -> Vec<(String, String)> {
     let language = Language::new(tree_sitter_typescript::LANGUAGE_TYPESCRIPT);
     let Some(tree) = parse(&language, text, None) else { return Vec::new() };
     let rollup = text.contains("@rollup/plugin-alias");
-    let cx = Cx { src: text, root: tree.root_node(), dir, cwd: dir, file: None, read: &|_| None, depth: 0 };
+    let known = Known::default();
+    let read = &|_: &Path| None;
+    let cx =
+        Cx { src: text, root: tree.root_node(), dir, cwd: dir, file: None, read, depth: 0, level: 0, known: &known };
     let mut out = Vec::new();
     let mut stack = vec![tree.root_node()];
     while let Some(node) = stack.pop() {
@@ -43,7 +48,9 @@ pub fn bundler_additional_data(text: &str, file: &Path, read: &dyn Fn(&Path) -> 
     let language = Language::new(tree_sitter_typescript::LANGUAGE_TYPESCRIPT);
     let Some(tree) = parse(&language, text, None) else { return Vec::new() };
     let dir = file.parent().unwrap_or(Path::new(""));
-    let cx = Cx { src: text, root: tree.root_node(), dir, cwd: dir, file: Some(file), read, depth: 0 };
+    let known = Known::default();
+    let file = Some(file);
+    let cx = Cx { src: text, root: tree.root_node(), dir, cwd: dir, file, read, depth: 0, level: 0, known: &known };
     let mut out = Vec::new();
     let mut stack = vec![tree.root_node()];
     while let Some(node) = stack.pop() {
@@ -61,6 +68,13 @@ pub fn bundler_additional_data(text: &str, file: &Path, read: &dyn Fn(&Path) -> 
 
 /// Constants followed from one to the next at most, which also ends a cycle.
 const MAX_DEPTH: usize = 16;
+/// Calls and templates inside of each other at most, also through constants: each takes some of the stack.
+const MAX_LEVEL: usize = 200;
+/// Bytes of the longest value: a few constants that repeat each other could make one that fills the memory.
+const MAX_VALUE_BYTES: usize = 1024 * 1024;
+
+/// The values of the constants that were read, by file and name, so that none is evaluated again for each use.
+type Known = RefCell<HashMap<(Option<PathBuf>, String), String>>;
 
 #[derive(Clone, Copy)]
 struct Cx<'a> {
@@ -72,7 +86,10 @@ struct Cx<'a> {
     cwd: &'a Path,
     file: Option<&'a Path>,
     read: &'a dyn Fn(&Path) -> Option<String>,
+    /// Constants followed to get here.
     depth: usize,
+    level: usize,
+    known: &'a Known,
 }
 
 impl Cx<'_> {
@@ -131,7 +148,10 @@ impl Cx<'_> {
 
     /// The path `n` statically evaluates to.
     fn eval(&self, n: Node) -> Option<String> {
-        let n = unwrap(n);
+        (self.level < MAX_LEVEL).then(|| Cx { level: self.level + 1, ..*self }.evaluated(unwrap(n))).flatten()
+    }
+
+    fn evaluated(&self, n: Node) -> Option<String> {
         match n.kind() {
             "string" | "template_string" => {
                 let mut s = String::new();
@@ -145,12 +165,26 @@ impl Cx<'_> {
                         }
                         _ => return None,
                     }
+                    limited(s.len())?;
                 }
                 Some(s)
             }
-            "binary_expression" if n.child_by_field_name("operator").is_some_and(|o| self.text(o) == "+") => {
-                let (left, right) = (n.child_by_field_name("left")?, n.child_by_field_name("right")?);
-                Some(self.eval(left)? + &self.eval(right)?)
+            "binary_expression" => {
+                // `a + b + c` is `(a + b) + c`: a long sum is read from its end, a level for each part is not needed.
+                let (mut parts, mut first) = (Vec::new(), n);
+                while first.kind() == "binary_expression" {
+                    if first.child_by_field_name("operator").is_none_or(|o| self.text(o) != "+") {
+                        return None;
+                    }
+                    parts.push(first.child_by_field_name("right")?);
+                    first = unwrap(first.child_by_field_name("left")?);
+                }
+                let mut s = self.eval(first)?;
+                for part in parts.into_iter().rev() {
+                    s.push_str(&self.eval(part)?);
+                    limited(s.len())?;
+                }
+                Some(s)
             }
             "identifier" => match self.text(n) {
                 "__dirname" => Some(self.dir_string()),
@@ -166,12 +200,18 @@ impl Cx<'_> {
                         let mut path = self.cwd.to_path_buf();
                         for arg in args {
                             path.push(self.eval(arg)?);
+                            limited(path.as_os_str().len())?;
                         }
                         Some(normalize(&path))
                     }
                     "join" => {
-                        let parts: Option<Vec<String>> = args.into_iter().map(|a| self.eval(a)).collect();
-                        Some(normalize(Path::new(&parts?.join("/"))))
+                        let mut path = String::new();
+                        for (at, arg) in args.into_iter().enumerate() {
+                            path.push_str(if at == 0 { "" } else { "/" });
+                            path.push_str(&self.eval(arg)?);
+                            limited(path.len())?;
+                        }
+                        Some(normalize(Path::new(&path)))
                     }
                     "dirname" if args.len() == 1 => {
                         Some(Path::new(&self.eval(args[0])?).parent()?.to_string_lossy().into_owned())
@@ -196,6 +236,16 @@ impl Cx<'_> {
 
     /// The value of the file's own `const name`, or of the one a relative import binds to `name`.
     fn constant(&self, name: &str) -> Option<String> {
+        let key = (self.file.map(Path::to_path_buf), name.to_owned());
+        if let Some(value) = self.known.borrow().get(&key) {
+            return Some(value.clone());
+        }
+        let value = self.read_constant(name)?;
+        self.known.borrow_mut().insert(key, value.clone());
+        Some(value)
+    }
+
+    fn read_constant(&self, name: &str) -> Option<String> {
         if self.depth >= MAX_DEPTH {
             return None;
         }
@@ -300,6 +350,10 @@ impl Cx<'_> {
     }
 }
 
+fn limited(bytes: usize) -> Option<()> {
+    (bytes <= MAX_VALUE_BYTES).then_some(())
+}
+
 /// The character an escape sequence stands for; `None` for a numeric one.
 fn unescape(sequence: &str) -> Option<&str> {
     match sequence.strip_prefix('\\')? {
@@ -313,13 +367,15 @@ fn unescape(sequence: &str) -> Option<&str> {
 }
 
 /// Through `( … )`, `… as T`, `… satisfies T`.
-fn unwrap(n: Node) -> Node {
-    match n.kind() {
-        "parenthesized_expression" | "as_expression" | "satisfies_expression" | "non_null_expression" => {
-            n.named_child(0).map_or(n, unwrap)
-        }
-        _ => n,
+fn unwrap(mut n: Node) -> Node {
+    while matches!(
+        n.kind(),
+        "parenthesized_expression" | "as_expression" | "satisfies_expression" | "non_null_expression"
+    ) && let Some(inner) = n.named_child(0)
+    {
+        n = inner;
     }
+    n
 }
 
 /// Lexical `.` / `..` removal, like Node's `path.resolve`.
@@ -422,6 +478,32 @@ export default { plugins: [alias({ entries: [{ find: 'utils', replacement: './sr
         let text = "const src = path.resolve(__dirname, 'src');\nconst a = b, b = a;\nlet x = '/x';\n\
             export default { resolve: { alias: { '@': src, lib: `${src}/lib`, up: src + '/up', a, loop: a, x: x } } };";
         assert_eq!(aliases(text), pairs(&[("@", "/p/src"), ("lib", "/p/src/lib"), ("up", "/p/src/up")]));
+    }
+
+    #[test]
+    fn constants_that_use_each_other_many_times_end_soon() {
+        let config = |parts: &str, last: &str| {
+            let mut text = String::new();
+            for i in 0..14 {
+                text.push_str(&format!("const c{i} = `{}`;\n", parts.replace("$", &format!("${{c{}}}", i + 1))));
+            }
+            text + &format!("const c14 = '{last}';\nexport default {{ alias: {{ '@': c0, b: './b' }} }};")
+        };
+        // 16^14 readings of an empty string, and a path of as many letters.
+        assert_eq!(aliases(&config(&"$".repeat(16), "")), pairs(&[("@", ""), ("b", "./b")]));
+        assert_eq!(aliases(&config(&"$".repeat(16), "x")), pairs(&[("b", "./b")]));
+        assert_eq!(aliases(&config("$", "./src")), pairs(&[("@", "./src"), ("b", "./b")]));
+    }
+
+    #[test]
+    fn a_long_sum_is_evaluated_and_a_deep_call_is_not() {
+        let alias = |value: String| aliases(&format!("export default {{ alias: {{ '@': {value}, b: './b' }} }};"));
+        let sum = vec!["'x'"; 20_000].join(" + ");
+        assert_eq!(alias(sum), pairs(&[("@", &"x".repeat(20_000)), ("b", "./b")]));
+        let deep = format!("{}'x'{}", "join(".repeat(5_000), ")".repeat(5_000));
+        assert_eq!(alias(deep), pairs(&[("b", "./b")]));
+        let parentheses = format!("{}'x'{}", "(".repeat(5_000), ")".repeat(5_000));
+        assert_eq!(alias(parentheses), pairs(&[("@", "x"), ("b", "./b")]));
     }
 
     #[test]

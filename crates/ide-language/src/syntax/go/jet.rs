@@ -3,7 +3,8 @@
 //! without doubt is given, with the helpers of its file that list the columns.
 
 use crate::syntax::{LanguageId, Syntax};
-use std::collections::HashMap;
+use std::cell::RefCell;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use tree_sitter::Node;
 
@@ -20,13 +21,17 @@ pub struct JetResult {
 /// How many helpers are followed, one from the other.
 const DEPTH: usize = 3;
 
+/// Calls `found` for `node` and what is in it, in the order of the text; it tells whether to go into a node.
 fn walk<'t>(node: Node<'t>, found: &mut impl FnMut(Node<'t>) -> bool) {
-    if !found(node) {
-        return;
-    }
     let mut cursor = node.walk();
-    for child in node.named_children(&mut cursor).collect::<Vec<_>>() {
-        walk(child, found);
+    // Not by recursion: a file may nest deeper than the stack is.
+    let mut open = vec![node];
+    while let Some(node) = open.pop() {
+        if found(node) {
+            let from = open.len();
+            open.extend(node.named_children(&mut cursor));
+            open[from..].reverse();
+        }
     }
 }
 
@@ -35,17 +40,34 @@ fn named(node: Node) -> Vec<Node> {
     node.named_children(&mut cursor).filter(|n| n.kind() != "comment").collect()
 }
 
+/// The names of a function's body with the only value each gets; none for a name with several.
+type Values<'t> = HashMap<&'t str, Option<Node<'t>>>;
+
+/// What is still to be read for the names of its columns.
+#[derive(Clone, Copy)]
+struct Part<'t> {
+    node: Node<'t>,
+    /// The body of the function it is in, where its names have their values.
+    body: Node<'t>,
+    /// How many helpers may still be followed.
+    depth: usize,
+    /// An element of a list of columns, else a statement or the list itself.
+    column: bool,
+}
+
 struct File<'t> {
     text: &'t str,
     /// Functions and methods by name; two of one name are none.
     functions: HashMap<&'t str, Option<Node<'t>>>,
     /// Import paths by the name the file uses.
     imports: HashMap<&'t str, &'t str>,
+    /// Of the bodies that were asked about, by the id of the node.
+    values: RefCell<HashMap<usize, Values<'t>>>,
 }
 
 impl<'t> File<'t> {
     fn new(root: Node<'t>, text: &'t str) -> Self {
-        let mut file = File { text, functions: HashMap::new(), imports: HashMap::new() };
+        let mut file = File { text, functions: HashMap::new(), imports: HashMap::new(), values: RefCell::default() };
         for node in named(root) {
             match node.kind() {
                 "function_declaration" | "method_declaration" => {
@@ -89,25 +111,26 @@ impl<'t> File<'t> {
 
     /// The only value `name` gets in `body`.
     fn value(&self, body: Node<'t>, name: &str) -> Option<Node<'t>> {
-        let (mut value, mut count) = (None, 0);
+        let mut values = self.values.borrow_mut();
+        values.entry(body.id()).or_insert_with(|| self.values_in(body)).get(name).copied().flatten()
+    }
+
+    fn values_in(&self, body: Node<'t>) -> Values<'t> {
+        let mut values = Values::new();
         walk(body, &mut |n| {
-            let sides = match n.kind() {
-                "short_var_declaration" | "assignment_statement" => {
-                    n.child_by_field_name("left").zip(n.child_by_field_name("right"))
-                }
-                _ => None,
-            };
-            if let Some((left, right)) = sides
-                && let Some(at) = named(left).iter().position(|l| self.of(*l) == name)
+            if matches!(n.kind(), "short_var_declaration" | "assignment_statement")
+                && let Some((left, right)) = n.child_by_field_name("left").zip(n.child_by_field_name("right"))
             {
-                count += 1;
-                let right = named(right);
-                // `a, b := f()` gives the call to the first alone.
-                value = if right.len() > at { Some(right[at]) } else { right.first().copied().filter(|_| at == 0) };
+                let (left, right) = (named(left), named(right));
+                for (at, name) in left.iter().enumerate() {
+                    // `a, b := f()` gives the call to the first alone.
+                    let value = right.get(at).copied();
+                    values.entry(self.of(*name)).and_modify(|v| *v = None).or_insert(value);
+                }
             }
             true
         });
-        value.filter(|_| count == 1)
+        values
     }
 
     /// The type of the variable or parameter `name` of `function`, without `*` and `[]`.
@@ -141,30 +164,65 @@ impl<'t> File<'t> {
         matches!(ty.kind(), "type_identifier" | "qualified_type" | "identifier" | "selector_expression").then_some(ty)
     }
 
-    /// The names given to the columns that `node`, a statement, a list of columns or a helper's call, selects.
-    fn aliases(&self, node: Node<'t>, body: Node<'t>, depth: usize, found: &mut Vec<(String, Range<usize>)>) {
-        match node.kind() {
-            "identifier" => {
-                if let Some(value) = self.value(body, self.of(node)) {
-                    self.aliases(value, body, depth, found);
-                }
+    /// The names given to the columns that `statement`, of the function with `body`, selects, in the order of the text.
+    fn aliases(&self, statement: Node<'t>, body: Node<'t>) -> Vec<(String, Range<usize>)> {
+        let mut found = Vec::new();
+        // `stmt = stmt.WHERE(…)` leads back to itself: each part is read once, which also bounds the search.
+        let mut seen = HashSet::new();
+        let mut open = vec![Part { node: statement, body, depth: DEPTH, column: false }];
+        while let Some(part) = open.pop() {
+            if seen.insert((part.node.id(), part.depth, part.column)) {
+                self.read(part, &mut open, &mut found);
             }
+        }
+        found.sort_by_key(|(_, range)| range.start);
+        // A helper that is called from two depths.
+        found.dedup();
+        found
+    }
+
+    /// Adds the name of the column `part`, or what a statement, a list of columns or a helper's call is made of.
+    fn read(&self, part: Part<'t>, open: &mut Vec<Part<'t>>, found: &mut Vec<(String, Range<usize>)>) {
+        let Part { node, body, depth, column } = part;
+        let list = |node| Part { node, column: false, ..part };
+        if column {
+            match self.call(node) {
+                Some(("AS", arguments)) => {
+                    let name = arguments.first().filter(|a| a.kind() == "interpreted_string_literal");
+                    if let Some(name) = name
+                        && let Some(text) = self.of(*name).strip_prefix('"').and_then(|t| t.strip_suffix('"'))
+                    {
+                        let from = name.start_byte() + 1;
+                        found.push((text.to_owned(), from..from + text.len()));
+                    }
+                    return;
+                }
+                Some(_) => return,
+                // A column by its field, `table.Book.ID`, is no list.
+                None if node.kind() == "selector_expression" => return,
+                None => {}
+            }
+        }
+        match node.kind() {
+            "identifier" => open.extend(self.value(body, self.of(node)).map(list)),
             // `columns[0]`, `columns[1:]...`
             "index_expression" | "slice_expression" | "variadic_argument" => {
-                if let Some(of) = named(node).first() {
-                    self.aliases(*of, body, depth, found);
-                }
+                open.extend(named(node).first().copied().map(list));
             }
             "composite_literal" => {
                 for element in node.child_by_field_name("body").map(named).unwrap_or_default() {
-                    let element = if element.kind() == "literal_element" { named(element)[0] } else { element };
-                    self.column(element, body, depth, found);
+                    let element = if element.kind() == "literal_element" {
+                        named(element).first().copied()
+                    } else {
+                        Some(element)
+                    };
+                    open.extend(element.map(|node| Part { node, column: true, ..part }));
                 }
             }
             "call_expression" => {
                 let Some((name, arguments)) = self.call(node) else { return };
                 if matches!(name, "SELECT" | "SELECT_DISTINCT" | "RETURNING") {
-                    arguments.into_iter().for_each(|a| self.column(a, body, depth, found));
+                    open.extend(arguments.into_iter().map(|node| Part { node, column: true, ..part }));
                     return;
                 }
                 if let Some(Some(helper)) = self.functions.get(name).filter(|_| depth > 0) {
@@ -177,34 +235,17 @@ impl<'t> File<'t> {
                         n.kind() != "func_literal"
                     });
                     if let [only] = returned[..]
-                        && let Some(value) = named(only).first().and_then(|list| named(*list).first().copied())
+                        && let Some(node) = named(only).first().and_then(|list| named(*list).first().copied())
                     {
-                        self.aliases(value, own, depth - 1, found);
+                        open.push(Part { node, body: own, depth: depth - 1, column: false });
                     }
                     return;
                 }
                 // `SELECT(…).FROM(…).WHERE(…)`: the call before this one. A union is several queries.
                 let before = node.child_by_field_name("function").and_then(|f| f.child_by_field_name("operand"));
-                if let Some(before) = before.filter(|_| !matches!(name, "AsTable" | "AS")) {
-                    self.aliases(before, body, depth, found);
-                }
+                open.extend(before.filter(|_| !matches!(name, "AsTable" | "AS")).map(list));
             }
             _ => {}
-        }
-    }
-
-    fn column(&self, node: Node<'t>, body: Node<'t>, depth: usize, found: &mut Vec<(String, Range<usize>)>) {
-        match self.call(node) {
-            Some(("AS", arguments)) => {
-                if let Some(name) = arguments.first().filter(|a| a.kind() == "interpreted_string_literal") {
-                    let range = name.start_byte() + 1..name.end_byte() - 1;
-                    found.push((self.text[range.clone()].to_owned(), range));
-                }
-            }
-            Some(_) => {}
-            // A column by its field, `table.Book.ID`, is no list.
-            None if node.kind() == "selector_expression" => {}
-            None => self.aliases(node, body, depth, found),
         }
     }
 
@@ -228,11 +269,7 @@ impl<'t> File<'t> {
             let dest = if dest.kind() == "unary_expression" { dest.child_by_field_name("operand") } else { Some(dest) };
             let Some((statement, dest)) = statement.zip(dest.filter(|d| d.kind() == "identifier")) else { continue };
             let Some(ty) = self.type_of(function, self.of(dest)) else { continue };
-            let mut aliases = Vec::new();
-            self.aliases(statement, body, DEPTH, &mut aliases);
-            // `columns[0], columns[1:]...` names one list twice.
-            aliases.sort_by_key(|(_, range)| range.start);
-            aliases.dedup();
+            let aliases = self.aliases(statement, body);
             let (package, name) = match self.of(ty).split_once('.') {
                 Some((package, name)) => match self.imports.get(package) {
                     Some(path) => (Some((*path).to_owned()), name),
@@ -375,6 +412,35 @@ mod tests {
         ] {
             assert_eq!(results(&format!("func (s *S) F(ctx context.Context) error {{\n\t{body}\n}}")), [], "{body}");
         }
+    }
+
+    #[test]
+    fn a_name_that_leads_back_to_itself_ends_the_search() {
+        let run = "var dst Row\n\tquery, args := stmt.Sql()\n\tdb.GetContext(ctx, &dst, query, args...)";
+        for (body, aliases) in [
+            ("stmt = stmt.WHERE(cond)", &[][..]),
+            ("stmt = stmt.WHERE(cond)\n\tother := SELECT(x.AS(\"other\"))", &[]),
+            ("stmt = other.WHERE(a)\n\tother = stmt.WHERE(b)", &[]),
+            ("stmt := SELECT(x.AS(\"id\"), list)\n\tlist := Projection{list, more}\n\tmore := list[1:]", &["id"]),
+            ("stmt := again().WHERE(cond)", &["again"]),
+        ] {
+            let again = "func again() Statement {\n\treturn SELECT(x.AS(\"again\"), again())\n}";
+            let text = format!("{again}\n\nfunc f(ctx Context, db DB, stmt Statement) {{\n\t{body}\n\t{run}\n}}");
+            let expected = if aliases.is_empty() { Vec::new() } else { one(None, "Row", aliases) };
+            assert_eq!(results(&text), expected, "{body}");
+        }
+    }
+
+    #[test]
+    fn names_that_share_their_parts_are_read_once() {
+        let mut body = "stmt := SELECT(c0)\n".to_owned();
+        for i in 0..5_000 {
+            let next = i + 1;
+            body.push_str(&format!("\tc{i} := Projection{{c{next}, c{next}}}\n"));
+        }
+        body.push_str("\tc5000 := Projection{x.AS(\"id\")}\n\tvar dst Row\n\tquery, args := stmt.Sql()\n");
+        let text = format!("func f() {{\n\t{body}\tdb.Get(ctx, &dst, query, args...)\n}}");
+        assert_eq!(results(&text), one(None, "Row", &["id"]));
     }
 
     #[test]

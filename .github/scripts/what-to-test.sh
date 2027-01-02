@@ -56,15 +56,19 @@ while IFS=$'\t' read -r status path answer; do
     target=${BASH_REMATCH[1]}:${BASH_REMATCH[2]} listed="$target "
   elif [[ $path =~ ^crates/([a-z0-9-]+)/tests/([A-Za-z0-9_]+)/([A-Za-z0-9_]+)\.rs$ ]] &&
     [ -f "crates/${BASH_REMATCH[1]}/tests/${BASH_REMATCH[2]}/main.rs" ]; then
-    # A module of the test binary of an area; its main.rs says which modules there are.
+    # A module of the test binary of an area; its main.rs says which modules there are. A deleted one has no tests, but
+    # without it the binary may no longer compile.
     target=${BASH_REMATCH[1]}:${BASH_REMATCH[2]} listed="$target "
-    [ "${BASH_REMATCH[3]}" = main ] || { listed+=${BASH_REMATCH[3]}:: && target+=:${BASH_REMATCH[3]}; }
+    if [ "${BASH_REMATCH[3]}" != main ] && [ "$status" != removed ]; then
+      listed+=${BASH_REMATCH[3]}:: target+=:${BASH_REMATCH[3]}
+    fi
+    status=module
   else
     all "$path"
   fi
   # Some of its tests run on macOS only.
   ! grep -qF "$listed" "$skips" || all "$path has tests for the macOS job"
-  # Deleted: nothing to run.
+  # A test binary of its own, deleted: nothing to run.
   [ "$status" != removed ] || continue
   targets+=("$target")
 done <<< "$changes"
