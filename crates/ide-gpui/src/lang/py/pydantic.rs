@@ -94,10 +94,7 @@ pub fn track(path: PathBuf, producer: &'static str, intel: Entity<Intel>, cx: &m
 /// A Python document changed or was saved (this file's own text reaching the host included, which repeats a check
 /// that gave up waiting for it), or the project became trusted: the models this file reads may differ.
 pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocView>) {
-    let python = |doc: &ide_core::DocId| {
-        let project = view.backend.host.project(&view.backend.window).ok();
-        project.and_then(|p| p.documents.identity(*doc).ok()).is_some_and(|(path, _)| applies(&path))
-    };
+    let python = |doc: &ide_core::DocId| view.backend.doc_path(*doc).is_some_and(|path| applies(&path));
     let stale = match event {
         BackendEvent::Edited { doc, .. } | BackendEvent::Saved { doc, .. } => python(doc),
         BackendEvent::Ide(IdeEvent::ProjectTrustChanged { trusted: true, .. }) => true,
