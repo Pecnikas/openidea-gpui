@@ -771,6 +771,55 @@ fn the_open_file_of_the_other_machine_goes_along_with_a_message(cx: &mut TestApp
     machine.runtime.shutdown_background();
 }
 
+/// The same folder on two machines: what an agent may do on one says nothing about the other.
+#[gpui_kit::test]
+fn the_settings_of_new_tasks_stay_with_the_machine_of_the_project(cx: &mut TestAppContext) {
+    use ide_agent::Isolation;
+    use ide_gpui::ai::agent::AgentPanel;
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let (first, overlay) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.overlay().clone()));
+    let known = rig.ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    let mut agent = None;
+    rig.until("the agents", |cx| {
+        agent = known.read_with(cx, |p, _| p.providers.iter().find(|a| a.id == "codex").cloned());
+        agent.is_some()
+    });
+    let agent = ide_agent::AgentProvider { installed: true, ..agent.unwrap() };
+    // The panel of a window on the folder of `backend`'s machine, which offers one agent.
+    let panel = |rig: &mut Rig, backend: Backend| {
+        let (overlay, agent) = (overlay.clone(), agent.clone());
+        rig.cx.update(|window, cx| {
+            let panel = gpui_kit::AppContext::new(cx, |cx| AgentPanel::new(backend, overlay, window, cx));
+            panel.update(cx, |p, cx| p.providers_answered(p.providers_asked, vec![agent], cx));
+            panel
+        })
+    };
+    let settings = |rig: &Rig, panel: &Entity<AgentPanel>| {
+        panel.read_with(&rig.cx, |p, _| (p.provider.clone(), p.new_config.get("mode").cloned(), p.isolation))
+    };
+    let location = "ssh://dev@other.test/project";
+    let other = rig.cx.update(|_, cx| Backend::for_remote_window(location, cx)).unwrap().0;
+    other.host.remote_link().unwrap().set_root(folder.clone());
+
+    let allowed = panel(&mut rig, first.clone());
+    allowed.update(&mut rig.cx, |p, cx| {
+        p.provider = Some("codex".into());
+        p.isolation = Isolation::Worktree;
+        p.choose_config("mode", "bypassPermissions".into(), cx);
+    });
+    let next = panel(&mut rig, other.clone());
+    assert_eq!(settings(&rig, &next), (Some("codex".into()), None, Isolation::Local), "only the agent goes along");
+
+    next.update(&mut rig.cx, |p, cx| p.choose_config("mode", "plan".into(), cx));
+    let again = panel(&mut rig, first);
+    let chosen = (Some("codex".into()), Some("bypassPermissions".into()), Isolation::Worktree);
+    assert_eq!(settings(&rig, &again), chosen, "each machine keeps its own");
+    let again = panel(&mut rig, other);
+    assert_eq!(settings(&rig, &again), (Some("codex".into()), Some("plan".into()), Isolation::Local));
+    machine.runtime.shutdown_background();
+}
+
 #[gpui_kit::test]
 fn data_sources_of_the_other_machine_are_offered(cx: &mut TestAppContext) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
