@@ -1558,6 +1558,27 @@ mod tests {
         });
     }
 
+    #[gpui_kit::test]
+    fn a_bookmark_removed_after_a_damaged_file_was_set_aside_stays_removed(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = PathBuf::from("/p");
+        let (a, file) = (root.join("a.rs"), file(dir.path(), &root));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{\"items\": [").unwrap();
+        let open = |cx: &mut gpui_kit::TestAppContext| {
+            let store = cx.new(|_| Bookmarks::new(dir.path().to_owned()));
+            store.update(cx, |s, cx| s.set_root(Some(root.clone()), cx));
+            store
+        };
+        let store = open(cx);
+        for line in [1, 2, 1] {
+            store.update(cx, |s, cx| s.toggle(&a, line, "text", None, cx));
+            write(store.update(cx, |s, _| s.snapshot()).expect("a change to save"));
+        }
+        assert_eq!(lines(store.read_with(cx, |s, _| s.items().to_vec()).as_slice()), [(2, None)]);
+        assert_eq!(lines(open(cx).read_with(cx, |s, _| s.items().to_vec()).as_slice()), [(2, None)]);
+    }
+
     fn lines(list: &[Bookmark]) -> Vec<(u32, Option<char>)> {
         list.iter().map(|b| (b.line, b.mnemonic)).collect()
     }
