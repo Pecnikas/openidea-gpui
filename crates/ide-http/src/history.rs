@@ -6,7 +6,6 @@ use crate::script::{HttpPreScriptResult, HttpScriptResult};
 use ide_core::{IdeError, IdeResult, IpcPath, user_file};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
 pub const MAX_ENTRIES: usize = 100;
@@ -14,7 +13,7 @@ pub const MAX_ENTRIES: usize = 100;
 const MAX_RAW_TOTAL: u64 = 1024 * 1024 * 1024;
 const INDEX: &str = "index.json";
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "HttpHistoryEntry")]
 pub struct HistoryEntry {
@@ -36,7 +35,7 @@ pub struct HistoryEntry {
 }
 
 /// One request with its outcome.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpExchange {
     pub entry: HistoryEntry,

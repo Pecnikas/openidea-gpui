@@ -9,10 +9,9 @@ use gix::bstr::ByteSlice;
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashMap};
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnfetchedBranch {
     pub branch: String,
@@ -20,13 +19,13 @@ pub struct UnfetchedBranch {
     pub advertised_commit: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct IncomingRemoteError {
     pub remote: String,
     pub error: IdeError,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct IncomingRefsReport {
     pub branches: Vec<UnfetchedBranch>,
     pub errors: Vec<IncomingRemoteError>,

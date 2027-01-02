@@ -20,13 +20,12 @@ use ide_language::{CSS_VARIABLE, FileReference, WebReference};
 use ide_workspace::file_refs::{self, PathCompletion};
 use ide_workspace::sass_members::{self, SassMemberKind};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
 /// A web reference no language server resolves and where it points: `class="card"` →
 /// `.card` selectors, `id` → `#id` selectors, `href="#top"` → the element, `var(--x)` →
 /// `--x:` declarations.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebGoto {
     pub reference: WebReference,
@@ -36,7 +35,7 @@ pub struct WebGoto {
 const MAX_WEB_TARGETS: usize = 200;
 
 /// A custom property declaration (`--accent: #3b82f6`), for `var(--…)` completion and hover.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CssVariable {
     pub name: String,
@@ -48,7 +47,7 @@ pub struct CssVariable {
 const MAX_CSS_VARIABLES: usize = 5000;
 
 /// A function, mixin or variable a Sass stylesheet gets from another file.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SassMember {
     pub kind: SassMemberKind,
@@ -65,7 +64,7 @@ pub struct SassMember {
 /// name → locations index from every class in the project (attached dependency roots
 /// included) to compute ↑ overrides / ↓ overridden gutter markers without a language
 /// server's type-hierarchy provider.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClassInheritance {
     /// Start of the class definition's selection range (0-based line, UTF-16 column).
@@ -166,7 +165,7 @@ pub async fn find_files_named(host: &Host, window: &str, name: String) -> IdeRes
 }
 
 /// The files of a custom scope (`file:src//*.ts`), for the Project view's scope panes.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScopeFiles {
     pub paths: Vec<IpcPath>,
@@ -458,7 +457,7 @@ pub async fn nav_python_module(host: &Host, window: &str, path: IpcPath) -> IdeR
 }
 
 /// A top-level name of another Python file of the project.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PythonProjectName {
     pub name: String,
@@ -583,6 +582,13 @@ fn inheritance(path: &Path, class: ide_language::ClassBases) -> ClassInheritance
         name: class.name,
         bases: class.bases,
     }
+}
+
+/// Index symbols named exactly `name` anywhere in the project, `limit` of them at most.
+#[command(trust = always)]
+pub async fn nav_symbols_named(host: &Host, window: &str, name: String, limit: u32) -> IdeResult<Vec<SymbolMatch>> {
+    let project = host.project(window)?;
+    blocking(move || Ok(project.index.symbols_named(&name, None, limit as usize))).await
 }
 
 /// Index definitions named `name` within the roots `from` may navigate into (its own root
@@ -1091,6 +1097,7 @@ ide_command::domain!(
     mark_recent,
     nav_document_file,
     nav_index_definitions,
+    nav_symbols_named,
     nav_inheritance,
     nav_csharp_unused_types,
     nav_pydantic_check,

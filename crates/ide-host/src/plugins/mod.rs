@@ -350,7 +350,7 @@ impl LoadedPlugin {
 }
 
 /// The user's answer on an install or consent page.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Consent {
     /// Optional capabilities the user accepted (`net:crates.io`, …). Required
@@ -378,7 +378,7 @@ impl Consent {
 }
 
 /// What the install page shows before anything is copied.
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallPreview {
     pub id: String,
@@ -444,7 +444,25 @@ impl Drop for ModeDelivery {
 
 type PathVar = Arc<dyn Fn() -> Option<OsString> + Send + Sync>;
 
-pub struct PluginHost {
+pub struct PluginHost(crate::sealed::Sealed<PluginHostFields>);
+
+impl std::ops::Deref for PluginHost {
+    type Target = PluginHostFields;
+
+    fn deref(&self) -> &PluginHostFields {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for PluginHost {
+    fn deref_mut(&mut self) -> &mut PluginHostFields {
+        &mut self.0
+    }
+}
+
+/// The fields of [`PluginHost`], reached through it (see `sealed::Sealed` for why they are apart).
+#[doc(hidden)]
+pub struct PluginHostFields {
     project_policy: RwLock<ProjectPolicy>,
     engine: PluginEngine,
     plugins_dir: PathBuf,
@@ -636,7 +654,7 @@ impl PluginHost {
         }));
         let official_keys = market::built_in_official_keys();
         let market = RwLock::new(Self::load_market_index(&plugins_dir, &official_keys).map(Arc::new));
-        let host = Self {
+        let host = Self(crate::sealed::Sealed::new(PluginHostFields {
             market,
             official_keys: RwLock::new(official_keys),
             announced_updates: Mutex::default(),
@@ -685,7 +703,7 @@ impl PluginHost {
             announced_tab_titles: AtomicU64::new(0),
             announced_skills: AtomicU64::new(0),
             pins,
-        };
+        }));
         host.refresh_pins(&host.ledger.lock());
         host.shared.net_requests.set_wake(host.event_wake());
         Ok(host)

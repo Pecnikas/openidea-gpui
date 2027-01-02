@@ -10,7 +10,6 @@ dunce.workspace = true
 gix = { workspace = true, features = ["sha1", "sha256"] }
 ide-core.workspace = true
 serde.workspace = true
-specta.workspace = true
 ignore.workspace = true
 globset.workspace = true
 notify.workspace = true

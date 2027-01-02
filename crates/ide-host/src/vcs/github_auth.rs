@@ -15,7 +15,6 @@ use ide_agent::GhAuthAccount;
 use ide_core::cli_process::{CliTool, Decoding};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -29,7 +28,7 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 
 /// GitHub CLI accounts available on this machine and which one applies to the project.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhProjectAccountStatus {
     pub gh_installed: bool,

@@ -41,7 +41,6 @@ pub use project_structure::{
     ProjectLibrary, ProjectStructureSettings, jar_files, split_jar_glob,
 };
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
 pub use crate::editor_settings::*;
@@ -50,7 +49,7 @@ pub use crate::proxy_settings::{ProxyKind, ProxyMode, ProxySettings};
 pub use crate::remote_settings::*;
 pub use crate::workflow_settings::*;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub general: GeneralSettings,
@@ -133,7 +132,6 @@ pub struct Settings {
     /// Settings › Settings Sync (global only, never synced itself).
     pub settings_sync: SettingsSyncSettings,
     /// Plugin settings (`[contributes.settings]`): plugin id → its values by key.
-    #[specta(type = BTreeMap<String, BTreeMap<String, specta_typescript::Unknown>>)]
     pub plugins: BTreeMap<String, serde_json::Map<String, serde_json::Value>>,
 }
 
@@ -155,7 +153,7 @@ where
 /// public GitHub proxies speak. Only `github.com` downloads are affected — those proxies
 /// hard-code that host, so Eclipse JDT LS and Open VSX keep their official addresses. Empty by
 /// default, so every download stays on its official host until the user opts in.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ToolDownloadSettings {
     /// Proxy prefixes prepended to `https://github.com/…` archive addresses only, separated by
@@ -173,7 +171,7 @@ pub struct ToolDownloadSettings {
 }
 
 /// Settings › Settings Sync: the Git repository the IDE settings sync through, and what syncs.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SettingsSyncSettings {
     /// Clone URL (a secret GitHub Gist's works too, though anyone with its link can read it);
@@ -224,7 +222,7 @@ impl Default for SettingsSyncSettings {
 }
 
 /// A user-defined Quick List (Appearance & Behavior › Quick Lists).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct QuickList {
     pub id: String,
@@ -234,14 +232,14 @@ pub struct QuickList {
     pub actions: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ToolSettings {
     /// Executable to launch instead of the managed / `PATH` one; empty = auto-detect.
     pub path: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LanguageServerSettings {
     /// `false` keeps the server from starting for any language.
@@ -251,18 +249,15 @@ pub struct LanguageServerSettings {
     pub command: String,
     /// Replaces the definition's arguments.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub args: Option<Vec<String>>,
     /// Added to the server's environment.
     pub env: BTreeMap<String, String>,
     /// Merged over the definition's `initializationOptions` (sent once at startup).
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional, type = Option<specta_typescript::Unknown>)]
     pub initialization_options: Option<serde_json::Value>,
     /// Answers the server's `workspace/configuration` requests; changes are pushed
     /// with `workspace/didChangeConfiguration` without a restart.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional, type = Option<specta_typescript::Unknown>)]
     pub settings: Option<serde_json::Value>,
     /// Language ids a server defined here serves (`python`); empty for the servers
     /// of the language definitions.
@@ -272,12 +267,10 @@ pub struct LanguageServerSettings {
     /// Replaces the definition's `features`: what the server is used for
     /// (`code-action`, `hover`, …); an empty list means everything.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub features: Option<Vec<String>>,
     /// Replaces the definition's `code-action-kinds` (`refactor`); an empty
     /// list keeps every kind.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub code_action_kinds: Option<Vec<String>>,
 }
 
@@ -399,7 +392,7 @@ fn keymap_for_host_os<'de, D: serde::Deserializer<'de>>(d: D) -> Result<String, 
 
 /// A named set of files: `file:src//*.ts && !file:*.test.ts` (project-relative path patterns
 /// joined with `||`, `&&`, `!` and parentheses).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NamedScope {
     pub name: String,
@@ -407,7 +400,7 @@ pub struct NamedScope {
 }
 
 /// A schema for the JSON and YAML files matching `files`; wins over a built-in SchemaStore mapping.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct JsonSchemaMapping {
     pub name: String,
@@ -417,7 +410,7 @@ pub struct JsonSchemaMapping {
     pub files: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CustomKeymap {
     pub name: String,
