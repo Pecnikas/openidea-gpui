@@ -1,11 +1,10 @@
 use ide_core::{IdeError, IdeResult, user_file};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentProject {
     pub path: ide_core::IpcPath,
@@ -23,7 +22,7 @@ pub struct RecentProject {
 pub const MAX_RECENT_PROJECTS: usize = 30;
 
 /// A named group of recent projects on the welcome screen (New Project Group…, Move to Group).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentProjectGroup {
     pub name: String,
@@ -168,7 +167,7 @@ fn folder_name(path: &Path) -> String {
 }
 
 /// What importing a JetBrains IDE's recent projects did (or, as a preview, would do).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JetBrainsRecentImport {
     /// Projects added to the recent projects.

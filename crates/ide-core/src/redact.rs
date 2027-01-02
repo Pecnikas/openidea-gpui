@@ -1,5 +1,7 @@
 //! Takes secrets out of text that leaves the machine: reports to plugin authors, the log file.
 
+use std::ops::Range;
+
 /// The target of log records that carry the text of another program or its arguments, which may hold anything: source
 /// code, prompts, passwords. The app's log file leaves them out unless `RUST_LOG` asks for them.
 pub const PROGRAM_OUTPUT: &str = "program_output";
@@ -31,13 +33,49 @@ fn quotes_source(line: &str) -> bool {
 }
 
 fn quoted_value(line: &str) -> String {
-    for error in QUOTING_ERRORS {
-        if let Some((before, rest)) = line.split_once(error) {
-            let after = rest.rfind("\", expected").map_or("\"\n", |end| &rest[end..]);
-            return format!("{before}{error}<REDACTED>{after}");
-        }
+    let first = QUOTING_ERRORS.iter().filter_map(|error| Some((line.find(error)? + error.len(), *error))).min();
+    let Some((at, _)) = first else { return line.to_owned() };
+    let after = line[at..].rfind("\", expected").map_or("\"\n", |end| &line[at + end..]);
+    format!("{}<REDACTED>{after}", &line[..at])
+}
+
+/// A quotation mark, and how many backslashes stand before it: two levels of debug output make `"` into `\\\"`.
+#[derive(Clone, Copy)]
+struct Quote {
+    mark: char,
+    escapes: usize,
+}
+
+impl Quote {
+    /// The mark at the start of `text`.
+    fn opening(text: &str) -> Option<Self> {
+        let marked = text.trim_start_matches('\\');
+        let mark = marked.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+        Some(Self { mark, escapes: text.len() - marked.len() })
     }
-    line.to_owned()
+
+    /// The mark `text` ends with.
+    fn before(text: &str) -> Option<Self> {
+        let mark = text.chars().next_back().filter(|c| matches!(c, '"' | '\''))?;
+        Some(Self { mark, escapes: backslashes_before(text, text.len() - 1) })
+    }
+
+    fn len(self) -> usize {
+        self.escapes + 1
+    }
+
+    /// Where in `text`, which follows the mark, the one that closes it is, with its backslashes.
+    fn closing(self, text: &str) -> Option<Range<usize>> {
+        text.match_indices(self.mark).find_map(|(at, _)| {
+            let escapes = backslashes_before(text, at);
+            let closes = if self.escapes == 0 { escapes.is_multiple_of(2) } else { escapes <= self.escapes };
+            closes.then(|| at - escapes.min(self.escapes)..at + 1)
+        })
+    }
+}
+
+fn backslashes_before(text: &str, at: usize) -> usize {
+    text.as_bytes()[..at].iter().rev().take_while(|b| **b == b'\\').count()
 }
 
 fn assigned_secrets(line: &str) -> String {
@@ -49,16 +87,22 @@ fn assigned_secrets(line: &str) -> String {
         out.push('=');
         rest = value;
         let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
-        let name = before.trim_end().rsplit(|c| !is_name(c)).next().unwrap_or_default();
-        let name = name.to_ascii_lowercase().replace('-', "_");
+        let before = before.trim_end();
+        let unquoted = before.trim_end_matches(['"', '\'', '\\']);
+        let start = unquoted.trim_end_matches(is_name).len();
+        let name = unquoted[start..].to_ascii_lowercase().replace('-', "_");
         if !SECRET_NAMES.iter().any(|secret| name.contains(secret)) {
             continue;
         }
         let value = value.trim_start_matches(' ');
-        let quote = value.chars().next().filter(|c| matches!(c, '"' | '\''));
-        let end = match quote {
-            Some(quote) => value[1..].find(quote).map(|end| end + 2),
-            None => value.find(|c: char| c.is_whitespace() || matches!(c, '&' | ',' | ';' | ')')),
+        // `password="a b"`, or the whole argument in quotes: `"-Dpassword=a b"`.
+        let around = Quote::before(&before[..start]).filter(|_| unquoted.len() == before.len());
+        let end = if let Some(quote) = Quote::opening(value) {
+            quote.closing(&value[quote.len()..]).map(|mark| quote.len() + mark.end)
+        } else if let Some(quote) = around {
+            quote.closing(value).map(|mark| mark.start)
+        } else {
+            value.find(|c: char| c.is_whitespace() || matches!(c, '&' | ',' | ';' | ')'))
         };
         let end = end.unwrap_or(value.trim_end().len());
         if end > 0 {
@@ -100,8 +144,8 @@ fn url_credentials(line: &str) -> String {
     while let Some(idx) = rest.find("://") {
         out.push_str(&rest[..idx + 3]);
         rest = &rest[idx + 3..];
-        let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']')).unwrap_or(rest.len());
-        let authority_end = rest[..end].find('/').unwrap_or(end);
+        let ends = |c: char| c.is_whitespace() || matches!(c, '/' | '"' | '\'' | ')' | ']');
+        let authority_end = rest.find(ends).unwrap_or(rest.len());
         let authority = &rest[..authority_end];
         if let Some(at) = authority.rfind('@') {
             out.push_str("<REDACTED>@");
@@ -153,7 +197,7 @@ fn bearer_and_tokens(line: &str) -> String {
 }
 
 fn is_token_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'=')
+    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'~' | b'+' | b'/' | b'=')
 }
 
 #[cfg(test)]
@@ -190,5 +234,59 @@ mod tests {
             log_text("invalid type: string \"a \"hunter2\"\", expected u16 at line 1\n"),
             "invalid type: string \"<REDACTED>\", expected u16 at line 1\n"
         );
+    }
+
+    /// Every form a secret is written in, as programs, shells and Rust's debug output write it.
+    #[test]
+    fn a_secret_goes_whole() {
+        for form in [
+            r#"password="hunter2 x" next"#,
+            r#"password="a\"hunter2 x" next"#,
+            r#"password = 'hunter2 x' next"#,
+            r#""password"="hunter2 x" next"#,
+            r#"'api-key' = 'hunter2 x' next"#,
+            r#""mvn" "-Ddb.password=hunter2 x" "next""#,
+            r#"args: ["--token=\"hunter2 x\"", "next"]"#,
+            r#"a "{\"q\": \"token=\\\"hunter2 x\\\"\"}" next"#,
+            r#"invalid value: string "hunter2 x", expected a, invalid type: string "b", expected c, next"#,
+        ] {
+            let logged = log_text(form);
+            assert!(!logged.contains("hunter2") && !logged.contains(" x"), "{form} became {logged}");
+            assert!(logged.contains("next"), "{form} became {logged}");
+        }
+        assert_eq!(log_text("Bearer abc~hunter2~x next"), "Bearer <REDACTED> next");
+    }
+
+    #[test]
+    fn a_long_line_takes_linear_time() {
+        for part in ["a://", "token=", "token=\"", "bearer ", "password=\\\"", "=", "\"", "sk-", "\\"] {
+            let text = part.repeat(1_000_000 / part.len());
+            let started = std::time::Instant::now();
+            log_text(&text);
+            assert!(started.elapsed().as_secs() < 10, "{part:?}: {:?}", started.elapsed());
+        }
+    }
+
+    /// A command's arguments reach the log as Rust's debug output, also of a list in a list.
+    #[test]
+    fn debug_output_of_any_depth_hides_the_secret() {
+        const PARTS: [&str; 9] = ["a", "hunter2", "x y", "\"", "\\", "'", "é", ",", "&"];
+        let mut seed = 5u64;
+        let mut below = |n: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % n
+        };
+        for _ in 0..5_000 {
+            let middle: String = (0..below(5)).map(|_| PARTS[below(PARTS.len())]).collect();
+            let secret = format!("ZZ{middle}ZZ");
+            let name = ["password", "-Ddb.password", "--api-key"][below(3)];
+            let mut text =
+                if below(2) == 0 { format!("{:?}", format!("{name}={secret}")) } else { format!("{name}={secret:?}") };
+            for _ in 0..below(3) {
+                text = format!("{:?}", [text.as_str(), "next"]);
+            }
+            let logged = log_text(&format!("run {text} next"));
+            assert!(!logged.contains("ZZ") && logged.ends_with(" next"), "{text} became {logged}");
+        }
     }
 }

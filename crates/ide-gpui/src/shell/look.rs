@@ -231,7 +231,9 @@ impl Render for Splash {
             .rounded(metrics_radius())
             .text_color(p.fg_strong)
             .child(crate::shell::titlebar::avatar("OpenIDEA", px(56.), cx).text_size(px(22.)))
-            .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child("OpenIDEA GPUI"))
+            .child(
+                div().text_size(theme::metrics::fs_headline()).font_weight(FontWeight::SEMIBOLD).child("OpenIDEA GPUI"),
+            )
             .child(
                 div()
                     .text_size(theme::metrics::fs_small())

@@ -13,7 +13,6 @@ use ide_core::{CancellationToken, IdeError, IdeEvent, IdeResult, SharedSink, Tas
 use ide_workspace::devcontainer::{self, LifecycleCommand};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeSet, HashSet};
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead, BufReader, Read};
@@ -30,7 +29,7 @@ type Changes = Vec<(OsString, Option<OsString>)>;
 pub const LIFECYCLE_DONE_ENV: &str = "OPENIDEA_LIFECYCLE_DONE";
 
 /// What Reload Environment changed.
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EnvReloaded {
     /// Names of the variables new child processes now get differently (added, changed or removed).

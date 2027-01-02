@@ -21,6 +21,10 @@ paths = [
   "scripts/check-contribution.pl", "scripts/selfhost-runner/**",
 ]
 
+# What changes how every test runs.
+[everything]
+paths = [".config/nextest.toml"]
+
 [[input]]
 paths = ["languages/**"]
 crates = ["ide-language"]
@@ -103,11 +107,21 @@ tests = ["ide-core:one_version"]
 paths = ["crates/**/*.rs"]
 tests = ["ide-core:test_modules"]
 
+# Looks for the tests that the filters of the two nextest.toml name.
+[[input]]
+paths = ["crates/**/*.rs", "testenv/nextest.toml"]
+tests = ["ide-core:nextest_filters"]
+
 # Source files that go to the root of the repository and choose from there what to read.
 [[computed]]
 file = "crates/ide-core/tests/ignored_tests.rs"
 target = "ignored_tests"
 reads = ["crates/**/*.rs", "testenv/suites/**"]
+
+[[computed]]
+file = "crates/ide-core/tests/nextest_filters.rs"
+target = "nextest_filters"
+reads = ["crates/**/*.rs", ".config/nextest.toml", "testenv/nextest.toml"]
 
 [[computed]]
 file = "crates/ide-core/tests/test_modules.rs"
@@ -157,7 +171,7 @@ packages = ["ide-host", "ide-lsp"]
 [jobs.linux-rest]
 except = ["ide-host", "ide-lsp", "ide-gpui"]
 # Selected by nearly every change, and seconds long: not worth a job of half an hour.
-ignore = ["ide-core:ignored_tests", "ide-core:test_modules"]
+ignore = ["ide-core:ignored_tests", "ide-core:test_modules", "ide-core:nextest_filters"]
 
 [jobs.linux-gpui]
 packages = ["ide-gpui"]

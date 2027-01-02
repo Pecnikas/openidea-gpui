@@ -13,11 +13,10 @@ use ide_vcs::settings_repo::{SettingsBranch, SettingsRepo};
 use ide_workspace::settings_sync::{self as sync, CATEGORIES, STORAGE_CATEGORIES};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use specta::Type;
 use std::collections::BTreeMap;
 
 /// How the first sync with a repository that already holds settings treats them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsSyncMode {
     Merge,
@@ -27,7 +26,7 @@ pub enum SettingsSyncMode {
     ReplaceRemote,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsSyncResult {
     /// The repository holds settings this machine never synced with: sync again with a mode.

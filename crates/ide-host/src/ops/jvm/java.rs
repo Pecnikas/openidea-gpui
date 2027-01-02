@@ -1296,7 +1296,7 @@ pub async fn java_build_workspace(
 }
 
 /// How to start a JShell console: see [`java_jshell`].
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JshellLaunch {
     pub program: String,
@@ -1347,7 +1347,7 @@ fn jshell_launch(
 }
 
 /// What [`java_javadoc`] documents and where to.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavadocRequest {
     /// The module, as `java_resolve_launch` took it, and what it resolved.
@@ -1363,7 +1363,7 @@ pub struct JavadocRequest {
 }
 
 /// How to run `javadoc`: see [`java_javadoc`].
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavadocLaunch {
     pub program: String,
@@ -1670,7 +1670,7 @@ pub async fn java_junit_runner(
 }
 
 /// The test JVM of OpenIDEA's JUnit runner.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JunitLaunch {
     pub class_paths: Vec<String>,

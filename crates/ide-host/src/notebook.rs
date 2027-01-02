@@ -7,14 +7,13 @@ use ide_notebook::kernel::{KernelManager, KernelOutput, KernelTarget};
 use ide_notebook::{NotebookDocument, NotebookEdit, NotebookSnapshot};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::{Mutex as AsyncMutex, watch};
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NotebookOutputEvent {
     pub id: String,
@@ -22,7 +21,6 @@ pub struct NotebookOutputEvent {
     pub cell: String,
     pub msg_id: String,
     pub kind: String,
-    #[specta(type = specta_typescript::Unknown)]
     pub content: serde_json::Value,
     pub version: u32,
     pub dirty: bool,
@@ -30,7 +28,7 @@ pub struct NotebookOutputEvent {
 }
 
 /// One row of the Jupyter Variables tool window.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct NotebookVariable {
     pub name: String,
     #[serde(rename = "type")]

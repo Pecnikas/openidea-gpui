@@ -1,10 +1,9 @@
 //! Edges a `document-indexer` export returns, and what the host answers from them.
 use ide_core::{Location, Range};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::PathBuf;
 
-#[derive(Clone, Debug, Deserialize, Serialize, Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Anchor {
     pub key: String,
@@ -30,7 +29,7 @@ pub struct Edges {
 }
 
 /// The resolved gutter markers of one file.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileMarkers {
     pub path: PathBuf,
@@ -38,7 +37,7 @@ pub struct FileMarkers {
     pub markers: Vec<IndexedMarker>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexedMarker {
     pub range: Range,
@@ -48,7 +47,7 @@ pub struct IndexedMarker {
     pub icon: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NavigationResult {
     pub range: Range,
