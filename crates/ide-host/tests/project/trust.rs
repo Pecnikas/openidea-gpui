@@ -239,15 +239,15 @@ async fn listing_an_agents_commands_starts_it_only_in_a_trusted_project() {
     ide_core::script::write_executable_script(&program, format!("#!/bin/sh\npwd >> '{}'\n", started.display()));
     let agents = host.config_dir.join("agents");
     std::fs::create_dir_all(&agents).unwrap();
-    // `claude` has commands the IDE knows without asking.
-    for (id, base) in [("custom", ""), ("own-claude", "base = \"claude\"\n")] {
+    // `codex` has commands the IDE knows without asking, and without what the user has in the home folder.
+    for (id, base) in [("custom", ""), ("own-codex", "base = \"codex\"\n")] {
         let agent = format!("name = {id:?}\n{base}command = {:?}\n", program.to_str().unwrap());
         std::fs::write(agents.join(format!("{id}.toml")), agent).unwrap();
     }
     assert!(!host.open_project("main", &root).unwrap().is_trusted());
     let commands = async |provider: &str| ops::agent::agent_commands(&host, "main", provider.into(), None).await;
     commands("custom").await.unwrap();
-    assert!(!commands("own-claude").await.unwrap().is_empty());
+    assert!(!commands("own-codex").await.unwrap().is_empty());
     assert!(!started.exists(), "ran in {:?}", std::fs::read_to_string(&started));
 
     host.set_project_trust(&root, true, false).await.unwrap();
