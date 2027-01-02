@@ -207,6 +207,10 @@ pub mod metrics {
     pub fn fs_headline() -> Pixels {
         px(super::ui_font().1 + 9.)
     }
+    /// The width of a column of text that needs `default` at the default interface size.
+    pub fn column(default: f32) -> Pixels {
+        px(default * super::ui_font().1 / super::DEFAULT_UI_FONT_SIZE)
+    }
     /// Editor text size (`editor.fontSize`), before the editor zoom.
     pub fn fs_code() -> Pixels {
         px(super::code_font().1)
