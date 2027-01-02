@@ -9,11 +9,11 @@ pub const MAX_PAGE: u32 = 500;
 
 /// An object of one snapshot: its index in the [`crate::HeapIndex`] columns. Any value may
 /// arrive over IPC; queries answer an index that names no object with nothing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct HeapObjectRef(pub u32);
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeapClassRow {
     /// Type slot, as `classIndex` in [`crate::HeapIndex::dominated`].
@@ -28,7 +28,7 @@ pub struct HeapClassRow {
     pub ambiguous: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeapObjectRow {
     pub object: HeapObjectRef,
@@ -43,7 +43,7 @@ pub struct HeapObjectRow {
     pub preview: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeapObjectPage {
     pub rows: Vec<HeapObjectRow>,
@@ -52,7 +52,7 @@ pub struct HeapObjectPage {
 }
 
 /// How an object is held by the next step of a path to a GC root.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum HeapEdge {
     /// An instance field; the name is empty when the dump does not show which one.
@@ -76,7 +76,7 @@ pub enum HeapEdge {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeapPathStep {
     pub object: HeapObjectRow,
@@ -85,7 +85,7 @@ pub struct HeapPathStep {
 }
 
 /// A path from an object up to its GC root. A long one keeps only the steps nearest each end.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HeapRootPath {
     pub steps: Vec<HeapPathStep>,

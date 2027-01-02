@@ -1,6 +1,7 @@
 //! Resident javac processes (`toolkits/java/java-build`, `ai.openidea.javac.Server`): one JVM per JDK
 //! and JVM options, kept warm between builds, compiling independent source sets concurrently.
 use ide_core::{CancellationToken, IdeError, IdeResult};
+use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufRead, BufReader, Read, Write};
@@ -8,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex, Weak};
+use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
 
 const DEFAULT_MAX_HEAP: &str = "-Xmx2G";
@@ -82,7 +83,7 @@ impl Stderr {
                     if n == 0 {
                         break;
                     }
-                    let mut kept = kept.lock().unwrap();
+                    let mut kept = kept.lock();
                     let room = Self::KEPT.saturating_sub(kept.len()).min(n);
                     kept.extend_from_slice(&buffer[..room]);
                 }
@@ -95,7 +96,7 @@ impl Stderr {
     /// What a server that failed to start wrote.
     fn text(&self) -> String {
         let _ = self.ended.recv_timeout(Duration::from_secs(1));
-        String::from_utf8_lossy(&self.text.lock().unwrap()).trim().to_owned()
+        String::from_utf8_lossy(&self.text.lock()).trim().to_owned()
     }
 }
 
@@ -259,7 +260,7 @@ impl JavacServer {
                         let Some(id) = value.get("id").and_then(|v| v.as_u64()) else { continue };
                         let Ok(reply) = serde_json::from_value::<Reply>(value) else { continue };
                         let done = matches!(reply, Reply::Done { .. });
-                        let mut pending = pending.lock().unwrap();
+                        let mut pending = pending.lock();
                         if let Some(tx) = pending.get(&id) {
                             let _ = tx.send(reply);
                         }
@@ -269,7 +270,7 @@ impl JavacServer {
                     }
                     alive.store(false, Ordering::SeqCst);
                     // Requests still waiting learn that the server is gone.
-                    for (_, tx) in pending.lock().unwrap().drain() {
+                    for (_, tx) in pending.lock().drain() {
                         let _ = tx.send(Reply::Diagnostic {
                             severity: "error".into(),
                             path: None,
@@ -324,18 +325,18 @@ impl JavacServer {
     }
 
     fn touch(&self) {
-        self.activity.lock().unwrap().last_used = Instant::now();
+        self.activity.lock().last_used = Instant::now();
     }
 
     fn idle_elapsed(&self) -> Option<Duration> {
-        let activity = self.activity.lock().unwrap();
+        let activity = self.activity.lock();
         (activity.in_flight == 0).then(|| activity.last_used.elapsed())
     }
 
     fn send(&self, value: &impl Serialize) -> IdeResult<()> {
         let mut line = serde_json::to_vec(value).map_err(|e| IdeError::internal(e.to_string()))?;
         line.push(b'\n');
-        let mut stdin = self.stdin.lock().unwrap();
+        let mut stdin = self.stdin.lock();
         stdin.write_all(&line).and_then(|()| stdin.flush()).map_err(|e| IdeError::internal(format!("javac: {e}")))
     }
 
@@ -380,22 +381,22 @@ impl JavacServer {
         struct CompileGuard<'a>(&'a JavacServer);
         impl Drop for CompileGuard<'_> {
             fn drop(&mut self) {
-                let mut activity = self.0.activity.lock().unwrap();
+                let mut activity = self.0.activity.lock();
                 activity.in_flight = activity.in_flight.saturating_sub(1);
                 activity.last_used = Instant::now();
             }
         }
         {
-            let mut activity = self.activity.lock().unwrap();
+            let mut activity = self.activity.lock();
             activity.in_flight += 1;
             activity.last_used = Instant::now();
         }
         let _guard = CompileGuard(self);
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         let (tx, rx) = mpsc::channel();
-        self.pending.lock().unwrap().insert(id, tx);
+        self.pending.lock().insert(id, tx);
         if let Err(e) = self.send(&Request { id, ..request }) {
-            self.pending.lock().unwrap().remove(&id);
+            self.pending.lock().remove(&id);
             return Err(e);
         }
         let mut cancelled = false;
@@ -427,7 +428,7 @@ impl JavacServer {
 impl Drop for JavacServer {
     fn drop(&mut self) {
         let _ = self.send(&serde_json::json!({ "op": "exit" }));
-        let mut child = self.child.lock().unwrap();
+        let mut child = self.child.lock();
         for _ in 0..20 {
             if child.try_wait().ok().flatten().is_some() {
                 return;
@@ -456,7 +457,7 @@ fn spawn_reaper(inner: &Arc<PoolInner>) {
     let _ = std::thread::Builder::new().name("javac-pool-reaper".into()).spawn(move || {
         let Some(inner) = weak.upgrade() else { return };
         let mut retired = Vec::new();
-        let mut state = inner.state.lock().unwrap();
+        let mut state = inner.state.lock();
         loop {
             if state.closed || state.servers.is_empty() {
                 state.reaper_running = false;
@@ -479,11 +480,10 @@ fn spawn_reaper(inner: &Arc<PoolInner>) {
                 drop(state);
                 drop(retired);
                 retired = Vec::new();
-                state = inner.state.lock().unwrap();
+                state = inner.state.lock();
                 continue;
             }
-            let (next, _) = inner.cv.wait_timeout(state, interval).unwrap();
-            state = next;
+            inner.cv.wait_for(&mut state, interval);
         }
     });
 }
@@ -513,7 +513,7 @@ impl JavacPool {
 
     /// The running server for `key`, started on first use (or after it died or retired idle).
     pub fn server(&self, jar: &Path, key: &ServerKey) -> IdeResult<Arc<JavacServer>> {
-        let mut state = self.inner.state.lock().unwrap();
+        let mut state = self.inner.state.lock();
         if let Some(server) = state.servers.get(key).filter(|s| s.alive()).cloned() {
             server.touch();
             return Ok(server);
@@ -532,7 +532,7 @@ impl JavacPool {
     /// Stops every server (the project closed or host exiting).
     pub fn shutdown(&self) {
         let retired: Vec<Arc<JavacServer>> = {
-            let mut state = self.inner.state.lock().unwrap();
+            let mut state = self.inner.state.lock();
             state.servers.drain().map(|(_, s)| s).collect()
         };
         self.inner.cv.notify_all();
@@ -543,7 +543,7 @@ impl JavacPool {
 impl Drop for JavacPool {
     fn drop(&mut self) {
         let retired: Vec<Arc<JavacServer>> = {
-            let mut state = self.inner.state.lock().unwrap();
+            let mut state = self.inner.state.lock();
             state.closed = true;
             state.servers.drain().map(|(_, s)| s).collect()
         };
@@ -555,8 +555,6 @@ impl Drop for JavacPool {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    use std::path::Path;
 
     fn strings(xs: &[&str]) -> Vec<String> {
         xs.iter().map(|s| (*s).to_owned()).collect()
@@ -652,7 +650,7 @@ mod tests {
         // Wait past idle_timeout for reaper eviction.
         let deadline = Instant::now() + Duration::from_secs(3);
         loop {
-            let count = pool.inner.state.lock().unwrap().servers.len();
+            let count = pool.inner.state.lock().servers.len();
             if count == 0 {
                 break;
             }

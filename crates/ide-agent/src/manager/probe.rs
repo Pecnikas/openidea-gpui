@@ -39,7 +39,7 @@ impl AgentManager {
         let reply = match self.probe_once(&active_spec).await {
             Ok(reply) => Ok(reply),
             Err((err, fallback)) if can_fallback && fallback != native::copilot::AcpFallback::None => {
-                tracing::warn!("Copilot headless probe failed ({err}); falling back to `copilot --acp`");
+                ide_core::warn_with_output!(err, "Copilot headless probe failed; falling back to `copilot --acp`");
                 active_spec = native::copilot::acp_fallback_spec(&raw_spec);
                 let reply = self.probe_once(&active_spec).await.map_err(|(e, _)| e);
                 if reply.is_ok() && fallback == native::copilot::AcpFallback::Sticky {

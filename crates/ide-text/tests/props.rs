@@ -268,6 +268,49 @@ proptest! {
         reads_back(&doc)?;
     }
 
+    /// A line nobody edited keeps its break, whatever is inserted, changed or removed around it, also after a save.
+    /// The lines are numbers, so neighbours start and end alike but no two are the same.
+    #[test]
+    fn an_untouched_line_keeps_its_break(
+        breaks in prop::collection::vec(prop::sample::select(BREAKS), 1..25),
+        // Per line and round: what happens to it, and how many lines go in before it.
+        rounds in prop::collection::vec((prop::collection::vec((0..8u8, 0..3usize), 60), any::<bool>()), 1..4),
+    ) {
+        let mut next = 0;
+        let mut fresh = || { next += 1; next.to_string() };
+        let mut lines: Vec<(String, Option<&str>)> = breaks.iter().map(|b| (fresh(), Some(*b))).collect();
+        let original: String = lines.iter().map(|(line, end)| format!("{line}{}", end.unwrap())).collect();
+        let mut doc = Document::new(&original);
+        for (steps, save) in rounds {
+            let mut steps = steps.into_iter().cycle();
+            let mut edited = Vec::new();
+            for line in lines {
+                let (what, before) = steps.next().unwrap();
+                edited.extend((0..before).map(|_| (fresh(), None)));
+                match what {
+                    0 => {}
+                    1 => edited.push((fresh(), None)),
+                    _ => edited.push(line),
+                }
+            }
+            lines = edited;
+            doc.replace_all(&lines.iter().map(|(line, _)| format!("{line}\n")).collect::<String>());
+            let saved = doc.text_for_save();
+            let mut rest = saved.as_str();
+            for (line, end) in &lines {
+                rest = rest.strip_prefix(line.as_str()).unwrap();
+                let found = ["\r\n", "\n", "\r"].into_iter().find(|b| rest.starts_with(b)).unwrap();
+                rest = &rest[found.len()..];
+                if let Some(end) = end {
+                    prop_assert_eq!(&found, end, "line {} of {:?}, saved as {:?}", line, original, saved);
+                }
+            }
+            if save {
+                doc.saved(&saved);
+            }
+        }
+    }
+
     /// Any edits of a text with any line breaks, new and removed lines included.
     #[test]
     fn a_saved_text_reads_back_as_the_document(

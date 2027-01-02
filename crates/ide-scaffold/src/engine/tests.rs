@@ -826,7 +826,7 @@ fn xcodebuild_available() -> bool {
 #[test]
 fn xcode_lists_apple_projects() {
     if !xcodebuild_available() {
-        eprintln!("xcodebuild is not available; skipped");
+        ide_core::needs::skipped("xcode", "xcodebuild is not available");
         return;
     }
     for generator in ["apple-app", "apple-framework"] {

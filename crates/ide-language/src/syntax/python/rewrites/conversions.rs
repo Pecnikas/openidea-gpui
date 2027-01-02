@@ -1,6 +1,4 @@
-//! PyCharm's Python intentions that rewrite a statement or a literal, after the web version's
-//! `semantic/python/{negateComparison,yieldFrom,comprehension,tripleQuoted,typeComment,relativeImport,templateString,
-//! copyString}.ts`.
+//! PyCharm's Python intentions that rewrite a statement or a literal.
 
 #[cfg(test)]
 mod tests;

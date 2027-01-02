@@ -2,14 +2,15 @@
 //! and `curl`-based downloads with progress.
 
 use crate::InstallEvent;
-use ide_core::error::ErrorKind;
+use ide_core::error::{ErrorData, ErrorKind};
 use ide_core::output_encoding::{decode_console_tool_output, decode_tool_output};
 use ide_core::process::{kill_tree, own_group};
 use ide_core::{CancellationToken, IdeError, IdeResult};
+use parking_lot::Mutex;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::Path;
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 pub type Emit<'a> = &'a dyn Fn(InstallEvent);
@@ -222,11 +223,13 @@ fn run_streams(mut cmd: Command, cancel: &CancellationToken, emit: Emit) -> IdeR
         {
             exited = Some((status, Instant::now()));
         }
-        if exited.as_ref().is_some_and(|(_, at)| at.elapsed() >= OUTPUT_AFTER_EXIT) {
+        if let Some((status, at)) = exited
+            && at.elapsed() >= OUTPUT_AFTER_EXIT
+        {
             while let Ok(line) = rx.try_recv() {
                 out.take(line, emit);
             }
-            break exited.expect("drain deadline only after exit").0;
+            break status;
         }
         let wait = match &exited {
             Some((_, at)) => Duration::from_millis(100).min(OUTPUT_AFTER_EXIT.saturating_sub(at.elapsed())),
@@ -263,7 +266,7 @@ fn read_shared(mut pipe: impl Read + Send + 'static) -> SharedPipe {
         loop {
             match pipe.read(&mut tmp) {
                 Ok(0) | Err(_) => break,
-                Ok(n) => out.lock().unwrap_or_else(|e| e.into_inner()).extend_from_slice(&tmp[..n]),
+                Ok(n) => out.lock().extend_from_slice(&tmp[..n]),
             }
         }
         let _ = tx.send(());
@@ -278,7 +281,7 @@ fn collect_shared(buf: &Arc<Mutex<Vec<u8>>>, done: &mpsc::Receiver<()>, deadline
     } else {
         let _ = done.recv_timeout(left);
     }
-    let bytes = buf.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let bytes = buf.lock().clone();
     decode_tool_output(&bytes)
 }
 
@@ -581,12 +584,7 @@ const CURL_BAD_ARGUMENT: i32 = 43;
 fn curl_would_retry(status: std::process::ExitStatus, stderr: &str) -> bool {
     match status.code() {
         Some(5 | 6 | 28) => true,
-        Some(22) => stderr.lines().any(|line| {
-            let line = line.trim_end();
-            ["408", "429", "500", "502", "503", "504"]
-                .iter()
-                .any(|code| line.ends_with(&format!("returned error: {code}")))
-        }),
+        Some(22) => matches!(http_status(stderr), Some(408 | 429 | 500 | 502..=504)),
         _ => false,
     }
 }
@@ -610,9 +608,16 @@ fn pause(pause: Duration, cancel: &CancellationToken) {
     }
 }
 
-/// Whether curl's `-f` message reports an HTTP 404 ("The requested URL returned error: 404").
+/// The status curl's `-f` message reports ("The requested URL returned error: 404"). Older ones add the reason an
+/// HTTP/1.1 server gave ("404 Not Found").
+fn http_status(stderr: &str) -> Option<u16> {
+    stderr.lines().find_map(|line| {
+        line.rsplit_once("returned error: ")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    })
+}
+
 fn is_http_404(stderr: &str) -> bool {
-    stderr.lines().any(|line| line.trim_end().ends_with("returned error: 404"))
+    http_status(stderr) == Some(404)
 }
 
 /// Where a `curl --head --location` run for `url` ended: the last `Location` header, resolved
@@ -694,6 +699,13 @@ impl Http {
     /// retries by itself.
     fn retry_pause(&self, retried: &mut u32, status: std::process::ExitStatus, stderr: &str) -> Option<Duration> {
         if self.retry { None } else { next_retry(retried, status, stderr) }
+    }
+
+    /// Talks to a plain server of a test.
+    #[cfg(test)]
+    pub(crate) fn any_protocol(mut self) -> Self {
+        self.https_only = false;
+        self
     }
 
     /// Refuses every protocol but HTTPS, redirects included (this is the default).
@@ -889,14 +901,16 @@ impl Http {
         }
         if !status.success() {
             let message = format!("GET {url} failed: {}", redact_auth(err.trim(), token.as_deref()));
-            return Err(IdeError::new(
+            let mut error = IdeError::new(
                 ErrorKind::Io,
                 if status.code() == Some(CURL_BAD_ARGUMENT) {
                     explain_curl_bad_argument(&message, curl_proxy(url, || system_proxy(url)).as_deref())
                 } else {
                     message
                 },
-            ));
+            );
+            error.data = http_status(&err).map(|status| ErrorData::HttpStatus { status });
+            return Err(error);
         }
         String::from_utf8(body).map_err(|_| IdeError::new(ErrorKind::Protocol, format!("{url}: response is not UTF-8")))
     }
@@ -1151,7 +1165,7 @@ pub(crate) fn collect_input(
         return Err(IdeError::cancelled());
     }
     let mut child = own_group(cmd).stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn()?;
-    let mut stdin = child.stdin.take().unwrap();
+    let mut stdin = child.stdin.take().expect("piped");
     let input = input.to_owned();
     // All pipes drain concurrently, including stdin: large documents cannot deadlock or bypass the timeout.
     enum Pipe {
@@ -1164,8 +1178,8 @@ pub(crate) fn collect_input(
         let _ = writer.send(Pipe::Written(stdin.write_all(input.as_bytes())));
     });
     for (is_stderr, mut pipe) in [
-        (false, Box::new(child.stdout.take().unwrap()) as Box<dyn Read + Send>),
-        (true, Box::new(child.stderr.take().unwrap()) as Box<dyn Read + Send>),
+        (false, Box::new(child.stdout.take().expect("piped")) as Box<dyn Read + Send>),
+        (true, Box::new(child.stderr.take().expect("piped")) as Box<dyn Read + Send>),
     ] {
         let tx = tx.clone();
         std::thread::spawn(move || {
@@ -1189,9 +1203,10 @@ pub(crate) fn collect_input(
                 Err(e) => break Err(e.into()),
             }
         }
-        if status.is_some() && output.is_some() && errors.is_some() && written.is_some() {
-            break Ok(());
-        }
+        (status, output, errors, written) = match (status, output, errors, written) {
+            (Some(status), Some(stdout), Some(stderr), Some(written)) => break Ok((status, stdout, stderr, written)),
+            unfinished => unfinished,
+        };
         match rx.recv_timeout(Duration::from_millis(10)) {
             Ok(Pipe::Written(result)) => written = Some(result),
             Ok(Pipe::Read(true, result)) => errors = Some(result),
@@ -1206,410 +1221,15 @@ pub(crate) fn collect_input(
     if result.is_err() {
         kill_tree(&mut child);
     }
-    result?;
-    let stdout = output.unwrap()?;
-    let stderr = errors.unwrap()?;
-    Ok(InputRun { status: status.unwrap(), stdout, stderr, written: written.unwrap() })
+    let (status, stdout, stderr, written) = result?;
+    Ok(InputRun { status, stdout: stdout?, stderr: stderr?, written })
 }
 
 #[cfg(test)]
 mod download_tests;
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn npm_view_version_skips_npm_warnings() {
-        let out = "0.3.0\nnpm warn Unknown user config \"safe-delete\". This will stop working in the next major version of npm.\n";
-        assert_eq!(npm_view_version(out).as_deref(), Some("0.3.0"));
-        assert_eq!(npm_view_version("npm warn config\n1.96.0\n").as_deref(), Some("1.96.0"));
-        assert_eq!(npm_view_version("npm warn only a warning\n"), None);
-    }
-
-    #[test]
-    fn curl_gets_the_system_proxy_it_cannot_read() {
-        use hyper_util::client::proxy::matcher::Matcher;
-        let system = Matcher::builder().http("127.0.0.1:7890").https("127.0.0.1:7890").no("internal.test").build();
-        assert_eq!(
-            system_proxy_args("https://github.com/o/r/releases/download/v1/x.zip", None, &system),
-            ["--proxy", "http://127.0.0.1:7890/"]
-        );
-        assert!(system_proxy_args("https://internal.test/x.zip", None, &system).is_empty());
-        assert!(system_proxy_args("https://github.com/x", None, &Matcher::builder().build()).is_empty());
-    }
-
-    #[test]
-    fn curl_follows_the_pac_route_over_the_manual_proxy() {
-        use hyper_util::client::proxy::matcher::Matcher;
-        use ide_core::proxy_settings::ProxyRoute;
-        let system = Matcher::builder().http("127.0.0.1:7890").https("127.0.0.1:7890").build();
-        let url = "https://github.com/o/r/releases/download/v1/x.zip";
-        assert_eq!(
-            system_proxy_args(url, Some(ProxyRoute::Via("http://127.0.0.1:3128".into())), &system),
-            ["--proxy", "http://127.0.0.1:3128"]
-        );
-        // The PAC route already applied the manual proxy fallback and NO_PROXY.
-        assert!(system_proxy_args(url, Some(ProxyRoute::Direct), &system).is_empty());
-    }
-
-    #[test]
-    fn ansi_and_carriage_returns_are_cleaned() {
-        assert_eq!(strip_ansi("\u{1b}[32mok\u{1b}[0m"), "ok");
-        assert_eq!(strip_ansi("10%\r50%\r100%"), "100%");
-    }
-
-    #[test]
-    fn progress_fraction() {
-        match progress_event(512 * 1024, Some(1024 * 1024)) {
-            InstallEvent::Progress { fraction: Some(f), message } => {
-                assert!((f - 0.5).abs() < 1e-9);
-                assert_eq!(message, "Downloaded 0.5 of 1.0 MB");
-            }
-            e => panic!("unexpected {e:?}"),
-        }
-        assert!(matches!(progress_event(10, None), InstallEvent::Progress { fraction: None, .. }));
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn streams_lines_and_reports_failure() {
-        let lines = std::sync::Mutex::new(Vec::new());
-        let emit = |e: InstallEvent| {
-            if let InstallEvent::Line { text } = e {
-                lines.lock().unwrap().push(text);
-            }
-        };
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", "echo one; echo two >&2; exit 3"]);
-        let err = run_streamed(cmd, &CancellationToken::new(), &emit).unwrap_err();
-        assert!(err.message.contains("failed"), "{}", err.message);
-        let lines = lines.into_inner().unwrap();
-        assert!(lines.contains(&"one".to_string()) && lines.contains(&"two".to_string()), "{lines:?}");
-    }
-
-    #[test]
-    fn a_curl_43_names_the_proxy_it_died_in() {
-        use ide_core::proxy_settings::{ProxyMode, ProxySettings};
-        let url =
-            "https://github.com/microsoft/vscode-js-debug/releases/download/v1.140.1/js-debug-dap-v1.140.1.tar.gz";
-        let message = format!("download of {url} failed: curl: (43) A libcurl function was given a bad argument");
-        // A manual proxy is in front of the download: the CONNECT reply was not HTTP, the server was never reached.
-        ide_core::proxy_settings::set_proxy(ProxySettings {
-            mode: ProxyMode::Manual,
-            host: "proxy.example".into(),
-            port: 3128,
-            ..Default::default()
-        });
-        let explained = explain_curl_bad_argument(&message, curl_proxy(url, || None).as_deref());
-        assert!(explained.contains("curl exited 43"), "{explained}");
-        assert!(
-            explained.contains("proxy proxy.example:3128 in front")
-                || explained.contains("://proxy.example:3128 in front"),
-            "{explained}"
-        );
-        assert!(explained.contains("CONNECT"), "{explained}");
-        assert!(explained.contains("HTTP Proxy"), "{explained}");
-        // Without a proxy, a 43 is this curl build refusing one of the IDE's options.
-        ide_core::proxy_settings::set_proxy(ProxySettings { mode: ProxyMode::None, ..Default::default() });
-        let explained =
-            explain_curl_bad_argument(&message, curl_proxy(url, || Some("http://10.0.0.1:1/".into())).as_deref());
-        assert!(explained.contains("rejected one of the options"), "{explained}");
-        // Following the system settings, a proxy from them (the Windows registry, macOS settings)
-        // is named, since curl went through it although it doesn't read those settings itself (#9170).
-        ide_core::proxy_settings::set_proxy(ProxySettings::default());
-        let explained =
-            explain_curl_bad_argument(&message, curl_proxy(url, || Some("http://127.0.0.1:7890/".into())).as_deref());
-        assert!(explained.contains("the HTTP proxy http://127.0.0.1:7890 in front"), "{explained}");
-    }
-
-    #[test]
-    fn proxies_are_shown_without_credentials() {
-        assert_eq!(shown_proxy("http://user:secret@proxy.example:3128/"), "http://proxy.example:3128");
-        assert_eq!(shown_proxy("user:pw@10.0.0.1:8080"), "10.0.0.1:8080");
-        assert_eq!(shown_proxy("socks5h://127.0.0.1:1080"), "socks5h://127.0.0.1:1080");
-    }
-
-    #[test]
-    fn revoke_best_effort_needs_schannel_curl_7_70() {
-        let schannel = "curl 8.9.1 (Windows) libcurl/8.9.1 Schannel zlib/1.3 WinIDN\nRelease-Date: 2024-07-31\n";
-        assert!(curl_takes_revoke_best_effort(schannel));
-        assert!(curl_takes_revoke_best_effort("curl 7.70.0 (x86_64-pc-win32) libcurl/7.70.0 Schannel\n"));
-        // Windows 10 1803 shipped 7.55, which rejects the unknown option.
-        assert!(!curl_takes_revoke_best_effort("curl 7.55.1 (Windows) libcurl/7.55.1 WinSSL\n"));
-        // OpenSSL never checks revocation this way; Schannel in parentheses is not the active backend.
-        assert!(!curl_takes_revoke_best_effort(
-            "curl 8.10.1 (x86_64-w64-mingw32) libcurl/8.10.1 OpenSSL/3.2.3 (Schannel)\n"
-        ));
-        assert!(!curl_takes_revoke_best_effort("WARNING: this libcurl is Debug-enabled\n"));
-        assert!(curl_takes_revoke_best_effort(&format!("WARNING: this libcurl is Debug-enabled\n\n{schannel}")));
-    }
-
-    #[test]
-    fn only_curl_8_14_loses_its_exit_status_to_retry() {
-        assert!(curl_retry_hides_failures("curl 8.14.1 (x86_64-apple-darwin26.0) libcurl/8.14.1 LibreSSL/3.3.6\n"));
-        assert!(curl_retry_hides_failures("WARNING: this libcurl is Debug-enabled\n\ncurl 8.14.0 (Linux)\n"));
-        for version in ["curl 8.13.0 (Linux)\n", "curl 8.15.0 (Linux)\n", "curl 7.88.1 (Linux)\n", "not curl\n"] {
-            assert!(!curl_retry_hides_failures(version), "{version}");
-        }
-    }
-
-    #[test]
-    fn redirected_url_follows_absolute_and_relative_locations() {
-        assert_eq!(redirected_url("https://a.test/x", "HTTP/2 200\r\n"), "https://a.test/x");
-        assert_eq!(redirected_url("https://a.test/x/y", "Location: z\r\n"), "https://a.test/x/z");
-        assert_eq!(redirected_url("https://a.test/x", "Location: //b.test/q\r\n"), "https://b.test/q");
-        assert_eq!(redirected_url("https://a.test/x?q=1", "location: /p\r\n"), "https://a.test/p");
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn absent_build_is_empty_but_http_failures_are_not() {
-        let tmp = tempfile::tempdir().unwrap();
-        let curl = tmp.path().join("curl");
-        let http = Http {
-            curl: curl.clone(),
-            gh: None,
-            explicit_github_token: None,
-            https_only: false,
-            follow_redirects: true,
-            revoke_best_effort: false,
-            retry: true,
-            accept: None,
-            compressed: false,
-        };
-        for (code, exit, expected) in [(404, 22, Some("[]")), (200, 0, Some("payload")), (403, 22, None), (0, 7, None)]
-        {
-            ide_core::script::write_executable_script(
-                &curl,
-                format!("#!/bin/sh\nprintf 'payload\\n{code:03}'\nexit {exit}\n"),
-            );
-            let result = http.get_text_or_empty_on_404("https://example.test/build", &CancellationToken::new());
-            match expected {
-                Some(body) => assert_eq!(result.unwrap(), body),
-                None => assert!(result.is_err()),
-            }
-        }
-    }
-
-    /// A stand-in for curl 8.14.1: after a failure it exits 0 unless given `--retry 0` (curl/curl#17554).
-    /// `fail` runs before each request; an HTTP code it prints fails the request with it under `-f`.
-    /// It writes `payload` to `-o`'s file (printing the HTTP code, as `download`'s `--write-out`) or stdout.
-    #[cfg(unix)]
-    fn curl_8_14(dir: &Path, fail: &str) -> Http {
-        let curl = dir.join("curl");
-        let script = format!(
-            "#!/bin/sh\n[ \"$1\" = --version ] && {{ echo 'curl 8.14.1 (test) libcurl/8.14.1'; exit 0; }}\n\
-             out=''; retry=''; for a in \"$@\"; do [ \"$prev\" = -o ] && out=$a; [ \"$prev\" = --retry ] && retry=$a; prev=$a; done\n\
-             code=$({fail})\nif [ -n \"$code\" ]; then\n  echo \"curl: (22) The requested URL returned error: $code\" >&2\n\
-             [ \"$retry\" = 0 ] && exit 22\n  exit 0\nfi\n\
-             if [ -n \"$out\" ]; then printf payload > \"$out\"; printf 200; else printf payload; fi\n"
-        );
-        std::fs::write(&curl, script).unwrap();
-        ide_core::script::make_executable(&curl);
-        Http::new(dir.as_os_str()).unwrap()
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn a_failed_request_fails_on_curl_8_14() {
-        let tmp = tempfile::tempdir().unwrap();
-        let http = curl_8_14(tmp.path(), "echo 404");
-        assert!(http.get_text("https://example.test/x", &CancellationToken::new()).is_err());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn curl_8_14_still_retries_a_transient_failure() {
-        let tmp = tempfile::tempdir().unwrap();
-        let count = tmp.path().join("count");
-        let count = count.display();
-        let http = curl_8_14(tmp.path(), &format!("echo x >> '{count}'; [ $(wc -l < '{count}') -gt 1 ] || echo 503"));
-        assert_eq!(http.get_text("https://example.test/x", &CancellationToken::new()).unwrap(), "payload");
-        assert_eq!(std::fs::read_to_string(tmp.path().join("count")).unwrap().lines().count(), 2);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn curl_8_14_still_retries_a_download() {
-        let tmp = tempfile::tempdir().unwrap();
-        let count = tmp.path().join("count");
-        let count = count.display();
-        let http = curl_8_14(tmp.path(), &format!("echo x >> '{count}'; [ $(wc -l < '{count}') -gt 1 ] || echo 503"));
-        let dest = tmp.path().join("archive");
-        http.download("https://example.test/archive", &dest, None, &CancellationToken::new(), &|_| {}).unwrap();
-        assert_eq!(std::fs::read_to_string(&dest).unwrap(), "payload");
-        assert_eq!(std::fs::read_to_string(tmp.path().join("count")).unwrap().lines().count(), 2);
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn cancellation_kills_the_child() {
-        let cancel = CancellationToken::new();
-        let c2 = cancel.clone();
-        std::thread::spawn(move || {
-            std::thread::sleep(Duration::from_millis(150));
-            c2.cancel();
-        });
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", "sleep 10"]);
-        let started = Instant::now();
-        let err = run_streamed(cmd, &cancel, &|_| {}).unwrap_err();
-        assert_eq!(err.kind, ErrorKind::Cancelled);
-        assert!(started.elapsed() < Duration::from_secs(5));
-    }
-
-    /// `npm` / `go` / `pip` run the real work in children of their own: cancelling
-    /// kills those too, not only the process the installer started.
-    #[cfg(unix)]
-    #[test]
-    fn cancellation_kills_what_the_child_started() {
-        let dir = tempfile::tempdir().unwrap();
-        let pid_file = dir.path().join("pid");
-        let cancel = CancellationToken::new();
-        let c2 = cancel.clone();
-        let watch = pid_file.clone();
-        std::thread::spawn(move || {
-            while !watch.exists() {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            std::thread::sleep(Duration::from_millis(50));
-            c2.cancel();
-        });
-        let mut cmd = Command::new("sh");
-        cmd.arg("-c").arg(format!("sleep 30 & echo $! > '{}'; wait", pid_file.display()));
-        let err = run_streamed(cmd, &cancel, &|_| {}).unwrap_err();
-        assert_eq!(err.kind, ErrorKind::Cancelled);
-        let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
-        // SAFETY: signal 0 only checks that the process exists.
-        while unsafe { libc::kill(pid, 0) } == 0 {
-            assert!(Instant::now() < deadline, "the grandchild {pid} survived the cancel");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn quiet_run_times_out() {
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", "sleep 5"]);
-        assert!(run_quiet(cmd, Duration::from_millis(100)).is_none());
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", "echo v1.2.3"]);
-        assert_eq!(run_quiet(cmd, Duration::from_secs(5)), Some((true, "v1.2.3\n".into())));
-    }
-
-    /// Runs `work` on another thread and fails if it does not finish within `limit`, so a
-    /// hang on pipe EOF cannot stall `cargo test`.
-    #[cfg(unix)]
-    fn finish_within<T: Send + 'static>(limit: Duration, work: impl FnOnce() -> T + Send + 'static) -> T {
-        let (tx, rx) = mpsc::channel();
-        std::thread::spawn(move || {
-            let _ = tx.send(work());
-        });
-        rx.recv_timeout(limit).unwrap_or_else(|_| panic!("did not return within {limit:?}"))
-    }
-
-    #[cfg(unix)]
-    fn kill_recorded_pid(pid_file: &Path) {
-        if let Ok(text) = std::fs::read_to_string(pid_file)
-            && let Ok(pid) = text.trim().parse::<i32>()
-        {
-            // SAFETY: SIGKILL of the leftover descendant this test started.
-            unsafe {
-                libc::kill(pid, libc::SIGKILL);
-            }
-        }
-    }
-
-    #[cfg(unix)]
-    struct KillRecordedPid(std::path::PathBuf);
-    #[cfg(unix)]
-    impl Drop for KillRecordedPid {
-        fn drop(&mut self) {
-            kill_recorded_pid(&self.0);
-        }
-    }
-
-    /// The tool prints, leaves a descendant holding stdout, and exits. The call must return
-    /// without waiting for that descendant.
-    #[cfg(unix)]
-    #[test]
-    fn streamed_run_returns_when_a_descendant_holds_the_pipe() {
-        let dir = tempfile::tempdir().unwrap();
-        let pid_file = dir.path().join("pid");
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", &format!("echo hi; (sleep 30 & echo $! > '{}'); exit 0", pid_file.display())]);
-        let _cleanup = KillRecordedPid(pid_file.clone());
-        let started = Instant::now();
-        let output = finish_within(Duration::from_secs(3), move || {
-            run_streamed(cmd, &CancellationToken::new(), &|_| {}).unwrap()
-        });
-        assert!(output.contains("hi"), "{output:?}");
-        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
-    }
-
-    /// A descendant that keeps writing after the tool exits must not hold the install open.
-    #[cfg(unix)]
-    #[test]
-    fn streamed_run_returns_when_a_descendant_keeps_writing() {
-        let dir = tempfile::tempdir().unwrap();
-        let pid_file = dir.path().join("pid");
-        let mut cmd = Command::new("sh");
-        cmd.args([
-            "-c",
-            &format!("echo hi; (while :; do echo y; sleep 0.05; done & echo $! > '{}'); exit 0", pid_file.display()),
-        ]);
-        let _cleanup = KillRecordedPid(pid_file);
-        let started = Instant::now();
-        let output = finish_within(Duration::from_secs(3), move || {
-            run_streamed(cmd, &CancellationToken::new(), &|_| {}).unwrap()
-        });
-        assert!(output.contains("hi"), "{output:?}");
-        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn quiet_run_returns_when_a_descendant_holds_the_pipe() {
-        let dir = tempfile::tempdir().unwrap();
-        let pid_file = dir.path().join("pid");
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", &format!("echo hi; (sleep 30 & echo $! > '{}'); exit 0", pid_file.display())]);
-        let _cleanup = KillRecordedPid(pid_file);
-        let started = Instant::now();
-        let result = finish_within(Duration::from_secs(3), move || run_quiet(cmd, Duration::from_secs(1)));
-        assert_eq!(result, Some((true, "hi\n".into())));
-        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
-    }
-
-    #[cfg(unix)]
-    #[test]
-    fn quiet_run_timeout_kills_what_the_child_started() {
-        let dir = tempfile::tempdir().unwrap();
-        let pid_file = dir.path().join("pid");
-        let mut cmd = Command::new("sh");
-        cmd.args(["-c", &format!("sleep 30 & echo $! > '{}'; wait", pid_file.display())]);
-        let started = Instant::now();
-        assert!(finish_within(Duration::from_secs(3), move || run_quiet(cmd, Duration::from_millis(200))).is_none());
-        assert!(started.elapsed() < Duration::from_secs(3), "{:?}", started.elapsed());
-        let deadline = Instant::now() + Duration::from_secs(2);
-        while !pid_file.exists() && Instant::now() < deadline {
-            std::thread::sleep(Duration::from_millis(10));
-        }
-        let pid: i32 = std::fs::read_to_string(&pid_file).unwrap().trim().parse().unwrap();
-        let gone_by = Instant::now() + Duration::from_secs(5);
-        // SAFETY: signal 0 only checks that the process exists.
-        while unsafe { libc::kill(pid, 0) } == 0 {
-            if Instant::now() >= gone_by {
-                kill_recorded_pid(&pid_file);
-                panic!("the grandchild {pid} survived the timeout");
-            }
-            std::thread::sleep(Duration::from_millis(20));
-        }
-    }
-}
+mod tests;
 
 #[cfg(all(test, unix))]
 mod input_tests {
@@ -1646,291 +1266,4 @@ mod input_tests {
 }
 
 #[cfg(test)]
-mod github_auth_tests {
-    use super::*;
-
-    #[test]
-    fn explicit_tokens_keep_precedence_and_reject_header_injection() {
-        let read = |key: &str| Some(if key == "GITHUB_TOKEN" { "first" } else { "second" }.to_owned());
-        assert_eq!(environment_github_token(read).as_deref(), Some("first"));
-        assert_eq!(
-            environment_github_token(|key| Some(if key == "GITHUB_TOKEN" { "" } else { "second" }.into())).as_deref(),
-            Some("second")
-        );
-        for bad in ["", "two words", "token\r\nX-Injected: yes", "token\0"] {
-            assert!(valid_github_token(bad.into()).is_none());
-        }
-        assert!(valid_github_token("a".repeat(MAX_GITHUB_TOKEN + 1)).is_none());
-        assert_eq!(valid_github_token("gho_example\n".into()).as_deref(), Some("gho_example"));
-    }
-
-    #[cfg(unix)]
-    mod unix {
-        use super::*;
-        use std::fs;
-        use std::path::PathBuf;
-
-        fn quote(path: &Path) -> String {
-            format!("'{}'", path.display().to_string().replace('\'', "'\\''"))
-        }
-        struct Fixture {
-            dir: tempfile::TempDir,
-            http: Http,
-        }
-        impl Fixture {
-            fn new() -> Self {
-                let dir = tempfile::tempdir().unwrap();
-                let curl = dir.path().join("curl");
-                let gh = dir.path().join("gh");
-                let fixture = Self {
-                    dir,
-                    http: Http {
-                        curl,
-                        gh: Some(gh),
-                        explicit_github_token: None,
-                        https_only: false,
-                        follow_redirects: true,
-                        revoke_best_effort: false,
-                        retry: true,
-                        accept: None,
-                        compressed: false,
-                    },
-                };
-                fixture.script(
-                    "gh",
-                    &format!(
-                        "printf '%s\\n' \"$@\" >> {}\n/bin/cat {}",
-                        quote(&fixture.path("gh-args")),
-                        quote(&fixture.path("token"))
-                    ),
-                );
-                fs::write(fixture.path("token"), "gho_fake_first\n").unwrap();
-                fixture.curl("printf '{\"ok\":true}'");
-                fixture
-            }
-            fn path(&self, name: &str) -> PathBuf {
-                self.dir.path().join(name)
-            }
-            fn script(&self, name: &str, body: &str) {
-                let path = self.path(name);
-                ide_core::script::write_executable_script(&path, format!("#!/bin/sh\n{body}\n"));
-            }
-            fn curl(&self, body: &str) {
-                self.script(
-                    "curl",
-                    &format!(
-                        "printf '%s\\n' \"$@\" > {}\n/bin/cat > {}\n{body}",
-                        quote(&self.path("curl-args")),
-                        quote(&self.path("headers"))
-                    ),
-                );
-            }
-            fn get(&self, url: &str) -> IdeResult<String> {
-                self.http.get_text(url, &CancellationToken::new())
-            }
-        }
-        const API: &str = "https://api.github.com/repos/example/project/releases/latest";
-
-        #[test]
-        fn active_gh_account_is_read_per_request_and_token_is_not_an_argument() {
-            let f = Fixture::new();
-            assert_eq!(f.get(API).unwrap(), "{\"ok\":true}");
-            assert_eq!(fs::read_to_string(f.path("headers")).unwrap(), "Authorization: Bearer gho_fake_first\n");
-            let args = fs::read_to_string(f.path("curl-args")).unwrap();
-            assert!(!args.contains("gho_fake"));
-            assert!(args.starts_with("-q\n"));
-            assert!(args.contains("--header\n@-\n--proto-redir\n=https\n"));
-            assert!(!args.contains("--location-trusted"));
-            assert_eq!(fs::read_to_string(f.path("gh-args")).unwrap(), "auth\ntoken\n--hostname\ngithub.com\n");
-            fs::write(f.path("token"), "gho_fake_second\n").unwrap();
-            f.get(API).unwrap();
-            assert_eq!(fs::read_to_string(f.path("headers")).unwrap(), "Authorization: Bearer gho_fake_second\n");
-        }
-
-        #[test]
-        fn a_stalled_transfer_times_out_instead_of_hanging() {
-            let f = Fixture::new();
-            f.get(API).unwrap();
-            let args = fs::read_to_string(f.path("curl-args")).unwrap();
-            assert!(args.contains("--speed-limit\n1\n--speed-time\n30\n"), "{args}");
-        }
-
-        #[test]
-        fn explicit_token_avoids_gh_and_non_github_urls_receive_no_credentials() {
-            let mut f = Fixture::new();
-            f.http.explicit_github_token = Some("explicit_fake".into());
-            f.get(API).unwrap();
-            assert!(!f.path("gh-args").exists());
-            assert_eq!(fs::read_to_string(f.path("headers")).unwrap(), "Authorization: Bearer explicit_fake\n");
-            f.http.explicit_github_token = None;
-            for url in [
-                "https://example.com/file",
-                "http://api.github.com/repos/x",
-                "https://api.github.com.evil.example/file",
-                "https://api.github.com@evil.example/file",
-                "https://github.com/example/project/releases/download/v1/file",
-            ] {
-                f.get(url).unwrap();
-                assert_eq!(fs::read_to_string(f.path("headers")).unwrap(), "");
-                assert!(!f.path("gh-args").exists());
-            }
-        }
-
-        #[test]
-        fn missing_logged_out_or_malformed_gh_falls_back_to_anonymous() {
-            let mut f = Fixture::new();
-            for body in ["exit 1", "printf 'fake\\nX-Injected: yes\\n'", "printf ''", "printf 'fake'; exit 1"] {
-                f.script("gh", body);
-                f.get(API).unwrap();
-                assert_eq!(fs::read_to_string(f.path("headers")).unwrap(), "");
-            }
-            f.http.gh = None;
-            f.get(API).unwrap();
-            assert_eq!(fs::read_to_string(f.path("headers")).unwrap(), "");
-        }
-
-        #[test]
-        fn download_auth_and_errors_do_not_expose_the_token() {
-            let f = Fixture::new();
-            let dest = f.path("download");
-            f.curl(&format!("printf downloaded > {}", quote(&dest)));
-            f.http.download(API, &dest, None, &CancellationToken::new(), &|_| {}).unwrap();
-            assert_eq!(fs::read_to_string(&dest).unwrap(), "downloaded");
-            assert!(fs::read_to_string(f.path("headers")).unwrap().contains("gho_fake_first"));
-            f.curl(&format!("/bin/cat {} >&2; exit 22", quote(&f.path("headers"))));
-            let error = f.get(API).unwrap_err().to_string();
-            assert!(error.contains("[redacted]"));
-            assert!(!error.contains("gho_fake_first"));
-            let error = f.http.download(API, &dest, None, &CancellationToken::new(), &|_| {}).unwrap_err().to_string();
-            assert!(!error.contains("gho_fake_first"));
-        }
-
-        /// curl 8.8.0 exits 43 whenever `--write-out` is given on an HTTPS transfer (#9170).
-        const REJECTS_WRITE_OUT: &str = "case \" $* \" in *' --write-out '*) echo 'curl: (43) A libcurl function was given a bad argument' >&2; exit 43;; esac";
-
-        #[test]
-        fn a_curl_that_rejects_write_out_still_downloads() {
-            let f = Fixture::new();
-            let dest = f.path("download");
-            f.curl(&format!("{REJECTS_WRITE_OUT}\nprintf downloaded > {}", quote(&dest)));
-            f.http.download("https://example.test/file", &dest, None, &CancellationToken::new(), &|_| {}).unwrap();
-            assert_eq!(fs::read_to_string(&dest).unwrap(), "downloaded");
-            assert!(!fs::read_to_string(f.path("curl-args")).unwrap().contains("--write-out"));
-            // An HTTP error still fails the download (`-f`).
-            f.curl(&format!(
-                "{REJECTS_WRITE_OUT}\necho 'curl: (22) The requested URL returned error: 403' >&2; exit 22"
-            ));
-            let error = f.http.download("https://example.test/file", &dest, None, &CancellationToken::new(), &|_| {});
-            assert!(error.unwrap_err().to_string().contains("403"));
-        }
-
-        #[test]
-        fn a_curl_that_rejects_write_out_still_reads_404s_and_redirects() {
-            let f = Fixture::new();
-            let cancel = CancellationToken::new();
-            f.curl(&format!(
-                "{REJECTS_WRITE_OUT}\necho 'curl: (22) The requested URL returned error: 404' >&2; exit 22"
-            ));
-            assert_eq!(f.http.get_text_or_empty_on_404("https://example.test/build", &cancel).unwrap(), "[]");
-            f.curl(&format!(
-                "{REJECTS_WRITE_OUT}\necho 'curl: (22) The requested URL returned error: 500' >&2; exit 22"
-            ));
-            assert!(f.http.get_text_or_empty_on_404("https://example.test/build", &cancel).is_err());
-            f.curl(&format!("{REJECTS_WRITE_OUT}\nprintf '[1]'"));
-            assert_eq!(f.http.get_text_or_empty_on_404("https://example.test/build", &cancel).unwrap(), "[1]");
-            f.curl(&format!(
-                "{REJECTS_WRITE_OUT}\nprintf 'HTTP/2 302\\r\\nLocation: https://cdn.example.test/r/v2\\r\\n\\r\\n\
-                 HTTP/2 301\\r\\nlocation: /r/v3/file\\r\\n\\r\\nHTTP/2 200\\r\\ncontent-length: 1\\r\\n\\r\\n'"
-            ));
-            assert_eq!(
-                f.http.effective_url("https://example.test/latest", &cancel).unwrap(),
-                "https://cdn.example.test/r/v3/file"
-            );
-        }
-
-        #[test]
-        fn download_resumes_the_partial_file() {
-            let f = Fixture::new();
-            let dest = f.path("download");
-            fs::write(&dest, "partial").unwrap();
-            fs::write(f.path("download.url"), "https://example.test/file").unwrap();
-            f.curl(&format!("printf done > {}", quote(&dest)));
-            f.http.download("https://example.test/file", &dest, None, &CancellationToken::new(), &|_| {}).unwrap();
-            assert!(
-                fs::read_to_string(f.path("curl-args")).unwrap().contains("-C\n-\n"),
-                "curl resumes the partial file with `-C -`"
-            );
-        }
-
-        #[test]
-        fn download_restarts_when_the_server_has_no_byte_ranges() {
-            let f = Fixture::new();
-            let dest = f.path("download");
-            let count = f.path("attempts");
-            fs::write(&dest, "partial").unwrap();
-            fs::write(f.path("download.url"), "https://example.test/file").unwrap();
-            // First attempt: curl reports it cannot resume (exit 33). Second:
-            // a plain download from zero, which succeeds.
-            f.curl(&format!(
-                "n=$(cat {} 2>/dev/null || echo 0); echo $((n + 1)) > {}; \
-                 if [ \"$n\" = 0 ]; then echo 'curl: (33) no byte ranges' >&2; exit 33; fi; \
-                 printf done > {}",
-                quote(&count),
-                quote(&count),
-                quote(&dest)
-            ));
-            f.http.download("https://example.test/file", &dest, None, &CancellationToken::new(), &|_| {}).unwrap();
-            assert_eq!(fs::read_to_string(&dest).unwrap(), "done");
-            assert_eq!(fs::read_to_string(&count).unwrap().trim(), "2");
-            assert!(
-                !fs::read_to_string(f.path("curl-args")).unwrap().contains("-C\n-\n"),
-                "the restart downloads from zero, without `-C -`"
-            );
-        }
-
-        #[test]
-        fn credential_lookup_is_bounded_and_cancellable_even_with_inherited_stdout() {
-            let f = Fixture::new();
-            // The parent exits but a child keeps stdout open: joining a reader
-            // without checking the deadline would hang here.
-            f.script("gh", "/bin/sleep 5 &\nexit 0");
-            let started = Instant::now();
-            assert!(
-                read_gh_token(f.http.gh.as_ref().unwrap(), &CancellationToken::new(), Duration::from_millis(60))
-                    .unwrap()
-                    .is_none()
-            );
-            assert!(started.elapsed() < Duration::from_secs(3));
-            f.script("gh", "/bin/sleep 5");
-            let cancel = CancellationToken::new();
-            let trigger = cancel.clone();
-            let thread = std::thread::spawn(move || {
-                std::thread::sleep(Duration::from_millis(50));
-                trigger.cancel();
-            });
-            assert_eq!(f.http.get_text(API, &cancel).unwrap_err().kind, ErrorKind::Cancelled);
-            thread.join().unwrap();
-            assert!(!f.path("curl-args").exists());
-        }
-
-        #[test]
-        #[ignore = "requires an active gh github.com login and network access"]
-        fn live_github_release_uses_authenticated_quota() {
-            let http = Http::new(&std::env::var_os("PATH").unwrap()).unwrap();
-            assert!(http.gh.is_some());
-            let cancel = CancellationToken::new();
-            let body = http.get_text_limited("https://api.github.com/rate_limit", Some(64 * 1024), &cancel).unwrap();
-            let response: serde_json::Value = serde_json::from_str(&body).unwrap();
-            assert!(response["resources"]["core"]["limit"].as_u64().unwrap() > 60);
-            let body = http
-                .get_text_limited(
-                    "https://api.github.com/repos/redhat-developer/vscode-xml/releases/latest",
-                    Some(1024 * 1024),
-                    &cancel,
-                )
-                .unwrap();
-            let response: serde_json::Value = serde_json::from_str(&body).unwrap();
-            assert!(response["tag_name"].is_string());
-        }
-    }
-}
+mod github_auth_tests;

@@ -25,7 +25,8 @@ fn build(dir: &Path) -> Option<PathBuf> {
     for f in ["Primes.csproj", "Program.cs"] {
         std::fs::copy(fixture.join(f), dir.join(f)).unwrap();
     }
-    let built = Command::new("dotnet").args(["build", "-nologo", "-v", "q"]).current_dir(dir).output().ok()?;
+    ide_core::needs::on_path("dotnet")?;
+    let built = Command::new("dotnet").args(["build", "-nologo", "-v", "q"]).current_dir(dir).output().unwrap();
     assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stdout));
     let target = dir.join("bin/Debug/net10.0/Primes.dll");
     assert!(target.is_file());
@@ -35,6 +36,9 @@ fn build(dir: &Path) -> Option<PathBuf> {
 /// What `profiler_prepare` hands `prepare` for the `.NET Project` configuration of the fixture.
 fn plan(dir: &Path, out: &Path, program_args: &str) -> Option<(Command, ProfileSpec)> {
     let trace = dotnet_trace();
+    if trace.is_none() {
+        ide_core::needs::skipped("dotnet-trace", "dotnet-trace is not installed");
+    }
     let trace = trace?;
     let target = build(dir)?;
     let config = RunConfig {

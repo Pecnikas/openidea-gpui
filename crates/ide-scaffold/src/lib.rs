@@ -3,6 +3,8 @@
 //! downloads the project a generation service (Spring Initializr, Quarkus, Micronaut)
 //! builds, in any combination. See `engine` for how a project is created.
 
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 mod catalog;
 mod dotnet_new;
 mod engine;

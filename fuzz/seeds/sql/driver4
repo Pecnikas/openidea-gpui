@@ -1,0 +1,1 @@
+SELECT {a:String} FORMAT JSON; INSERT INTO t FORMAT Values (1)

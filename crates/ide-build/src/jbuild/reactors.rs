@@ -10,9 +10,10 @@ use crate::jbuild::outputs::{
 use crate::jbuild::sources::subdir;
 use crate::maven;
 use ide_core::{CancellationToken, IdeResult};
+use parking_lot::Mutex;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 impl JavaBuild<'_> {
     /// The linked Maven projects of other reactors that `projects` still use as installed jars (the
@@ -508,7 +509,7 @@ impl JavaBuild<'_> {
         let console = Mutex::new(String::new());
         let on_event = |event: BuildEvent| {
             if let BuildEvent::Output { text, .. } = &event {
-                console.lock().unwrap().push_str(text);
+                console.lock().push_str(text);
             }
             on_event(event);
         };
@@ -527,14 +528,14 @@ impl JavaBuild<'_> {
             );
             on_event(BuildEvent::Output { text: text.clone(), stderr: false });
             let plan = BuildPlan { system: top.system(), title: String::new(), steps: vec![step] };
-            console.lock().unwrap().clear();
+            console.lock().clear();
             result = crate::compile::run_sharing_outputs(self.root, &plan, cancel, &on_event)?;
             if result.success {
                 std::fs::write(&fallback, text)?;
             }
         }
         if !result.success {
-            return Ok(Err(crate::sync::error_headline(console.into_inner().unwrap())));
+            return Ok(Err(crate::sync::error_headline(console.into_inner())));
         }
         let reactor_model = model::read_model(&model_file)?;
         if let Some(fingerprint) = fingerprint {

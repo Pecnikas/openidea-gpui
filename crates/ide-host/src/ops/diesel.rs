@@ -6,7 +6,6 @@ use ide_command::command;
 use ide_core::{IdeResult, IpcPath};
 use ide_language::{DieselTable, SqlxStruct, Syntax};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -27,7 +26,7 @@ static EPOCH: AtomicUsize = AtomicUsize::new(0);
 const MAX_SCHEMA_BYTES: u64 = 4 << 20;
 
 /// A table as the program names it, or a struct for its rows, and the columns.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DieselTableNames {
     pub name: String,

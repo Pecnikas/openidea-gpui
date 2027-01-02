@@ -31,7 +31,7 @@ const MAIN: &str = r#"fn main() {
 /// 0-based line of `println!`.
 const LOOP_LINE: u32 = 4;
 
-/// The tests count lldb-dap processes, so they run one at a time.
+/// One of the tests counts the lldb-dap processes of this process, so they run one at a time.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn project(tag: &str) -> PathBuf {
@@ -83,12 +83,27 @@ fn manager() -> (Arc<DebugManager>, SessionOwner, Events) {
     (manager, SessionOwner::new("test", sink), Events(events))
 }
 
+/// The adapters this process started: other tests may run theirs at the same time. On Windows all of them.
 fn lldb_dap_processes() -> Vec<u32> {
+    let own = if cfg!(windows) { Vec::new() } else { children() };
     attach::list_processes()
         .unwrap()
         .into_iter()
         .filter(|p| p.exe.rsplit('/').next().is_some_and(|n| n.starts_with("lldb-dap") || n.starts_with("lldb-vscode")))
         .map(|p| p.pid)
+        .filter(|pid| cfg!(windows) || own.contains(pid))
+        .collect()
+}
+
+fn children() -> Vec<u32> {
+    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let parent = std::process::id().to_string();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim().split_once(char::is_whitespace))
+        .filter(|(_, of)| of.trim() == parent)
+        .map(|(pid, _)| pid.parse().unwrap())
         .collect()
 }
 
@@ -421,5 +436,104 @@ async fn memory_of_a_slice_and_a_pointer_and_the_disassembly_follows_an_instruct
     println!("pc {pc} -> {next:?}");
     assert_eq!(next.as_deref(), Some(lines[at + 1].address.as_str()), "the next instruction");
     manager.stop(s).await.unwrap();
+    std::fs::remove_dir_all(&dir).ok();
+}
+
+const TESTS: &str = r#"#[cfg(test)]
+mod tests {
+    #[test]
+    fn other() {
+        println!("other ran");
+    }
+
+    #[test]
+    fn parse_a() {
+        println!("parse_a ran");
+    }
+
+    #[test]
+    #[ignore]
+    fn slow() {
+        println!("slow ran");
+    }
+}
+"#;
+
+/// The filter language of nextest (`-E`) means nothing to the test binary the debugger starts: a breakpoint in a test
+/// it leaves out is not reached, one in a selected test is.
+#[tokio::test(flavor = "multi_thread")]
+#[ignore = "needs cargo, cargo-nextest and lldb-dap"]
+async fn a_nextest_filterset_selects_the_tests_that_are_debugged() {
+    // nextest sets `NEXTEST_PROFILE` for the tests it runs, and the nextest started here would look for that profile in
+    // the sample: the test runs again in a process without it.
+    const PROFILE: &str = "NEXTEST_PROFILE";
+    if std::env::var_os(PROFILE).is_some() {
+        let name = "a_nextest_filterset_selects_the_tests_that_are_debugged";
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", name, "--ignored", "--nocapture"])
+            .env_remove(PROFILE)
+            .stderr(std::process::Stdio::inherit())
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        // A name that matches no test also exits with 0.
+        assert!(out.status.success() && said.contains("1 passed"), "{}\n{said}", out.status);
+        return;
+    }
+    let _serial = SERIAL.lock().await;
+    let dir = project("nextest");
+    std::fs::write(dir.join("src/lib.rs"), TESTS).unwrap();
+    let list = |filter: &str| ["nextest", "list", "--message-format", "json", "-E", filter].map(str::to_owned);
+    let config = |filter: &str| LaunchConfig {
+        extra_json: Some(
+            serde_json::json!({ "cargo": { "args": ["test", "--no-run"], "nextestList": list(filter) }, "env": [] })
+                .to_string(),
+        ),
+        ..launch(&dir)
+    };
+    let (manager, owner, events) = manager();
+    let at = |line| Breakpoint { line, condition: None, ..bp("") };
+    manager.set_breakpoints("test", dir.join("src/lib.rs"), vec![at(4), at(9)]).await.unwrap();
+    let id = manager.start(config("test(parse)"), owner.clone()).await.expect("lldb-dap session starts");
+    let (s, thread) = events.stopped_after(0).await.expect("stops in the selected test");
+    assert_eq!(s, id);
+    let frames = manager.stack_trace(s, thread).await.unwrap();
+    assert_eq!(frames[0].line, 9, "{frames:?}");
+    let seen = events.0.lock().len();
+    manager.resume(s, thread).await.unwrap();
+    assert_eq!(events.stopped_after(seen).await, None, "the other test does not run");
+
+    // All ignored tests, and with them not the ordinary ones.
+    let only: Vec<String> = list("all()").into_iter().chain(["--run-ignored", "only"].map(str::to_owned)).collect();
+    let cargo = serde_json::json!({ "cargo": { "args": ["test", "--no-run"], "nextestList": only }, "env": [] });
+    let config_only = LaunchConfig { extra_json: Some(cargo.to_string()), ..launch(&dir) };
+    manager.set_breakpoints("test", dir.join("src/lib.rs"), vec![at(4), at(9), at(15)]).await.unwrap();
+    let seen = events.0.lock().len();
+    let id = manager.start(config_only, owner.clone()).await.expect("lldb-dap session starts");
+    let (s, thread) = events.stopped_after(seen).await.expect("stops in the ignored test");
+    assert_eq!(s, id);
+    let frames = manager.stack_trace(s, thread).await.unwrap();
+    assert_eq!(frames[0].line, 15, "{frames:?}");
+    let seen = events.0.lock().len();
+    manager.resume(s, thread).await.unwrap();
+    assert_eq!(events.stopped_after(seen).await, None, "the ordinary tests do not run");
+
+    // The default filter of the profile that the configuration's environment names.
+    std::fs::create_dir(dir.join(".config")).unwrap();
+    std::fs::write(dir.join(".config/nextest.toml"), "[profile.ci]\ndefault-filter = \"test(other)\"\n").unwrap();
+    let env = BTreeMap::from([("NEXTEST_PROFILE".to_owned(), "ci".to_owned())]);
+    let seen = events.0.lock().len();
+    manager.start(LaunchConfig { env, ..config("all()") }, owner.clone()).await.expect("lldb-dap session starts");
+    let (s, thread) = events.stopped_after(seen).await.expect("stops in the test of the profile");
+    let frames = manager.stack_trace(s, thread).await.unwrap();
+    assert_eq!(frames[0].line, 4, "{frames:?}");
+    let seen = events.0.lock().len();
+    manager.resume(s, thread).await.unwrap();
+    assert_eq!(events.stopped_after(seen).await, None, "the tests outside the profile do not run");
+
+    let error = manager.start(config("test(nope)"), owner.clone()).await.unwrap_err();
+    assert!(error.message.contains("No test matches"), "{}", error.message);
+    let error = manager.start(config("test(nope"), owner).await.unwrap_err();
+    assert!(error.message.contains("expected close parenthesis"), "{}", error.message);
     std::fs::remove_dir_all(&dir).ok();
 }

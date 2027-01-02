@@ -52,7 +52,7 @@ const DART_LAUNCH: &[&str] = &["program", "args", "toolArgs", "deviceId", "flutt
 const COMPOUND: &[&str] = &["configurations"];
 
 const PACKAGE_MANAGERS: &[&str] = &["npm", "pnpm", "yarn", "bun"];
-/// `npm <command>` lines the npm configuration type edits (`src/features/run/types.ts`).
+/// `npm <command>` lines the npm configuration type edits.
 const NPM_COMMANDS: &[&str] = &["run", "test", "start", "install", "ci", "publish", "pack"];
 
 /// Characters that make a `node-terminal` command a shell line rather than a program with arguments.
@@ -196,7 +196,7 @@ impl Cx<'_> {
         }
         if let Some(file) = self.string(obj, "envFile")? {
             // Only dotenv syntax: the loader reads `.yaml`/`.json` files in their own formats.
-            if crate::envfile::format_of(Path::new(&file)) == crate::envfile::Format::Dotenv {
+            if crate::config::envfile::format_of(Path::new(&file)) == crate::config::envfile::Format::Dotenv {
                 c.extras.env_files.push(self.path_from(file, self.root));
             } else {
                 ignored.push("envFile".into());
@@ -404,7 +404,7 @@ impl Cx<'_> {
 
     /// Dart Code's launch: `flutter run` in a Flutter app's package, else `dart run`.
     /// In Dart Code, Flutter `toolArgs` and `args` both pass flags to `flutter run`; normalize
-    /// them into the canonical order expected by `flutterType.ts` (`-t`, `-d`, mode, `--flavor=`).
+    /// them into the canonical order of the Flutter type (`-t`, `-d`, mode, `--flavor=`).
     fn dart_launch(&self, name: &str, obj: &Map<String, Value>) -> Res<RunConfig> {
         let (dir, _) = self.cwd(obj)?;
         let program = self.string(obj, "program")?;

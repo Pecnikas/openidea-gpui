@@ -1,5 +1,5 @@
-//! Syntax highlighting from a grammar's own `highlights.scm`, for languages the
-//! UI has no CodeMirror mode for.
+//! Syntax highlighting from a grammar's own `highlights.scm`, for languages
+//! without a highlighter of their own.
 //!
 //! Capture names follow the nvim-treesitter / Zed conventions (`@keyword`,
 //! `@string.special.symbol`, ...) and are folded into [`SyntaxHighlightKind`] by
@@ -11,11 +11,10 @@
 
 use crate::syntax::lines::LineIndex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use tree_sitter::{Language, Query, QueryCursor, QueryMatch, QueryPredicateArg, StreamingIterator, Tree};
 
 /// Highlight classes sent to the UI, which maps each onto a Lezer tag.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SyntaxHighlightKind {
     Keyword,
@@ -98,7 +97,7 @@ impl SyntaxHighlightKind {
 }
 
 /// Highlighted ranges of a whole document, packed like LSP semantic tokens.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntaxHighlights {
     /// Legend: `data` kind `i` is `kinds[i]`.

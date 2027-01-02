@@ -55,7 +55,7 @@ async fn reload_gradle_projects(run: Running, roots: BTreeSet<PathBuf>) {
     };
     for outcome in outcomes {
         if let Some(message) = outcome["message"].as_str() {
-            tracing::warn!("java-analyzer: Gradle reload of {}: {message}", outcome["root"]);
+            tracing::warn!(target: ide_core::redact::PROGRAM_OUTPUT, "java-analyzer: Gradle reload of {}: {message}", outcome["root"]);
         }
     }
 }
@@ -161,7 +161,8 @@ fn collect_modules(dir: &Path, modules: &mut HashSet<PathBuf>) {
         for node in group.children().filter(|n| n.has_tag_name("module") || n.has_tag_name("subproject")) {
             if let Some(name) = node.text() {
                 let path = ide_core::project_roots::resolve(dir, Path::new(name.trim()));
-                modules.insert(if path.ends_with("pom.xml") { path.parent().unwrap().to_owned() } else { path });
+                let folder = path.parent().filter(|_| path.ends_with("pom.xml")).map(Path::to_owned);
+                modules.insert(folder.unwrap_or(path));
             }
         }
     }

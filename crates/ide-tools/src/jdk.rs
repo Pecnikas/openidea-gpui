@@ -10,13 +10,12 @@ use crate::{InstallEvent, InstallGuard, Tools, archive, clear_quarantine};
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
 const ADOPTIUM_API: &str = "https://api.adoptium.net/v3";
 
 /// A JDK distribution the IDE can download.
-#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JdkVendor {
     pub id: String,
@@ -30,7 +29,7 @@ pub fn vendors() -> Vec<JdkVendor> {
 }
 
 /// Java versions a vendor publishes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JdkReleases {
     /// Feature versions, newest first.
@@ -42,7 +41,7 @@ pub struct JdkReleases {
 }
 
 /// A JDK the IDE downloaded.
-#[derive(Clone, Debug, PartialEq, Serialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadedJdk {
     pub home: ide_core::IpcPath,
@@ -514,13 +513,12 @@ mod tests {
         assert_eq!(err.kind, ErrorKind::InvalidInput, "{err:?}");
     }
 
-    /// Downloads a real JDK from Adoptium: `OPENIDEA_LIVE_JDK=25 cargo nextest run -p ide-tools live_download`;
+    /// Downloads a real JDK from Adoptium: `OPENIDEA_LIVE_JDK=25 cargo nextest run -p ide-tools --run-ignored only live_download`;
     /// `OPENIDEA_LIVE_JDK_OS=windows|linux` fetches and unpacks another platform's archive (not run).
     #[test]
+    #[ignore = "downloads a JDK from Adoptium"]
     fn live_download() {
-        let Some(feature) = std::env::var("OPENIDEA_LIVE_JDK").ok().and_then(|v| v.parse::<u32>().ok()) else {
-            return;
-        };
+        let feature = std::env::var("OPENIDEA_LIVE_JDK").ok().and_then(|v| v.parse::<u32>().ok()).unwrap_or(21);
         let tmp = tempfile::tempdir().unwrap();
         let other = match std::env::var("OPENIDEA_LIVE_JDK_OS").as_deref() {
             Ok("windows") => Some(WIN_X64),

@@ -1,0 +1,3 @@
+# The inputs are bytes: no line ending may change on checkout.
+seeds/** binary
+regressions/** binary

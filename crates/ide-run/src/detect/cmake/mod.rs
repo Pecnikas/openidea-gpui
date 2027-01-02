@@ -509,13 +509,13 @@ pub fn test_framework(root: &Path, sources: &[String]) -> Option<&'static str> {
 
 /// Ordered configure/build commands for a CMake (or Meson) build configuration. Executables and CTest
 /// are never executed by Build; only their explicit build prerequisites are accepted.
-pub fn build_configs(configs: &[RunConfig], id: &str) -> crate::IdeResult<Vec<RunConfig>> {
+pub fn build_configs(configs: &[RunConfig], id: &str) -> ide_core::IdeResult<Vec<RunConfig>> {
     fn visit(
         configs: &[RunConfig],
         id: &str,
         chain: &mut Vec<String>,
         out: &mut Vec<RunConfig>,
-    ) -> crate::IdeResult<()> {
+    ) -> ide_core::IdeResult<()> {
         if chain.iter().any(|entry| entry == id) {
             return Err(ide_core::IdeError::invalid("The before launch tasks run in a cycle"));
         }
@@ -546,7 +546,7 @@ pub fn build_configs(configs: &[RunConfig], id: &str) -> crate::IdeResult<Vec<Ru
 }
 
 /// Request the File API objects (see [`file_api::QUERIES`]) when executing a configure configuration.
-pub fn prepare(config: &RunConfig, cwd: &Path) -> crate::IdeResult<()> {
+pub fn prepare(config: &RunConfig, cwd: &Path) -> ide_core::IdeResult<()> {
     if is_configure(config)
         && let Some(dir) = config.extras.params.get("buildDir")
     {

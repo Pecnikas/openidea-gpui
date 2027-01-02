@@ -257,9 +257,7 @@ pub fn unpack(archive: &Path, dest: &Path) -> Result<Unpacked, String> {
     Ok(Unpacked { files, signature })
 }
 
-// ---- index -------------------------------------------------------------------
-
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Index {
     pub format: u32,
@@ -275,7 +273,7 @@ pub struct Index {
     pub moved: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Publisher {
     /// Owns plugin ids `<id>.…`.
@@ -284,7 +282,7 @@ pub struct Publisher {
     pub keys: Vec<KeyEntry>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyEntry {
     /// Ed25519 public key, base64.
@@ -306,7 +304,7 @@ impl KeyEntry {
 /// A publisher's earlier key vouching for a newer one: plugins installed from
 /// packages signed with the earlier key update to ones signed with the newer
 /// key without asking the user.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Endorsement {
     /// The endorsing key, base64.
@@ -316,7 +314,7 @@ pub struct Endorsement {
 }
 
 /// A plugin's own icon (`icon`, `icon-dark` of its manifest): sanitised SVG markup.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginIcon {
     pub light: String,
@@ -325,7 +323,7 @@ pub struct PluginIcon {
 
 /// A plugin version's screenshots: a zip the IDE reads when the listing is opened, so the
 /// index stays small and nothing is requested from the author's site.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenshotBundle {
     /// Relative to the index, or an absolute URL.
@@ -335,7 +333,7 @@ pub struct ScreenshotBundle {
     pub images: Vec<IndexScreenshot>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexScreenshot {
     /// Its name in the bundle.
@@ -347,7 +345,7 @@ pub struct IndexScreenshot {
 }
 
 /// A published plugin version.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexEntry {
     pub id: String,
@@ -418,7 +416,7 @@ pub struct IndexEntry {
 
 /// A plugin a listed version depends on. Unlike the manifest's declaration it
 /// accepts unknown fields: a later index may say more about it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexDependency {
     pub id: String,
@@ -465,7 +463,7 @@ fn collapse_duplicate_requirement(engine: &str) -> &str {
 }
 
 /// A plugin (all versions when `versions` is empty) that must not run.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Revocation {
     pub id: String,
@@ -779,6 +777,8 @@ mod tests {
         revoked.publishers[0].keys[0].revoked = true;
         assert!(revoked.verify(&sig, "acme.tools", "1.0.0", &digest).unwrap_err().contains("revoked"));
         assert!(revoked.key_revoked(&sig.key));
+        assert!(!revoked.key_revoked(&other.key));
+        assert!(!index.key_revoked(&sig.key));
         assert_eq!(index.revocation("acme.bad", "1.0.0").unwrap().reason, "malware");
         assert!(index.revocation("acme.bad", "1.0.1").is_none());
         assert_eq!(PublisherKey::from_base64(&key.seed_base64()).unwrap().public_base64(), key.public_base64());
@@ -1022,6 +1022,39 @@ mod tests {
             zip.write_all(body.as_bytes()).unwrap();
         }
         zip.finish().unwrap();
+    }
+
+    #[test]
+    fn the_digest_depends_on_every_file_the_manifest_and_the_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let files = package(tmp.path());
+        let digest = || package_digest(tmp.path(), &files).unwrap();
+        let signed = digest();
+        for file in [&files[0], Path::new(MANIFEST_FILE)] {
+            let path = tmp.path().join(file);
+            let content = std::fs::read(&path).unwrap();
+            std::fs::write(&path, [&content[..], b" "].concat()).unwrap();
+            assert_ne!(digest(), signed, "{file:?}");
+            std::fs::write(&path, content).unwrap();
+            assert_eq!(digest(), signed);
+        }
+        std::fs::rename(tmp.path().join(&files[0]), tmp.path().join("dist/other.wasm")).unwrap();
+        assert_ne!(package_digest(tmp.path(), &[PathBuf::from("dist/other.wasm")]).unwrap(), signed);
+    }
+
+    #[test]
+    fn a_package_has_a_limited_number_of_files() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (out, dest) = (tmp.path().join("many.oiplugin"), tmp.path().join("dest"));
+        let names: Vec<String> = (1..=MAX_ENTRIES).map(|i| format!("f{i}")).collect();
+        let mut entries = vec![(MANIFEST_FILE, "id = \"x\"")];
+        entries.extend(names.iter().map(|n| (n.as_str(), "")));
+        zip_of(&out, &entries);
+        assert!(unpack(&out, &dest).unwrap_err().contains("files"));
+        assert!(!dest.exists(), "nothing is written before the check");
+        entries.pop();
+        zip_of(&out, &entries);
+        assert_eq!(unpack(&out, &dest).unwrap().files.len(), MAX_ENTRIES - 1);
     }
 
     #[test]

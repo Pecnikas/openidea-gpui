@@ -6,16 +6,16 @@ use super::{
 };
 use crate::maven::model::raw::parse_pom;
 use crate::maven::pom::completion_context::{PomCompletionContext, completion_context};
+use crate::maven::pom::is_project_element;
 use crate::maven::pom::undefined::{has_core_extensions, infers_coordinates};
 use crate::maven::schema;
 use ide_core::{Pos, Range};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// Categories of built-in Maven POM model inspections.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PomModelProblemKind {
     /// A required `<groupId>`, `<artifactId>` or `<version>` child is missing or empty.
@@ -32,7 +32,7 @@ pub enum PomModelProblemKind {
 }
 
 /// One built-in POM model problem, with ranges for both the diagnostic and any removal fix.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PomModelProblem {
     pub kind: PomModelProblemKind,
@@ -94,16 +94,10 @@ pub fn pom_model_problems_with(text: &str, path: &Path, options: PomNavigationOp
         return Vec::new();
     };
     let root = doc.root_element();
-    if root.tag_name().name() != "project" {
+    if !is_project_element(root) {
         return Vec::new();
     }
     let root_ns = root.tag_name().namespace();
-    if !root_ns.is_none_or(|ns| {
-        let lower = ns.trim().to_ascii_lowercase();
-        lower.starts_with("http://maven.apache.org/pom/") || lower.starts_with("https://maven.apache.org/pom/")
-    }) {
-        return Vec::new();
-    }
     let lines = LineIndex::new(text);
     let mut out = Vec::new();
     let inferred = infers_coordinates(root, root_ns);

@@ -264,7 +264,7 @@ fn may_hold_fold_comment(kinds: &KindTable, node: &Node, text: &str, tokens: &Co
 
 /// A region marker must start with a configured comment opener, so `bytes` can
 /// only contain one when it holds the first byte of some opener. Falls back to
-/// `true` (scan as before) when no non-empty opener is configured.
+/// `true` (scan all the same) when no non-empty opener is configured.
 fn may_hold_region_marker(bytes: &[u8], tokens: &CommentTokens) -> bool {
     let openers = [tokens.line.as_deref(), tokens.block.as_ref().map(|(open, _)| open.as_str())];
     let mut configured = false;

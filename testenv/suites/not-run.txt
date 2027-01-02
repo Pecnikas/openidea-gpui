@@ -1,0 +1,58 @@
+# Ignored tests that no suite runs: <crate> <target> <test> # why. crates/ide-core/tests/ignored_tests.rs checks that
+# every ignored test is here or in a list of a suite.
+
+# An account
+ide-agent lib live_fork_and_rollback # a signed-in claude
+ide-agent lib real_claude_task_in_a_worktree # a signed-in claude
+ide-agent lib record_claude_fixtures # a signed-in claude; rewrites the fixtures
+ide-agent lib record_codex_fixtures # a signed-in codex; rewrites the fixtures
+ide-agent lib record # a signed-in agent; rewrites the fixtures
+ide-agent lib live_github_browse_preview_and_install_smoke # the API of github.com, which limits requests without an account
+ide-db snowflake explorer_metadata_against_a_real_account # an account of Snowflake
+ide-db snowflake key_pair_session_against_a_real_account # an account of Snowflake
+ide-gitlab api a_real_instance_answers # a token of GitLab
+ide-tools lib live_github_release_uses_authenticated_quota # a signed-in gh
+
+# A device or a licence
+ide-android device finds_the_adb_executable # no image has the Android SDK
+ide-android device lists_connected_devices # an Android device
+ide-android device streams_batches_and_stops_on_cancel # an Android device
+ide-dap unity real_editor_attach_breakpoint_step_variables_and_detach # a licence of Unity
+
+# macOS
+ide-gpui debugger xcode_e2e::an_ios_app_on_a_simulator_stops_at_its_breakpoint_and_stop_ends_the_run # macOS with Xcode
+ide-gpui debugger xcode_e2e::xctest_and_swift_testing_results_fill_the_tree_and_rerun_failed_runs_only_the_failures # macOS with Xcode
+ide-scaffold lib xcode_builds_and_tests_apple_projects # macOS with Xcode
+ide-scaffold scaffold_smoke apple_app_ios # macOS with Xcode
+ide-scaffold scaffold_smoke apple_app_macos # macOS with Xcode
+ide-scaffold scaffold_smoke apple_framework # macOS with Xcode
+ide-vcs volume_loss a_force_detached_volume_does_not_crash_status # macOS: mounts a disk image
+ide-vcs volume_loss the_directory_descriptors_do_not_block_a_normal_unmount # macOS: mounts a disk image
+
+# Windows
+ide-host project windows_host::a_backend_outlives_its_real_ssh_connection # Windows with an OpenSSH server
+
+# No image has the tool yet
+ide-host project_smoke android_gradle_sync # no image has the Android SDK
+ide-scaffold scaffold_smoke android # no image has the Android SDK
+ide-scaffold scaffold_smoke flutter # no image has Flutter
+ide-scaffold scaffold_smoke haskell # no image has GHC and Cabal
+ide-host jvm java_analyzer_encoding::copies::java_analyzer_updates_a_copied_package # the image jvm has no java-analyzer
+ide-host jvm java_analyzer_encoding::hard_wrap::reformat_wraps_at_the_java_hard_wrap_where_editorconfig_names_no_width # the image jvm has no java-analyzer
+ide-host jvm java_analyzer_encoding::hover_shows_the_comment_of_a_closed_gbk_source # the image jvm has no java-analyzer
+ide-lsp real_servers java_analyzer_resolves_project_structure_libraries # the image jvm has no java-analyzer
+
+# Not tried in an image yet
+ide-gpui jvm gradle_assists_e2e::outdated_versions_catalog_aliases_and_coordinates_in_a_build_script # asks Maven Central itself, which answers 429 to an address that downloads a lot; passes where it answers
+ide-db jdbc duck_lake_creates_only_explicitly_and_reopens_read_only # downloads the DuckLake extension
+ide-host project outer_ignore_random::every_way_to_find_a_file_agrees_with_git_in_many_projects # several minutes of random projects
+ide-host lang yaml_e2e::openapi_schema_by_content # downloads from spec.openapis.org, closed where it was tried; the image web has the rest
+ide-scaffold scaffold_smoke astro # downloads its template from GitHub, closed where it was tried; the image web has the rest
+ide-scaffold scaffold_smoke gleam # downloads from repo.hex.pm, closed where it was tried; the image web has the rest
+ide-scaffold scaffold_smoke gleam_javascript # downloads from repo.hex.pm, closed where it was tried; the image web has the rest
+ide-scaffold scaffold_smoke micronaut # downloads from launch.micronaut.io
+ide-scaffold scaffold_smoke phoenix # downloads from hex.pm, closed where it was tried; the image misc has the rest
+ide-scaffold scaffold_smoke quarkus # downloads from code.quarkus.io
+ide-scaffold scaffold_smoke spring_boot # downloads from start.spring.io
+ide-tools lib live_download # downloads a JDK from Adoptium
+ide-sdk lib the_compiler_gets_the_settings # not tried: the image jvm has Gradle
