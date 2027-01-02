@@ -141,12 +141,8 @@ impl CellProvider {
 
     /// Code Completion > Insert parentheses automatically.
     fn parens(&self) -> bool {
-        let host = &self.backend.host;
         let read = |s: &ide_core::settings::Settings| s.editor.completion.insert_parentheses;
-        match host.project(&self.backend.window) {
-            Ok(project) => project.settings.read_effective(read),
-            Err(_) => host.global_settings.read_effective(read),
-        }
+        self.backend.read_effective(read)
     }
 
     /// Runs a host call on the cell's document once the host has the text of `len` bytes (any, for `None`). `None`

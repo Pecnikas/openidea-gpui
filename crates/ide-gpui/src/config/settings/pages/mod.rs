@@ -158,7 +158,7 @@ pub(super) fn sdk_picker(
                 .child(crate::app::locale::text("Trust this project to detect Python interpreters."))
                 .into_any_element();
         }
-        let root = backend.host.project(&backend.window).ok().map(|p| p.root.clone());
+        let root = backend.local_project().map(|p| p.root.clone());
         let sdks = detected(kind, root, cx);
         let current = draft.read(cx).get(key, scope);
         let current = current.as_str().unwrap_or_default().to_owned();

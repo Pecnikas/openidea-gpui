@@ -99,6 +99,10 @@ unicode-width = "0.2"
 # The Excel export of a query result.
 zip.workspace = true
 
+# On for the library alone (`src/lib.rs`), not for its tests.
+[lints.clippy]
+disallowed_methods = "allow"
+
 [dev-dependencies]
 ide-core = { workspace = true, features = ["testing"] }
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages", "test-support"] }

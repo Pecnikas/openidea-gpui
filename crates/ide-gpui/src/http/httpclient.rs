@@ -967,8 +967,8 @@ impl Workspace {
         let (Some(bytes), Some(response)) = (bytes(exchange, view.remote), &exchange.response) else { return };
         let name =
             ide_http::filename::suggested(&exchange.request.url, &response.headers, response.content_type.as_deref());
-        let dir = self.backend().host.project(&self.backend().window).map(|p| p.root.to_path_buf());
-        let dir = dir.ok().filter(|_| !view.remote).unwrap_or_else(std::env::temp_dir);
+        let dir = self.backend().local_project().map(|p| p.root.to_path_buf());
+        let dir = dir.filter(|_| !view.remote).unwrap_or_else(std::env::temp_dir);
         let asked = cx.prompt_for_new_path(&dir, Some(&name));
         cx.spawn(async move |this, cx| {
             let Ok(Ok(Some(path))) = asked.await else { return };
