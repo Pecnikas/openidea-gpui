@@ -13,7 +13,7 @@ mod names;
 pub mod needs;
 mod schemas;
 
-pub use check::{Check, INSPECTIONS, MissingSchema};
+pub use check::{Check, CheckedText, INSPECTIONS, MissingSchema};
 pub use ide_formats::markdown;
 #[doc(hidden)]
 pub use schemas::copy_of;
