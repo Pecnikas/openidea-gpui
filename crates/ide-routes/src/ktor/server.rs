@@ -109,11 +109,11 @@ impl<'a> Server<'a> {
 
     fn assigned(&self, place: &Place<'a>, block: Node<'a>, name: &str) -> Option<u16> {
         let file = self.reader.file(place);
-        let set = children(block).into_iter().filter(|n| n.kind() == "assignment").filter(|n| {
+        let mut set = children(block).into_iter().filter(|n| n.kind() == "assignment").filter(|n| {
             let left = n.child_by_field_name("left").map(|n| file.text(n)).unwrap_or_default();
             left.strip_prefix("this.").unwrap_or(left) == name
         });
-        self.number(place, set.last()?.child_by_field_name("right")?, 0).filter(|port| *port != 0)
+        self.number(place, set.next_back()?.child_by_field_name("right")?, 0).filter(|port| *port != 0)
     }
 
     /// A port: a number, a constant, or what stands after `?:` where the value before it comes from the environment.
