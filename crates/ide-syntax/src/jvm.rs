@@ -2,10 +2,9 @@
 use crate::{Snapshot, StructureResult, StructureService};
 use ide_core::CancellationToken;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use tree_sitter::Node;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum JvmTypeKind {
     Class,
@@ -18,7 +17,7 @@ pub enum JvmTypeKind {
     Object,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JvmPresentation {
     pub kind: Option<JvmTypeKind>,

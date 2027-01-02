@@ -1,6 +1,6 @@
-//! Run configuration -> DAP launch configuration. A port of the rules of `src/features/debugger/launch.ts`
-//! for the adapters this front end supports: native programs and cargo (lldb-dap, codelldb, gdb), debugpy,
-//! js-debug (Node), delve and rdbg (Ruby). Everything else answers with a message instead of a guess.
+//! Run configuration -> DAP launch configuration, for the adapters with rules of their own: native programs and cargo
+//! (lldb-dap, codelldb, gdb), debugpy, js-debug (Node), delve and rdbg (Ruby). Everything else answers with a message
+//! instead of a guess.
 
 use ide_core::host_path::is_absolute_anywhere;
 use ide_dap::LaunchConfig;
@@ -689,8 +689,8 @@ fn delve_launch(rc: &RunConfig, cwd: &str) -> LaunchConfig {
     out
 }
 
-/// rdbg starts the command itself (`rdbg -c -- <command> <args>`, through the bundle in a Bundler project): the
-/// host puts the program and its arguments on rdbg's command line (web: the generic launch of `launchConfigFor`).
+/// rdbg starts the command itself (`rdbg -c -- <command> <args>`, through the bundle in a Bundler project): the host
+/// puts the program and its arguments on rdbg's command line.
 fn rdbg_launch(rc: &RunConfig, cwd: &str) -> Result<LaunchConfig, String> {
     let (command, args) = rake_test_in_process(rc)?.unwrap_or_else(|| (rc.command.clone(), rc.args.clone()));
     Ok(LaunchConfig { program: Some(resolve_command(&command, cwd)), args, ..base(rc, "rdbg", cwd) })
@@ -899,8 +899,8 @@ fn node_attach(rc: &RunConfig, root: &str) -> Result<LaunchConfig, String> {
     let q = &rc.extras.params;
     let get = |key: &str| q.get(key).map_or("", |v| v.trim());
     let port = get("port");
-    let port = if port.is_empty() { Ok(9229) } else { port.parse::<u16>() };
-    let Ok(port) = port else {
+    let port = if port.is_empty() { crate::exec::runtypes::NODE_INSPECTOR_PORT } else { port };
+    let Ok(port) = port.parse::<u16>() else {
         return Err(format!("\"{}\" has no valid port of the Node.js inspector.", rc.name));
     };
     let mut out = base(rc, "js-debug", root);

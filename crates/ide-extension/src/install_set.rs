@@ -6,7 +6,6 @@ use crate::package::{Index, IndexDependency, IndexEntry};
 use crate::resolve::{Blocked, Dependency, Node, plan};
 use semver::{Version, VersionReq};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 
@@ -27,7 +26,7 @@ pub struct Installed {
 }
 
 /// One plugin to install.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallItem {
     pub id: String,
@@ -38,7 +37,7 @@ pub struct InstallItem {
 }
 
 /// A requirement and the plugin that has it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginRequirement {
     /// Name of the plugin that requires it.
@@ -48,7 +47,7 @@ pub struct PluginRequirement {
 }
 
 /// Why a plugin's dependencies can't be installed with it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum InstallProblem {
     /// Not in the marketplace.
@@ -67,7 +66,7 @@ pub enum InstallProblem {
 }
 
 /// The plugins to install, every one after those it depends on.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallSet {
     /// Empty when there is a `problem`.

@@ -2,8 +2,6 @@
 
 use super::*;
 
-// --- Ruby: the host's reporter records, Minitest's verbose output ---
-
 /// Starts a record of the host's Minitest reporter (`ide-run/src/ruby_reporter`); a JSON object follows on the line.
 pub const RECORD_MARK: &str = "@@OPENIDEA@@";
 
@@ -75,7 +73,7 @@ fn rb_status(mark: &str) -> Status {
     }
 }
 
-/// `TESTOPTS=-v` / a trailing `-v` unless the run chose its verbosity (web `rubyVerbose`).
+/// `TESTOPTS=-v` / a trailing `-v` unless the run chose its verbosity.
 pub(super) fn ruby_verbose(mut config: RunConfig) -> RunConfig {
     static VERBOSE: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(^|\s)(-v|--verbose)(\s|$)").expect("a valid pattern"));
@@ -239,7 +237,7 @@ struct RbSection {
     expect_test: bool,
 }
 
-/// Ruby test runs (web `rubyParser`): the host reporter's records when there are any, else Minitest's `-v` lines.
+/// Ruby test runs: the host reporter's records when there are any, else Minitest's `-v` lines.
 #[derive(Default)]
 pub struct RubyParser {
     records: bool,

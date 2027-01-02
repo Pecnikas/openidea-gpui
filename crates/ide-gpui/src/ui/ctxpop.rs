@@ -282,7 +282,7 @@ enum Move {
     Run(usize),
 }
 
-/// One key of the menu, as the web's `Menu.tsx`: arrows and Home/End move (wrapping), Right opens a submenu, Left closes one,
+/// One key of the menu: arrows and Home/End move (wrapping), Right opens a submenu, Left closes one,
 /// Enter or Space runs the row, typed text filters the open level and Backspace edits it, Escape clears the filter, then
 /// closes the menu.
 fn step(
@@ -802,7 +802,7 @@ fn on_key(event: &KeystrokeEvent, window: &mut Window, cx: &mut App) {
         if let Some(id) = own_row(&active.rows, &trail, key) {
             return run_row(id, active.picks.clone(), window, cx);
         }
-        // The web's menu holds the focus: shortcuts of the app still run (the menu closes), edits of the text do not.
+        // Shortcuts of the app still run, and the menu closes. Those that edit the text behind it do not.
         let close = active.close.clone();
         if matches!(key.key.as_str(), "x" | "v" | "z" | "y" | "backspace" | "delete") {
             cx.stop_propagation();

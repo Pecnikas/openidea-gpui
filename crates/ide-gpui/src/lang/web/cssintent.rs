@@ -4,6 +4,7 @@
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
+use ide_text::line_start;
 use regex::Regex;
 use std::collections::HashSet;
 use std::ops::Range;
@@ -505,7 +506,7 @@ fn introduced(text: &str, at: Range<usize>, language: &str) -> Option<(TextEdits
         return None;
     }
 
-    let line = text[..rule.range.start].rfind('\n').map_or(0, |i| i + 1);
+    let line = line_start(text, rule.range.start);
     let margin = &text[line..rule.range.start];
     let indent = &margin[..margin.len() - margin.trim_start().len()];
     let (first, last) = (moved.first()?, moved.last()?);

@@ -181,7 +181,7 @@ impl AgentManager {
     }
 
     /// Wakes any task waiting in the transient network outage retry loop (e.g. when the
-    /// frontend receives a browser `online` event) so reachability is probed immediately.
+    /// client learns that the network is back) so reachability is probed immediately.
     pub fn poke_network(&self) {
         let tasks: Vec<Arc<Task>> = self.tasks.read().values().cloned().collect();
         for task in tasks {

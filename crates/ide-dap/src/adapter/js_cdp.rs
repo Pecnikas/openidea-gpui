@@ -14,13 +14,12 @@ use ide_core::DebugSessionId;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use specta::Type;
 use std::collections::HashMap;
 use tokio::sync::{oneshot, watch};
 use tokio_tungstenite::tungstenite::{Message, http::StatusCode};
 
 /// A response given in place of the server's to every request whose URL contains `url_contains`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JsResponseRule {
     pub url_contains: String,

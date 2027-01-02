@@ -1,5 +1,5 @@
-//! The overview lane: 12 px right of the text with the web's own 6 px scrollbar thumb and the marks of
-//! problems and changes (editor/core/cm/lanes.ts, theme.ts). A press on a mark goes to it; the thumb is left to the kit.
+//! The overview lane: 12 px right of the text with a 6 px scrollbar thumb of its own and the marks of
+//! problems and changes. A press on a mark goes to it; the thumb is left to the kit.
 
 use crate::edit::editor::DocView;
 use crate::edit::paint::decor;

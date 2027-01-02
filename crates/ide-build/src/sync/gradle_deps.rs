@@ -8,12 +8,11 @@ use crate::process;
 use crate::sync::{self, SyncOptions, error_summary};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::Path;
 use std::sync::Mutex;
 
 /// One line of the report: an occurrence of a dependency where it is requested.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GradleDependency {
     /// `group`, empty for a project dependency.

@@ -1,4 +1,4 @@
-//! Run targets of a file for the gutter play icons, found with line patterns as the web version does (`features/run/targets.ts`).
+//! Run targets of a file for the gutter play icons, found with line patterns.
 
 mod js;
 mod kotlin;
@@ -70,7 +70,7 @@ pub struct Target {
 /// Files above this size are not scanned (generated or minified).
 pub const MAX_SCAN: usize = 400_000;
 
-fn ident(rest: &str) -> Option<&str> {
+pub(crate) fn ident(rest: &str) -> Option<&str> {
     let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
     (end > 0).then(|| &rest[..end])
 }
@@ -373,7 +373,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     config_in(target, file, rel, None)
 }
 
-/// A run point of a file as an MCP client sees it (`contextRun.ts`): its 0-based row and what it starts.
+/// A run point of a file as an MCP client sees it: its 0-based row and what it starts.
 pub struct RunPoint {
     pub row: u32,
     pub name: String,
@@ -569,7 +569,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                 };
                 let project = if ide_core::host_path::is_absolute(rel, file) {
                     // The caller knows no project folder: the top of the build is the best guess.
-                    let top = |d: &&Path| d.join("settings.gradle").exists() || d.join("settings.gradle.kts").exists();
+                    let top = |d: &&Path| crate::lang::jvm::build::is_gradle_root(d);
                     file.ancestors().filter(top).last().unwrap_or(root)
                 } else {
                     file.ancestors().nth(Path::new(rel).components().count()).unwrap_or(root)
@@ -593,7 +593,7 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
                     let build = file
                         .ancestors()
                         .take_while(|d| d.starts_with(project))
-                        .find(|d| d.join("settings.gradle").exists() || d.join("settings.gradle.kts").exists())
+                        .find(|d| crate::lang::jvm::build::is_gradle_root(d))
                         .unwrap_or(root);
                     command_override = nearest_wrapper(file, project, build, "gradlew");
                     let module: String = root

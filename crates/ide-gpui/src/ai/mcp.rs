@@ -1,4 +1,4 @@
-//! The IDE's MCP server in the native window (`features/mcp`): a tool call that changes the project asks here first
+//! The IDE's MCP server in the native window: a tool call that changes the project asks here first
 //! (Allow / Deny); the server follows the `mcpServer.enabled` setting, switched in Tools and shown in the status bar.
 
 use crate::backend::Backend;
@@ -263,7 +263,7 @@ impl Render for Confirm {
                         .p_2()
                         .rounded(metrics::control_radius())
                         .bg(p.island)
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .text_size(metrics::fs_small())
                         .children(detail.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>()),
                 )
