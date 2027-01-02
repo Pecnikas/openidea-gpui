@@ -98,7 +98,7 @@ impl Git {
     /// Update File / Update Directory: `svn update` of the selected paths only, one per working copy.
     pub fn svn_update(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         let groups = self.by_working_copy(paths);
-        if groups.is_empty() || self.busy.is_some() {
+        if groups.is_empty() || self.occupied(cx) {
             return;
         }
         self.after_saving(move |this, cx| this.run_svn_update(groups, cx), cx);
@@ -420,7 +420,7 @@ impl Git {
     pub fn svn_reverse_merge(&mut self, ids: Vec<String>, cx: &mut Context<Self>) {
         let root = self.roots.first().map(|r| r.root.0.clone());
         let mut revisions: Vec<u64> = ids.iter().filter_map(|id| id.trim_start_matches('r').parse().ok()).collect();
-        if revisions.is_empty() || self.busy.is_some() {
+        if revisions.is_empty() || self.occupied(cx) {
             return;
         }
         // The newest first, as each was made on top of the ones before it.

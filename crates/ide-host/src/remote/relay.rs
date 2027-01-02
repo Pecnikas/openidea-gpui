@@ -55,9 +55,9 @@ pub fn relay(host: &str, port: u16, mut input: impl Read + Send + 'static, mut o
                 Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
                 Err(_) => break,
             };
-            *writing.lock().unwrap() = Some(Instant::now());
+            *writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
             let result = to_target.write_all(&buf[..n]);
-            *writing.lock().unwrap() = None;
+            *writing.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = None;
             if result.is_err() {
                 break;
             }
@@ -69,7 +69,11 @@ pub fn relay(host: &str, port: u16, mut input: impl Read + Send + 'static, mut o
     let mut input_closed = None;
     loop {
         // A blocked write must not hide Docker closing stdin indefinitely.
-        if stalled.lock().unwrap().is_some_and(|at| at.elapsed() >= CONNECT_TIMEOUT) {
+        if stalled
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .is_some_and(|at| at.elapsed() >= CONNECT_TIMEOUT)
+        {
             break;
         }
         if let Ok(at) = eof.try_recv() {

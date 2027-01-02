@@ -39,7 +39,7 @@ fn way(needs: &[Vec<usize>], from: usize, to: usize) -> Option<Vec<usize>> {
     while let Some(job) = queue.pop_front() {
         if job == to {
             let mut path = vec![job];
-            while let Some(&previous) = before.get(path.last().unwrap()) {
+            while let Some(&previous) = path.last().and_then(|last| before.get(last)) {
                 path.push(previous);
             }
             path.reverse();
