@@ -1085,10 +1085,8 @@ pub async fn debug_data_breakpoint_info(
 
 /// Attach to Process: the user's processes a debugger can attach to.
 #[command(trust = always)]
-pub async fn debug_attachable_processes() -> IdeResult<Vec<attach::AttachableProcess>> {
-    tokio::task::spawn_blocking(attach::attachable_processes)
-        .await
-        .map_err(|e| ide_core::IdeError::internal(format!("listing processes failed: {e}")))?
+pub async fn debug_attachable_processes(host: &Host) -> IdeResult<Vec<attach::AttachableProcess>> {
+    host.blocking(attach::attachable_processes).await
 }
 
 /// A loopback port that is free right now, for a debug agent the launch line starts.

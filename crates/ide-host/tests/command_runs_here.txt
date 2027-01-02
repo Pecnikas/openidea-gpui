@@ -1,0 +1,40 @@
+cancel_task the stop of a task of this process
+gh_account_repos the network, with the accounts of this machine
+go_playground_share the network, from here
+http_from_curl pure text
+http_requests pure text
+jdk_download_vendors data of the program
+plugin_answer_clipboard the plugins of this process
+plugin_answer_command the plugins of this process
+plugin_answer_commit the plugins of this process
+plugin_answer_prompt the plugins of this process
+plugin_cancel_task the plugins of this process
+plugin_close_diff_review the plugins of this process
+plugin_console_links the plugins of this process
+plugin_console_rules the plugins of this process
+plugin_content_tab_action the plugins of this process
+plugin_context_keys the plugins of this process
+plugin_decoration_sets the plugins of this process
+plugin_device_providers the plugins of this process
+plugin_diff_review_action the plugins of this process
+plugin_dismiss_editor_notice the plugins of this process
+plugin_event_kinds the plugins of this process
+plugin_finish_operation the plugins of this process
+plugin_formatters the plugins of this process
+plugin_parse_test_results the plugins of this process
+plugin_picker_action the plugins of this process
+plugin_post_events the plugins of this process
+plugin_prepare_debug_run the plugins of this process
+plugin_select_tests the plugins of this process
+plugin_set_active_file the plugins of this process
+plugin_set_ui_appearance the plugins of this process
+plugin_set_ui_locale the plugins of this process
+plugin_status_items the plugins of this process
+plugin_syntax_decoration_languages the plugins of this process
+plugin_terminal_session_close the plugins of this process
+plugin_view_badges the plugins of this process
+scaffold_catalog data of the program
+search_validate pure text
+toolchains_detect the toolchains of the settings of this machine
+vcs_detected_git the Git of the settings of this machine
+vcs_diff_hunks pure text

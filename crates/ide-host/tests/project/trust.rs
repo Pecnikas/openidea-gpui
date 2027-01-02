@@ -529,3 +529,23 @@ fn every_command_declares_the_trust_class_of_the_checked_in_list() {
         "commands and tests/command_trust.txt differ.\ndeclared, not listed: {only_declared:#?}\nlisted, not declared: {only_listed:#?}"
     );
 }
+
+/// A command that does not take the host is not sent to the server of a remote window: it reads and writes this
+/// machine. Each has its reason in the list; a command about the project, its files or its programs takes the host.
+#[test]
+fn every_command_that_runs_here_in_a_remote_window_has_a_reason() {
+    let dispatcher = ide_host::rpc::Dispatcher::standard();
+    let here: std::collections::BTreeSet<_> = dispatcher.commands_that_run_here().iter().copied().collect();
+    let list = include_str!("../command_runs_here.txt");
+    let reasons: Vec<_> = list.lines().map(|line| line.split_once(' ').unwrap_or((line, ""))).collect();
+    let without: Vec<_> = reasons.iter().filter(|(_, reason)| reason.trim().is_empty()).collect();
+    assert!(without.is_empty(), "no reason in tests/command_runs_here.txt: {without:?}");
+    let listed = reasons.iter().map(|(name, _)| *name).collect();
+    let only_declared: Vec<_> = here.difference(&listed).collect();
+    let only_listed: Vec<_> = listed.difference(&here).collect();
+    assert!(
+        only_declared.is_empty() && only_listed.is_empty(),
+        "give the command a `host: &Host`, or tests/command_runs_here.txt a reason.\n\
+         without a host, not listed: {only_declared:#?}\nlisted, not without a host: {only_listed:#?}"
+    );
+}

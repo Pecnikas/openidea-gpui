@@ -75,14 +75,14 @@ fn go_bin(configured: Option<PathBuf>, generator: &str, values: &Values) -> Opti
 /// Whether a project named `name` cannot be created in `location`: something other than an
 /// empty folder is already there.
 #[command(trust = always)]
-pub async fn scaffold_target_taken(location: PathBuf, name: String) -> IdeResult<bool> {
-    blocking_value(move || ide_scaffold::target_taken(&location.join(name.trim()))).await
+pub async fn scaffold_target_taken(host: &Host, location: PathBuf, name: String) -> IdeResult<bool> {
+    host.blocking(move || Ok(ide_scaffold::target_taken(&location.join(name.trim())))).await
 }
 
 /// The first of `base`, `base1`, `base2`, … that names nothing in `location` yet.
 #[command(trust = always)]
-pub async fn scaffold_free_name(location: PathBuf, base: String) -> IdeResult<String> {
-    blocking_value(move || ide_scaffold::free_name(&location, &base)).await
+pub async fn scaffold_free_name(host: &Host, location: PathBuf, base: String) -> IdeResult<String> {
+    host.blocking(move || Ok(ide_scaffold::free_name(&location, &base))).await
 }
 
 /// Creates a project, streaming progress through `on_event`, and returns its directory,
