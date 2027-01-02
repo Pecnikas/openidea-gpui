@@ -114,7 +114,8 @@ impl DocView {
         }
     }
 
-    /// alt-shift-enter: the first fix of the list alt-enter shows (quick fixes first, preferred first), without the list.
+    /// alt-shift-enter: the first quick fix of the list alt-enter shows, without the list. An intention or a
+    /// refactoring of that list is none: it would change code that has no problem.
     pub(super) fn apply_quick_fix(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let state = self.state.clone();
         state.update(cx, |s, cx| s.clear_hover_state(cx));
@@ -125,13 +126,13 @@ impl DocView {
             let found = Self::ask_for_actions(&state, window, cx);
             window
                 .spawn(cx, async move |cx| {
-                    let (mut items, _) = found.await;
+                    let (mut items, failed) = found.await;
                     order_code_actions(&mut items);
-                    this.update_in(cx, |this, window, cx| match items.into_iter().next() {
-                        Some(item) => {
-                            this.state.update(cx, |s, cx| s.perform_code_action(&item, window, cx));
-                        }
-                        None => this.say(Level::Info, "No quick fixes available".into(), cx),
+                    this.update_in(cx, |this, window, cx| match (items.iter().find(|i| is_quick_fix(i)), failed) {
+                        (Some(item), _) => this.state.update(cx, |s, cx| s.perform_code_action(item, window, cx)),
+                        (None, Some(e)) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+                        (None, Some(e)) => this.say(Level::Warning, e.message, cx),
+                        (None, None) => this.say(Level::Info, "No quick fixes available".into(), cx),
                     })
                     .ok();
                 })

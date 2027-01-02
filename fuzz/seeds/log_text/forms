@@ -2,3 +2,5 @@ run "-Ddb.password=a b" token=\"x\" https://u:p@h/a://b Bearer abcdefgh~ ghp_012
 invalid type: string "x", expected y
 1 | a = 1
 [31mAuthorization: z
+  password: a b
+x --token abc --y ["--token", "a b"] { token: Some("a b") }
