@@ -2,6 +2,7 @@
 
 use super::{holds_repository, svn_keeps_destination};
 use crate::cli::{args, is_absent, target};
+use crate::unversioned::REPOSITORY_DIRS;
 use crate::workspace::{BATCH, WorkingCopy};
 use ide_core::{IdeError, IdeResult};
 use std::path::{Path, PathBuf};
@@ -16,7 +17,7 @@ impl WorkingCopy {
             self.run(&[args(["add", "--parents", "--force"]), chunk.iter().map(|p| target(p)).collect()].concat())?;
         }
         for dir in around {
-            if [".git", ".svn", ".hg"].iter().any(|name| dir.join(name).exists()) {
+            if REPOSITORY_DIRS.iter().any(|name| dir.join(name).exists()) {
                 continue;
             }
             // The folder alone, then what svn lists in it (ignored files are not listed).

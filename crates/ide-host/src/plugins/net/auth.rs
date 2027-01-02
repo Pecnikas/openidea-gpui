@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 // Intentionally self-contained English HTML served directly to the user's browser on callback
-// (matching crates/ide-db/src/snowflake/browser.rs); never rendered inside the workbench.
+// (matching crates/ide-db/src/engine/snowflake/browser.rs); never rendered inside the workbench.
 const DONE_HTML: &str = "<!doctype html><html><head><meta charset=\"utf-8\"><title>OpenIDEA</title>\
 <style>body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;display:grid;place-items:center;\
 min-height:100vh;margin:0;background:#f7f8fa;color:#1e1f22}@media(prefers-color-scheme:dark){\

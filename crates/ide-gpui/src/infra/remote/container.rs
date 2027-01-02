@@ -198,7 +198,7 @@ pub async fn connect(
             devcontainer::up(&cli, &docker, &target, &[], UP_LIMIT, &mut |_| {}, &cancel)
         })?;
         if let Err(e) = checks::apply_saved_override(&tools, &endpoint, target.folder(), "", &up.container) {
-            tracing::warn!("Cannot apply the saved limits of the dev container: {}", e.message);
+            ide_core::warn_with_output!(e.message, "cannot apply the saved limits of the dev container");
         }
         Ok((docker, up, config))
     })

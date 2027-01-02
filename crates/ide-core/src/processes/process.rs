@@ -424,6 +424,42 @@ pub fn descendants(pid: u32) -> Vec<u32> {
     }
 }
 
+/// Whether `pid` runs on this computer and is one of `roots` or was started by one of them, directly or not.
+///
+/// For an id another program reports: it may be one of another computer or container, where it says nothing about
+/// the process that has it here. A process whose parent ended before it counts as started by nobody.
+pub fn started_by(pid: u32, roots: &[u32]) -> bool {
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    {
+        // Ids are reused, so a chain read while processes end could in theory run in a circle.
+        const MAX_DEPTH: usize = 1000;
+        std::iter::successors(Some(pid), |pid| parent_of(*pid)).take(MAX_DEPTH).any(|p| roots.contains(&p))
+            && process_alive(pid)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+    {
+        process_alive(pid) && roots.iter().any(|root| *root == pid || descendants(*root).contains(&pid))
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn parent_of(pid: u32) -> Option<u32> {
+    let stat = std::fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // `pid (name) state ppid …`; the name may hold spaces and parentheses.
+    stat.get(stat.rfind(')')? + 1..)?.split_whitespace().nth(1)?.parse().ok()
+}
+
+#[cfg(target_os = "macos")]
+fn parent_of(pid: u32) -> Option<u32> {
+    let pid = libc::c_int::try_from(pid).ok()?;
+    let size = size_of::<libc::proc_bsdinfo>() as libc::c_int;
+    // SAFETY: an all-zero `proc_bsdinfo` is a valid value of this plain C struct.
+    let mut info: libc::proc_bsdinfo = unsafe { std::mem::zeroed() };
+    // SAFETY: `info` is a writable buffer of `size` bytes, which this flavor fills.
+    let got = unsafe { libc::proc_pidinfo(pid, libc::PROC_PIDTBSDINFO, 0, (&raw mut info).cast(), size) };
+    (got == size).then_some(info.pbi_ppid)
+}
+
 /// [`kill_tree`] that first asks the group to exit: `SIGTERM`, then `grace`, then `SIGKILL`.
 /// Git removes its `index.lock` on `SIGTERM`, where `SIGKILL` leaves it behind and the next
 /// git command fails. Windows has no such signal to send from outside the child's console,

@@ -5,6 +5,7 @@
 pub mod analysis;
 pub mod cmdform;
 pub mod doclinks;
+pub mod edits;
 pub mod hints;
 pub mod importhint;
 pub mod importpaste;

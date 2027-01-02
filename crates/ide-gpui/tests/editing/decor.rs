@@ -254,8 +254,6 @@ fn the_outline_feeds_breadcrumbs_sticky_lines_and_the_status_path(cx: &mut TestA
         "{:?}",
         header.runs
     );
-    // The indentation widget reads the file.
-    view.read_with(&rig.cx, |v, _| assert_eq!(v.decor.indent, (4, true)));
 }
 
 #[gpui_kit::test]

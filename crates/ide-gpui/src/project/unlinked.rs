@@ -106,7 +106,7 @@ impl Unlinked {
         let Some(folder) = self.path.parent().map(Path::to_path_buf) else { return };
         let data = self.backend.dirs.data.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let root = host.project(&w)?.root.clone();
+            let root = host.project_root(&w)?;
             let Ok(rel) = folder.strip_prefix(&root) else { return Ok(None) };
             let dir = rel.to_string_lossy().replace('\\', "/");
             // The root's own build files are always detected.
@@ -146,13 +146,14 @@ impl Unlinked {
         let Some((_, dir)) = self.offered.take() else { return };
         cx.notify();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let mut linked = host.project(&w)?.settings.effective().project_structure.linked_projects;
+            let key = "projectStructure.linkedProjects";
+            let mut linked: Vec<String> = crate::backend::project_setting(&host, &w, key).await?;
             if !linked.contains(&dir) {
                 linked.push(dir);
             }
             let value = serde_json::json!(linked).to_string();
             let scope = ide_workspace::SettingsScope::Project;
-            ops::project::settings_set(&host, &w, scope, "projectStructure.linkedProjects".into(), value).map(drop)
+            ops::project::settings_set(&host, &w, scope, key.into(), value).map(drop)
         });
         // Its result comes with the change of the settings; a failed write offers the project again.
         self.task = Some(cx.spawn(async move |this, cx| {

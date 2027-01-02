@@ -705,7 +705,7 @@ async fn check(
         None
     } else {
         kotlin_classpath(host, window, input.clone(), &cancel).await.unwrap_or_else(|e| {
-            tracing::info!("detekt runs without types: {}", e.message);
+            ide_core::warn_with_output!(e.message, "detekt runs without types");
             None
         })
     };
@@ -754,7 +754,7 @@ fn start(
     now: Now,
     cx: &mut App,
 ) -> Task<Result<Option<Summary>, String>> {
-    let project = match backend.host.project(&backend.window) {
+    let project = match crate::backend::project_here(&backend.host, &backend.window) {
         Ok(project) => project,
         Err(e) => return Task::ready(Err(e.message)),
     };
@@ -909,7 +909,10 @@ impl Workspace {
         };
         let (Some(rule), range) = (found.code, found.range) else { return };
         let backend = self.backend().clone();
-        let Ok(project) = backend.host.project(&backend.window) else { return };
+        let project = match crate::backend::project_here(&backend.host, &backend.window) {
+            Ok(project) => project,
+            Err(e) => return self.notify(Level::Info, crate::app::locale::text(&e.message).to_string(), cx),
+        };
         let settings = project.settings.read_effective(|s| s.languages.detekt.clone());
         let root = project.root.clone();
         let open = open_hashes(self.editors(), cx).get(&path).copied();

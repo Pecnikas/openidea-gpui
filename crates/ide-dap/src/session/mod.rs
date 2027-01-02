@@ -105,8 +105,11 @@ pub(crate) struct Session {
     /// (java-debug) that send `terminated` without `exited` when their program is signalled.
     pub stop_exit_code: AtomicI32,
     pub stop_signal: AtomicI32,
-    /// `systemProcessId` from the adapter's `process` event: the program being debugged.
+    /// `systemProcessId` from the adapter's `process` event: the program being debugged. 0 when it runs elsewhere
+    /// (`debuggee::program_named`).
     pub debuggee_pid: AtomicI64,
+    /// The process an `attach` request names.
+    pub attach_pid: std::sync::OnceLock<u32>,
     /// The JVM an app-launched (Kotlin) session started, or the local JVM an attach session
     /// found by its JDWP port. Separate from `debuggee_pid`, which decides how Stop signals the
     /// program and is 0 for Kotlin.
@@ -264,6 +267,7 @@ impl Session {
             stop_exit_code: AtomicI32::new(0),
             stop_signal: AtomicI32::new(0),
             debuggee_pid: AtomicI64::new(0),
+            attach_pid: std::sync::OnceLock::new(),
             jvm_pid: AtomicI64::new(0),
             jdwp_port: std::sync::OnceLock::new(),
             listen_relay: AtomicBool::new(false),
