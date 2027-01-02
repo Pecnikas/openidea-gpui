@@ -194,7 +194,7 @@ fn themes_of(snapshot: &PluginsSnapshot) -> Vec<theme::PluginTheme> {
     themes.filter_map(|c| Some(plugin_theme(&c.plugin_id, serde_json::from_value(c.decl.clone()).ok()?))).collect()
 }
 
-fn plugin_theme(plugin: &str, def: ThemeDef) -> theme::PluginTheme {
+pub(crate) fn plugin_theme(plugin: &str, def: ThemeDef) -> theme::PluginTheme {
     theme::PluginTheme {
         reference: theme_ref(plugin, &def.id),
         name: def.name,
@@ -1221,14 +1221,18 @@ impl PluginsPage {
     }
 }
 
-/// Selects theme `theme` of `plugin` and names it in the appearance setting, so the IDE takes its colours.
+/// Selects theme `theme` of `plugin` and names it in the appearance setting, so the IDE takes its colours. Without plugins
+/// it is an imported theme, which only the setting selects.
 pub fn use_theme(backend: &Backend, plugin: &str, theme: &str, cx: &mut App) {
-    let Some(plugins) = backend.plugins() else { return };
+    let plugins = backend.plugins();
     let (host, window) = (backend.host.clone(), backend.window.to_string());
     let (plugin, theme) = (plugin.to_owned(), theme.to_owned());
     let shown_in = backend.window.clone();
     let task = cx.background_spawn(async move {
-        let active = plugins.set_theme(Some((&plugin, &theme)))?;
+        let active = match plugins {
+            Some(plugins) => plugins.set_theme(Some((&plugin, &theme)))?,
+            None => None,
+        };
         let value = serde_json::to_string(&theme_ref(&plugin, &theme)).unwrap_or_default();
         let global = ide_workspace::SettingsScope::Global;
         // As the built-in theme picker: an explicit choice ends "Sync with OS", or the OS theme would win.

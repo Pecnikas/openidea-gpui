@@ -12,6 +12,7 @@ use gpui_kit::{
 use ide_core::settings::AppearanceSettings;
 use std::rc::Rc;
 
+pub mod imported;
 mod palette;
 mod syntax;
 
@@ -818,12 +819,13 @@ fn reapply(cx: &mut App) {
     }
 }
 
-/// The plugin theme in effect: the selected one, when the setting names it.
+/// The plugin or imported theme in effect: the one the setting names.
 fn plugin_theme(cx: &App) -> Option<PluginTheme> {
     let setting = cx.try_global::<Setting>()?;
     let system_dark = cx.window_appearance() == gpui_kit::WindowAppearance::Dark;
     let wanted = setting.chosen(system_dark);
-    cx.try_global::<SelectedPluginTheme>()?.0.clone().filter(|t| t.reference == wanted)
+    let selected = cx.try_global::<SelectedPluginTheme>().and_then(|t| t.0.clone());
+    selected.filter(|t| t.reference == wanted).or_else(|| imported::in_effect(wanted, cx))
 }
 
 /// The background image in effect: the user's, else the one of the plugin theme.
@@ -901,6 +903,7 @@ pub fn init(cx: &mut App) {
     COMPACT.set(setting.compact_mode);
     ZOOM.set(setting.zoom);
     set_ui_font(&setting, cx);
+    imported::follow(&setting, cx.window_appearance() == gpui_kit::WindowAppearance::Dark, cx);
     cx.set_global(setting);
     install(id, red_green, cx);
     Theme::update(cx, |theme| theme.cursor_blink = crate::ui::gfx::caret_policy(crate::ui::gfx::config()));
@@ -975,6 +978,7 @@ pub fn set_setting(setting: Setting, system_dark: bool, cx: &mut App) {
     COMPACT.set(setting.compact_mode);
     ZOOM.set(setting.zoom);
     set_ui_font(&setting, cx);
+    imported::follow(&setting, system_dark, cx);
     cx.set_global(setting);
     install(id, red_green, cx);
     for handle in cx.windows() {

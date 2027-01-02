@@ -4069,6 +4069,7 @@ fn a_turn_is_picked_from_the_outline(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_task_a_plugin_starts_waits_with_its_prompt_in_the_message_field(cx: &mut TestAppContext) {
+    ide_host::plugins::enable_for_tests();
     let mut a = agent_rig(cx, &[("README.md", b"# demo\n")], false);
     // The fixture asks for no permission to start tasks: a copy that does.
     let from = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../ide-plugin/tests/fixtures/misbehave");
