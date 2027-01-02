@@ -28,6 +28,10 @@ tracing.workspace = true
 url = "2"
 zip.workspace = true
 
+[features]
+# Lets the tests of other crates hide the JDKs of the machine.
+testing = []
+
 [dev-dependencies]
 ide-core = { workspace = true, features = ["testing"] }
 flate2.workspace = true

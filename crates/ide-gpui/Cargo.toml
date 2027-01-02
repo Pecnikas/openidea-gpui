@@ -107,6 +107,7 @@ ide-core = { workspace = true, features = ["testing"] }
 gpui-kit = { version = "=0.12.0", features = ["tree-sitter-languages", "test-support"] }
 ide-scaffold.workspace = true
 ide-gitlab = { workspace = true, features = ["mock"] }
+ide-sdk = { workspace = true, features = ["testing"] }
 ide-ssh = { workspace = true, features = ["testing"] }
 syn.workspace = true
 

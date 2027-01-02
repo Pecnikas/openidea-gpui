@@ -250,6 +250,11 @@ pub fn is_downloaded(home: &Path) -> bool {
 /// directories, the IDE's downloads), `JAVA_HOME` first, then the `java` on `PATH`; last the
 /// ones beside those two.
 fn scan() -> Vec<Jdk> {
+    #[cfg(feature = "testing")]
+    if SYSTEM_JDKS_HIDDEN.load(std::sync::atomic::Ordering::Relaxed) {
+        let downloaded: Vec<PathBuf> = EXTRA_ROOTS.lock().iter().flat_map(|root| jdk_homes(root)).collect();
+        return jdks_at(downloaded.into_iter().chain(ADDED.lock().iter().cloned()));
+    }
     let mut homes: Vec<PathBuf> = Vec::new();
     if let Some(h) = std::env::var_os("JAVA_HOME") {
         homes.push(PathBuf::from(h));
@@ -296,6 +301,22 @@ fn scan() -> Vec<Jdk> {
     homes.extend(vfox_jdk_homes(&|name| std::env::var_os(name), home.as_deref()));
     homes.extend(ADDED.lock().iter().cloned());
     homes.extend(beside);
+    jdks_at(homes)
+}
+
+#[cfg(feature = "testing")]
+static SYSTEM_JDKS_HIDDEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// From now on this process finds only the JDKs that the IDE downloaded or that were added by hand, as on a machine
+/// without others. A test cannot move the folders of the system away.
+#[cfg(feature = "testing")]
+pub fn hide_system_jdks() {
+    SYSTEM_JDKS_HIDDEN.store(true, std::sync::atomic::Ordering::Relaxed);
+    *JDKS.lock() = None;
+}
+
+/// The JDKs among `homes`, each once.
+fn jdks_at(homes: impl IntoIterator<Item = PathBuf>) -> Vec<Jdk> {
     let mut out: Vec<Jdk> = Vec::new();
     for h in homes {
         if let Some(jdk) = jdk_at(&h)

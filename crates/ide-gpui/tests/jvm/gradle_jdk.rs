@@ -1,4 +1,4 @@
-//! A Gradle project on a Mac without a system JDK: the app's JDK folder is scanned, a Gradle/Java mismatch offers
+//! A Gradle project on a machine without a JDK: the app's JDK folder is scanned, a Gradle/Java mismatch offers
 //! the JDK the project's Gradle runs on, and the gutter test run gets that JDK as JAVA_HOME.
 
 use crate::common;
@@ -40,27 +40,22 @@ fn gradle_project(project: &Path) {
     std::fs::write(project.join("gradlew.bat"), "@echo off\r\necho JAVA_HOME=%JAVA_HOME%\r\n").unwrap();
 }
 
-/// The tests are about a machine without a system JDK. On Windows the scan looks at `JAVA_HOME`, the `java` on
-/// `PATH` and the vendor folders below `ProgramFiles`, `ProgramW6432` and `LOCALAPPDATA`; the first scan of
-/// the process runs after this, so a runner's own JDKs are not seen. Elsewhere CI hides the folders.
+/// The tests are about a machine without a system JDK, whatever the one they run on has. Gradle runs on `JAVA_HOME`
+/// and on the `java` of `PATH` too.
 fn without_system_jdks() {
-    #[cfg(windows)]
-    {
-        static ONCE: std::sync::Once = std::sync::Once::new();
-        ONCE.call_once(|| {
-            let path = std::env::var_os("PATH").unwrap_or_default();
-            let kept = std::env::split_paths(&path).filter(|d| !d.join("java.exe").is_file());
-            let empty = std::env::temp_dir().join("no-system-jdks");
-            // SAFETY: the first thing each test does, and `call_once` holds the others until it is through.
-            unsafe {
-                std::env::remove_var("JAVA_HOME");
-                std::env::set_var("PATH", std::env::join_paths(kept).unwrap());
-                for var in ["ProgramFiles", "ProgramW6432", "LOCALAPPDATA"] {
-                    std::env::set_var(var, &empty);
-                }
-            }
-        });
-    }
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        ide_sdk::java::hide_system_jdks();
+        let java = format!("java{}", std::env::consts::EXE_SUFFIX);
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        // `/usr/bin` has the shell as well: only folders that are for a JDK go.
+        let kept = std::env::split_paths(&path).filter(|d| !d.join(&java).is_file() || d.join("sh").is_file());
+        // SAFETY: the first thing each test does, and `call_once` holds the others until it is through.
+        unsafe {
+            std::env::set_var("PATH", std::env::join_paths(kept).unwrap());
+            std::env::remove_var("JAVA_HOME");
+        }
+    });
 }
 
 fn balloons(rig: &Rig) -> Vec<(String, Vec<&'static str>)> {

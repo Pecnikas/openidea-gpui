@@ -6,9 +6,3 @@
 # The runner has no Swift toolchain.
 ide-gpui:debugger swift::debugging_a_product_and_tests_stops_at_their_breakpoints # no swift
 ide-gpui:debugger swift::the_swift_throw_breakpoint_stops_where_an_error_is_thrown # no swift
-
-# The runner's JDK (temurin-17) is not the one these tests provision.
-ide-gpui:jvm gradle_jdk::a_gutter_gradle_test_runs_on_the_jdk_gradle_supports # jdk
-ide-gpui:jvm gradle_jdk::a_missing_toolchain_jdk_is_offered_at_the_project_open_without_any_server_error # jdk
-ide-gpui:jvm gradle_jdk::a_toolchain_the_build_asks_for_is_offered_and_gradle_sees_the_app_jdks # jdk
-ide-gpui:jvm gradle_jdk::the_start_balloon_of_a_failed_gradle_sync_offers_the_toolchain_jdk # jdk
