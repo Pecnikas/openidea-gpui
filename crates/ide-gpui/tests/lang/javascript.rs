@@ -138,7 +138,7 @@ fn a_package_json_script_runs_from_its_line_as_the_detected_configuration(cx: &m
     if !has("npm") {
         return;
     }
-    let package = "{\n  \"name\": \"web\",\n  \"scripts\": {\n    \"hello\": \"node -e \\\"console.log('hi from ' + process.cwd().split('/').pop())\\\"\",\n    \"fail\": \"exit 3\"\n  }\n}\n";
+    let package = "{\n  \"name\": \"web\",\n  \"scripts\": {\n    \"hello\": \"node -e \\\"console.log('hi from ' + require('path').basename(process.cwd()))\\\"\",\n    \"fail\": \"exit 3\"\n  }\n}\n";
     let files: &[(&str, &[u8])] =
         &[("package.json", br#"{"name": "top", "private": true}"#), ("web/package.json", package.as_bytes())];
     let mut rig = rig_with(cx, files);
