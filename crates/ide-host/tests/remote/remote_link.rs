@@ -135,6 +135,21 @@ async fn commands_run_on_the_server_and_never_here() {
     assert!(rig.root.join("new.txt").is_file());
 }
 
+/// A window on Windows joins the paths of a Linux project with `\`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn commands_take_paths_joined_on_windows() {
+    let rig = Rig::new().await;
+    rig.open().await;
+    rig.link.spell_as_on_windows();
+    let joined = |name: &str| PathBuf::from(format!(r"{}\{name}", rig.root.display()));
+    assert_eq!(ops::fs::fs_read_text(&rig.here, "w7", joined("note.txt")).await.unwrap(), "remote text\n");
+    let kind = ops::fs::fs_entry_kind(&rig.here, joined("none")).await.unwrap_err().kind;
+    assert_eq!(kind, ErrorKind::NotFound);
+    let (here, new) = (rig.here.clone(), joined(r"sub\new.txt"));
+    std::thread::spawn(move || ops::fs::fs_create_file(&here, "w7", new).unwrap()).join().unwrap();
+    assert!(rig.root.join("sub/new.txt").is_file());
+}
+
 /// Cancel in the window ends what runs over there, whether it is asked through the host or as a command.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cancel_reaches_the_request_on_the_server() {
