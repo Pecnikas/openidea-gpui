@@ -911,7 +911,7 @@ impl Workspace {
         let backend = self.backend().clone();
         let project = match crate::backend::project_here(&backend.host, &backend.window) {
             Ok(project) => project,
-            Err(e) => return self.notify(Level::Info, e.message, cx),
+            Err(e) => return self.notify(Level::Info, crate::app::locale::text(&e.message).to_string(), cx),
         };
         let settings = project.settings.read_effective(|s| s.languages.detekt.clone());
         let root = project.root.clone();
