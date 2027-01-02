@@ -37,6 +37,10 @@ pub fn editor_grammars() -> impl Iterator<Item = EditorGrammar> {
                 &own.query.replace("(const\n  [\n   (_) @constant\n", "(const\n  [\n").replace(" @spell", ""),
                 own.first_wins,
             ),
+            "swift" => {
+                let query = format!("{}\n{}", own.query, include_str!("../../queries/swift/editor.scm"));
+                editor_query(&query, own.first_wins)
+            }
             _ => editor_query(own.query, own.first_wins),
         };
         let injections = match spec.name {

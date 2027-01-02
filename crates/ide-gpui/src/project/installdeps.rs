@@ -171,7 +171,14 @@ pub fn start(ws: &mut Workspace, path: Option<PathBuf>, cx: &mut Context<Workspa
     cx.spawn(async move |this, cx| {
         let config = match manifest {
             Manifest::Composer => Some(tool(&path, "composer", "install")),
-            Manifest::Pods => Some(tool(&path, "pod", "install")),
+            Manifest::Pods => {
+                let dir = path.parent().unwrap_or(&root).to_path_buf();
+                let pods = cx.background_spawn(async move {
+                    let bundler = ide_run::ios::bundled(&dir, &root, "cocoapods");
+                    ide_run::ios::pod_config(&dir, bundler, &ide_run::ios::PodCommand::Install)
+                });
+                Some(pods.await)
+            }
             Manifest::Node => {
                 let dir = path.parent().unwrap_or(&root).to_path_buf();
                 cx.background_spawn(async move {

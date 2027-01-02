@@ -1,0 +1,33 @@
+PODS:
+  - Core (1.1.0)
+  - Kit/UI (2.0.0):
+    - Core (>= 1.0)
+    - Net
+  - Local (0.1.0)
+  - Net (5.8.0):
+    - Core (~> 1.0)
+
+DEPENDENCIES:
+  - Kit/UI
+  - Local (from `../podsrc/Local`)
+  - Net (~> 5.8.0)
+
+SPEC REPOS:
+  https://example.com/specs.git:
+    - Core
+    - Kit
+    - Net
+
+EXTERNAL SOURCES:
+  Local:
+    :path: "../podsrc/Local"
+
+SPEC CHECKSUMS:
+  Core: 570da336ae4b6025e1543f0c3a0fab3371137384
+  Kit: 3e8cb592c2e4c001be0667c61cdf6ffcbf4e8a77
+  Local: b40705852f0163b59bdd6c2e3f5f259de536adc3
+  Net: 30cd712ff65d1c32d8ce0319c696bbf63cfa46a9
+
+PODFILE CHECKSUM: b069fa1d19d4b8733655dbc4fdeb1e402aa862a2
+
+COCOAPODS: 1.17.0

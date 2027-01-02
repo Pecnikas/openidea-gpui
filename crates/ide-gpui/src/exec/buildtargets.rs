@@ -1,5 +1,5 @@
 //! Run icons in build files: the binaries and examples of `Cargo.toml`, the commands of `pyproject.toml`, the tasks that a
-//! Gradle script declares, and dev, build and preview of a Vite configuration. Read from the text; nothing is run for it.
+//! Gradle script declares, the lanes of a `Fastfile`, and dev, build and preview of a Vite configuration. Read from the text; nothing is run for it.
 
 use crate::exec::targets::{Kind, Target};
 use ide_run::RunConfig;
@@ -15,6 +15,7 @@ enum File {
     Pyproject,
     Gradle,
     Vite,
+    Fastfile,
 }
 
 fn file_of(rel: &str) -> Option<File> {
@@ -22,6 +23,7 @@ fn file_of(rel: &str) -> Option<File> {
     Some(match name {
         "Cargo.toml" => File::Cargo,
         "pyproject.toml" => File::Pyproject,
+        "Fastfile" => File::Fastfile,
         _ if name.ends_with(".gradle") || name.ends_with(".gradle.kts") => File::Gradle,
         _ if name.starts_with("vite.config.") => File::Vite,
         _ => return None,
@@ -43,6 +45,7 @@ pub fn targets(rel: &str, text: &str) -> Vec<Target> {
         Some(File::Cargo) => cargo(text),
         Some(File::Pyproject) => scripts(text),
         Some(File::Gradle) => tasks(text),
+        Some(File::Fastfile) => crate::lang::native::fastlane::targets(text),
         Some(File::Vite) => {
             static CONFIG: LazyLock<Regex> = LazyLock::new(|| {
                 Regex::new(r"^\s*(?:export\s+default\b|module\.exports\s*=)").expect("a valid pattern")
@@ -154,6 +157,9 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
         file.ancestors().nth(Path::new(rel).components().count())?
     };
     let words = |words: &[&str]| words.iter().map(|word| (*word).to_owned()).collect::<Vec<_>>();
+    if target.path.first().is_some_and(|by| by == crate::lang::native::fastlane::BY) {
+        return crate::lang::native::fastlane::config(&target.name, file, project);
+    }
     let path: Vec<&str> = target.path.iter().map(String::as_str).collect();
     let (kind, command, args, cwd): (&str, String, Vec<String>, PathBuf) = match path[..] {
         ["cargo", ref args @ ..] => ("cargo", "cargo".into(), words(args), dir.into()),

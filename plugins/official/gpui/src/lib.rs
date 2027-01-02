@@ -359,6 +359,18 @@ fn keystrokes(keys: &str) -> String {
     keys.split_whitespace().map(stroke).collect::<Vec<_>>().join(" ")
 }
 
+/// Where `secondary` is which key.
+const SECONDARY: [(&str, &str); 2] = [("cmd", "macOS"), ("ctrl", "Linux and Windows")];
+
+/// Whether two keys in the spelling of [`keystrokes`] are one, and if only on some systems, on which.
+fn meet(a: &str, b: &str) -> Option<&'static str> {
+    if a == b {
+        return Some("");
+    }
+    let on = |keys: &str, key: &str| keystrokes(&keys.replace("secondary-", &format!("{key}-")));
+    SECONDARY.iter().find(|(key, _)| on(a, key) == on(b, key)).map(|(_, system)| *system)
+}
+
 /// The bindings of a file whose key is a string, those of its tests left out.
 fn bindings(text: &str) -> Vec<Binding> {
     let code = code(text);
@@ -429,7 +441,7 @@ fn conflicts(all: &[Binding]) -> Vec<(usize, usize)> {
     let beside = |a: &Binding, b: &Binding| a.block == b.block && a.context == b.context;
     let mut found = Vec::new();
     for (new, binding) in all.iter().enumerate().filter(|(_, b)| !b.conditional && !off(b)) {
-        let same = |b: &Binding| !b.conditional && beside(b, binding) && b.keys == binding.keys;
+        let same = |b: &Binding| !b.conditional && beside(b, binding) && meet(&b.keys, &binding.keys).is_some();
         let Some(old) = all[..new].iter().rposition(same) else { continue };
         let before = &all[old];
         if off(before) || before.action == binding.action {
@@ -455,10 +467,16 @@ impl DiagnosticsProvider for Actions {
             let place = Place { role: Role::Key, action: String::new(), at: new.at.clone() };
             let range = ranges(text, &[place])[0];
             let line = text[..old.at.start].matches('\n').count() + 1;
-            let keys = text[new.at.clone()].trim_matches('"').to_owned();
+            let written = |b: &Binding| text[b.at.clone()].trim_matches('"').to_owned();
+            let also = match meet(&old.keys, &new.keys) {
+                Some("") | None => String::new(),
+                Some(system) => format!(", {} on {system},", written(old)),
+            };
             let message = format!(
-                "{keys} is bound to {} in the same context on line {line}, which runs only when nothing handles {}",
-                old.action, new.action
+                "{}{also} is bound to {} in the same context on line {line}, which runs only when nothing handles {}",
+                written(new),
+                old.action,
+                new.action
             );
             Diagnostic::new(range, Severity::Warning, message).code("key-conflict")
         });
@@ -572,6 +590,26 @@ mod tests {
     }
 
     #[test]
+    fn the_secondary_key_is_another_one_on_each_system() {
+        let of = |first: &str, second: &str| {
+            let text = format!("fn f() {{ [KeyBinding::new(\"{first}\", A, ws), KeyBinding::new(\"{second}\", B, ws)] }}");
+            let doc = openidea_plugin::diagnostics::Document {
+                path: "/p/a.rs".into(),
+                language: "rust".into(),
+                text,
+                version: 1,
+            };
+            let found = Actions.diagnostics(&doc);
+            found.first().map(|d| d.message.split(" in the").next().unwrap().to_owned())
+        };
+        let some = |text: &str| Some(text.to_owned());
+        assert_eq!(of("ctrl-a", "secondary-a"), some("secondary-a, ctrl-a on Linux and Windows, is bound to A"));
+        assert_eq!(of("shift-secondary-a", "cmd-A"), some("cmd-A, shift-secondary-a on macOS, is bound to A"));
+        assert_eq!(of("secondary-k s", "secondary-k s"), some("secondary-k s is bound to A"));
+        assert_eq!(of("alt-a", "secondary-a"), None);
+    }
+
+    #[test]
     fn bindings_that_do_not_meet_are_no_conflict() {
         for text in [
             // Another context, the same action, a key taken away.
@@ -588,7 +626,7 @@ mod tests {
             "fn f() { [#[cfg(unix)] KeyBinding::new(\"a\", A, ws), KeyBinding::new(\"b\", A, ws), #[cfg(unix)] KeyBinding::new(\"a\", B, ws), KeyBinding::new(\"b\", B, ws)] }",
             "#[cfg(test)]\npub mod tests { fn f() { [KeyBinding::new(\"a\", A, ws), KeyBinding::new(\"a\", B, ws)] } }",
             // A key that is not written here, and keys that only look alike.
-            "fn f() { [KeyBinding::new(key, A, ws), KeyBinding::new(key, B, ws), KeyBinding::new(\"ctrl-a\", A, ws), KeyBinding::new(\"secondary-a\", B, ws)] }",
+            "fn f() { [KeyBinding::new(key, A, ws), KeyBinding::new(key, B, ws), KeyBinding::new(\"ctrl-a\", A, ws), KeyBinding::new(\"cmd-a\", B, ws)] }",
             "fn f() { KeyBinding::new(\"",
         ] {
             assert_eq!(clashes(text), [""; 0], "{text}");

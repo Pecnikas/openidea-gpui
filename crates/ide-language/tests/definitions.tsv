@@ -60,7 +60,7 @@ javascript	js mjs cjs	-	//	/* */	-	vtsls: vtsls --stdio; typescript-language-ser
 javascriptreact	jsx	-	//	/* */	JSXOpenTag JSXCloseTag JSXSelfClosingTag JSXFragmentTag	vtsls: vtsls --stdio; typescript-language-server: typescript-language-server --stdio; oxlint: oxlint --lsp; eslint: vscode-eslint-language-server --stdio; biome: biome lsp-proxy; tailwindcss-language-server: tailwindcss-language-server --stdio	js-debug: js-debug-adapter ${port} 127.0.0.1
 jinja	jinja jinja2 j2	-	-	{# #}	-	-	-
 jinja-html	html.jinja htm.jinja html.jinja2 htm.jinja2 html.j2 htm.j2 njk	-	-	{# #}	OpenTag CloseTag SelfClosingTag	vscode-html-language-server: vscode-html-language-server --stdio; tailwindcss-language-server: tailwindcss-language-server --stdio	-
-json	json geojson topojson webmanifest har avsc json.map uproject uplugin xcstrings arb	.prettierrc .watchmanconfig composer.lock .arcconfig	//	/* */	-	vscode-json-language-server: vscode-json-language-server --stdio; biome: biome lsp-proxy; phoxite: phoxite-lsp	-
+json	json geojson topojson webmanifest har avsc json.map uproject uplugin xcstrings xctestplan arb	.prettierrc .watchmanconfig composer.lock .arcconfig Package.resolved	//	/* */	-	vscode-json-language-server: vscode-json-language-server --stdio; biome: biome lsp-proxy; phoxite: phoxite-lsp	-
 jsonc	jsonc code-workspace code-snippets asmdef asmref	tsconfig.json jsconfig.json tsconfig.*.json jsconfig.*.json .eslintrc .eslintrc.json .jshintrc .babelrc .swcrc devcontainer.json .devcontainer.json launch.json tasks.json settings.json extensions.json keybindings.json tslint.json api-extractor.json typedoc.json deno.json biome.json turbo.json language-configuration.json bun.lock	//	/* */	-	vscode-json-language-server: vscode-json-language-server --stdio; biome: biome lsp-proxy	-
 jsonl	jsonl ndjson ldjson jsonlines geojsonl	-	-	-	-	-	-
 jsp	jsp jspx jspf jsph tag tagf tagx	-	-	<%-- --%>	-	openidea-jsp-lsp: openidea-jsp-lsp --stdio	-
@@ -83,6 +83,7 @@ objective-cpp	mm	-	//	/* */	-	sourcekit-lsp: sourcekit-lsp; clangd: clangd --bac
 ocaml	ml mll mly	-	-	(* *)	-	ocamllsp: ocamllsp	ocamlearlybird: ocamlearlybird debug
 ocaml.interface	mli	-	-	(* *)	-	ocamllsp: ocamllsp	-
 odin	odin	-	//	/* */	-	ols: ols	codelldb: codelldb --port ${port}
+pbxproj	pbxproj	-	//	/* */	-	-	-
 perl	pl pm pod psgi cgi t	cpanfile Makefile.PL Build.PL	#	-	-	perlnavigator: perlnavigator --stdio	-
 php	php phtml php3 php4 php5 phps phpt	-	//	/* */	-	intelephense: intelephense --stdio; phpantom: phpantom_lsp; phpactor: phpactor language-server; phoxite: phoxite-lsp; devsense-php-ls: devsense-php-ls; laravel-lsp: laravel-lsp	php-debug: php-debug-adapter
 plaintext	txt text	LICENSE LICENCE COPYING AUTHORS NOTICE README CHANGELOG CONTRIBUTORS requirements.txt	-	-	-	-	-
@@ -94,7 +95,7 @@ python	py pyi pyw	SConstruct SConscript	#	-	-	basedpyright: basedpyright-langser
 r	r rprofile	.Rprofile	#	-	-	r-languageserver: R --no-echo -e languageserver::run()	-
 razor	cshtml razor	-	-	@* *@	OpenTag CloseTag SelfClosingTag	roslyn-language-server: roslyn-language-server --stdio --autoLoadProjects --telemetryLevel off --sourceGeneratorExecutionPreference Balanced; tailwindcss-language-server: tailwindcss-language-server --stdio	netcoredbg: netcoredbg --interpreter=vscode
 restructuredtext	rst	-	..	-	-	-	-
-ruby	rb rake gemspec ru rbi jbuilder podspec	Gemfile Rakefile Podfile Vagrantfile Brewfile Guardfile Fastfile Appfile Capfile Dangerfile Steepfile .irbrc .pryrc	#	=begin =end	-	ruby-lsp: ruby-lsp; solargraph: solargraph stdio	rdbg: rdbg -O --port ${port} -c
+ruby	rb rake gemspec ru rbi jbuilder podspec	Gemfile Rakefile Podfile Vagrantfile Brewfile Guardfile Fastfile Appfile Matchfile Gymfile Scanfile Deliverfile Snapfile Pluginfile Precheckfile Trainerfile Screengrabfile Supplyfile Capfile Dangerfile Steepfile .irbrc .pryrc	#	=begin =end	-	ruby-lsp: ruby-lsp; solargraph: solargraph stdio	rdbg: rdbg -O --port ${port} -c
 rust	rs	-	//	/* */	TypeArgList TypeParamList	rust-analyzer: rust-analyzer	codelldb: codelldb --port ${port}
 sass	sass	-	//	/* */	-	some-sass-language-server: some-sass-language-server --stdio	-
 scala	scala sc sbt mill	-	//	/* */	-	metals: metals	-
@@ -129,6 +130,6 @@ uxml	uxml	-	-	<!-- -->	-	-	-
 vue	vue	-	-	<!-- -->	OpenTag CloseTag SelfClosingTag	vue-language-server: vue-language-server --stdio; vtsls: vtsls --stdio; oxlint: oxlint --lsp; eslint: vscode-eslint-language-server --stdio; tailwindcss-language-server: tailwindcss-language-server --stdio	js-debug: js-debug-adapter ${port} 127.0.0.1
 wgsl	wgsl wesl	-	//	/* */	-	wgsl-analyzer: wgsl-analyzer	-
 xcconfig	xcconfig	-	//	-	-	-	-
-xml	xml xsd xsl xslt svg plist entitlements xcprivacy csproj fsproj vbproj esproj sqlproj vcxproj dcproj shproj proj slnx props targets nuspec xaml resx wsdl fxml iml jnlp rss atom xliff xlf storyboard xib tld pom	NuGet.Config Directory.Build.targets web.config app.config	-	<!-- -->	OpenTag CloseTag SelfClosingTag	lemminx: lemminx	-
+xml	xml xsd xsl xslt svg plist entitlements xcprivacy csproj fsproj vbproj esproj sqlproj vcxproj dcproj shproj proj slnx props targets nuspec xaml resx wsdl fxml iml jnlp rss atom xliff xlf storyboard xib stringsdict xcscheme xcworkspacedata tld pom	NuGet.Config Directory.Build.targets web.config app.config	-	<!-- -->	OpenTag CloseTag SelfClosingTag	lemminx: lemminx	-
 yaml	yaml yml	.clang-format .clang-tidy .clangd .gemrc pnpm-lock.yaml pubspec.lock CITATION.cff	#	-	-	yaml-language-server: yaml-language-server --stdio	-
 zig	zig zon	-	//	-	-	zls: zls	codelldb: codelldb --port ${port}

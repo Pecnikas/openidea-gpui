@@ -21,6 +21,16 @@ fn project_source_item(root: &Path, mut item: HierarchyItem) -> HierarchyItem {
     item
 }
 
+/// Hands the Go code of a template to gopls. Of a place that has none in the generated code, as `package`, its answer
+/// marks words that have nothing to do with it.
+const TEMPL: &str = "templ";
+
+fn keep_the_same_word(text: &DocText, pos: Pos, found: &mut Vec<Highlight>) {
+    let written = |range: Range| text.as_str().get(text.byte_offset(range.start)..text.byte_offset(range.end));
+    let word = text.word_range_at(pos).and_then(written);
+    found.retain(|h| word.is_some() && written(h.range) == word);
+}
+
 /// Preparing a call / type hierarchy found no symbol at the position: the UI
 /// then retries at the enclosing declaration.
 fn no_hierarchy_target() -> IdeError {
@@ -45,14 +55,18 @@ impl LspManager {
             match r {
                 Ok(Some(hs)) if !hs.is_empty() => {
                     let conv = self.conv(t.enc());
-                    return Ok(hs
+                    let mut found: Vec<Highlight> = hs
                         .into_iter()
                         .filter_map(|h| {
                             let mut h = convert::highlight(&conv, &snap.path, h);
                             h.range = self.clip_injected_range(doc, h.range)?;
                             Some(h)
                         })
-                        .collect());
+                        .collect();
+                    if t.server.name == TEMPL {
+                        keep_the_same_word(&snap.text, pos, &mut found);
+                    }
+                    return Ok(found);
                 }
                 Ok(_) => out.value = Some(Vec::new()),
                 Err(e) => out.fail(e),
@@ -328,5 +342,25 @@ impl LspManager {
             .map_err(|e| IdeError::internal(e.to_string()))?;
         }
         Ok(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_word_at_the_caret_is_marked_in_a_template() {
+        let text = DocText::new("package views\n\ntempl Row(name string) {\n\t<b>{ name }</b>\n}\n");
+        let mark = |line, from, to| Highlight {
+            range: Range { start: Pos::new(line, from), end: Pos::new(line, to) },
+            kind: HighlightKind::Text,
+        };
+        let kept = |pos, mut found: Vec<Highlight>| {
+            keep_the_same_word(&text, pos, &mut found);
+            found.iter().map(|h| h.range.start.line).collect::<Vec<_>>()
+        };
+        assert_eq!(kept(Pos::new(0, 2), vec![mark(2, 10, 14), mark(3, 6, 10)]), [0; 0]);
+        assert_eq!(kept(Pos::new(2, 11), vec![mark(2, 10, 14), mark(3, 6, 10)]), [2, 3]);
     }
 }

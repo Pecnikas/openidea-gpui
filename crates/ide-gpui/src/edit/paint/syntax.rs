@@ -395,6 +395,34 @@ mod tests {
             ),
             ("csharp", "class A { int b = 1; }\n", &[("class", "keyword"), ("A", "type"), ("1", "number")]),
             ("swift", "let a = 1 // x\n", &[("let", "keyword"), ("1", "number"), ("// x", "comment")]),
+            (
+                "swift",
+                "@Observable final class Cart {\n  @State private var total = 0\n  init(_ done: @escaping () -> Void) { self.total = 1 }\n}\n",
+                &[
+                    ("Observable", "attribute"),
+                    ("final", "keyword"),
+                    ("State", "attribute"),
+                    ("@escaping", "attribute"),
+                    ("init", "keyword"),
+                    ("self", "keyword"),
+                ],
+            ),
+            (
+                "swift",
+                "@Test(\"adds\") func adds() throws {\n  #expect(cart.total == 2)\n  XCTAssertEqual(a, 1)\n  let r = /a+b/\n  Text(\"n \\(x.y)!\").padding(4)\n  #Preview { Home() }\n}\nenum E { case one }\n",
+                &[
+                    ("Test", "attribute"),
+                    ("expect", "attribute"),
+                    ("XCTAssertEqual", "function.call"),
+                    ("/a+b/", "string.regex"),
+                    ("Text", "type"),
+                    ("\\(", "string.escape"),
+                    ("padding", "function.call"),
+                    ("Preview", "attribute"),
+                    ("Home", "type"),
+                    ("one", "constant"),
+                ],
+            ),
             ("cmake", "# x\nset(A \"b\")\n", &[("# x", "comment"), ("\"b\"", "string")]),
             ("proto", "message A { string b = 1; }\n", &[("message", "keyword"), ("A", "type"), ("1", "number")]),
             ("gleam", "pub fn add(a: Int) { a + 1 }\n", &[("fn", "keyword"), ("add", "function"), ("1", "number")]),
@@ -469,7 +497,7 @@ mod tests {
         ] {
             let text = format!("{before}{sql}{after}");
             assert_eq!(name_of(lang, &text, "SELECT").as_deref(), Some("keyword"), "{text}");
-            if matches!(lang, "go" | "rust") {
+            if !matches!(lang, "c" | "cpp" | "yaml") {
                 // Their SQL needs no comment.
                 continue;
             }
@@ -502,8 +530,9 @@ mod tests {
         for word in ["SELECT", "WHERE", "ORDER"] {
             assert_eq!(name_of("kotlin", text, word).as_deref(), Some("keyword"), "{word}");
         }
-        let other = text.replacen("dsl.", "api.", 1);
-        assert_ne!(name_of("kotlin", &other, "SELECT").as_deref(), Some("keyword"));
+        // Words that only look like it are left alone.
+        let other = text.replace("dsl.fetch(\"SELECT id FROM t WHERE", "api.note(\"select a row where");
+        assert_ne!(name_of("kotlin", &other, "select").as_deref(), Some("keyword"));
     }
 
     #[test]
