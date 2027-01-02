@@ -1146,12 +1146,11 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
             o.title() == Some("New Diesel Migration") && o.body().unwrap().contains("/mnt/there/sql")
         })
     });
-    let name = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).unwrap();
-    rig.cx.update(|window, cx| name.update(cx, |name, cx| name.set_value("add_users", window, cx)));
+    rig.cx.simulate_input("add_users");
     rig.until_clocked("the check of the name", |cx| {
         overlay.read_with(cx, |o, cx| o.verdict(cx).is_some_and(|(_, allowed)| allowed))
     });
-    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Create", window, cx)));
+    rig.cx.simulate_keystrokes("enter");
     rig.until("the migration", |cx| {
         let view = ws.read_with(cx, |w, cx| w.active_editor(cx));
         view.is_some_and(|v| {
