@@ -1,16 +1,16 @@
 //! Django: the `path()`, `re_path()` and `url()` entries of each `urlpatterns`, under the prefixes of the `include()`s
 //! that lead to it from a `ROOT_URLCONF`. A view gets a request of any method, so the method is `ANY`.
 
-use crate::ops::routes::python::{File, Modules, Span, is_name, join_module, normalized};
-use crate::ops::routes::source::is_word;
-use crate::ops::routes::{Endpoint, found};
+use crate::python::{File, Modules, Span, is_name, join_module, normalized};
+use crate::source::is_word;
+use crate::{Endpoint, found};
 use ide_language::django::{UrlArgument, UrlArguments};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 const PATTERNS: &str = "urlpatterns";
 
 /// The paths a URLconf gives by name (`path(API_PREFIX, …)`): the scan may not return the module that has it.
-pub(in crate::ops::routes) fn named_paths(file: &File) -> Vec<Span> {
+pub(crate) fn named_paths(file: &File) -> Vec<Span> {
     if !file.src.code.contains(PATTERNS) {
         return Vec::new();
     }
@@ -82,11 +82,11 @@ struct Reader<'m, 'f, 'a> {
     computed: bool,
 }
 
-pub(in crate::ops::routes) fn endpoints(modules: &Modules) -> Vec<Endpoint> {
+pub(crate) fn endpoints(modules: &Modules) -> Vec<Endpoint> {
     read(modules).0
 }
 
-pub(in crate::ops::routes) fn url_names(modules: &Modules) -> UrlNames {
+pub(crate) fn url_names(modules: &Modules) -> UrlNames {
     let mut names = read(modules).1;
     let mut seen = HashSet::new();
     names.names.retain(|n| seen.insert(n.clone()));
@@ -182,8 +182,7 @@ impl Reader<'_, '_, '_> {
     /// The URLs of a router of Django REST Framework, when `text` is `router.urls`.
     fn router(&mut self, file: usize, text: &str, base: &Base) -> bool {
         let name = text.strip_suffix(".urls").filter(|n| is_name(n, true));
-        let found =
-            name.and_then(|name| crate::ops::routes::drf::routes(self.modules, file, name, base.url.as_deref()));
+        let found = name.and_then(|name| crate::drf::routes(self.modules, file, name, base.url.as_deref()));
         let Some(found) = found else { return false };
         self.routes.extend(found);
         // The names of its URLs are not read.
@@ -566,7 +565,7 @@ fn regex_arguments(regex: &str) -> Option<Vec<UrlArgument>> {
 }
 
 /// `span` without the spaces and line continuations around it.
-pub(in crate::ops::routes) fn trim(file: &File, mut span: Span) -> Span {
+pub(crate) fn trim(file: &File, mut span: Span) -> Span {
     let b = file.src.bytes();
     let blank = |c: u8| c.is_ascii_whitespace() || c == b'\\';
     while span.start < span.end && blank(b[span.start]) {
@@ -579,7 +578,7 @@ pub(in crate::ops::routes) fn trim(file: &File, mut span: Span) -> Span {
 }
 
 /// The name a call starts with, and where its arguments open.
-pub(in crate::ops::routes) fn callee<'s>(file: &'s File, span: Span) -> Option<(&'s str, usize)> {
+pub(crate) fn callee<'s>(file: &'s File, span: Span) -> Option<(&'s str, usize)> {
     let at = trim(file, span).start;
     let name = file.src.word(at, true);
     let open = file.src.skip_space(at + name.len());
@@ -706,7 +705,7 @@ fn view_of(file: &File, span: Span) -> (String, String) {
 
 /// A path the regular expression matches, its groups as `{name}` (`{var}` without one); `None` when it has no single
 /// form (`a|b`, `[0-9]+` outside a group).
-pub(in crate::ops::routes) fn regex_path(regex: &str) -> Option<String> {
+pub(crate) fn regex_path(regex: &str) -> Option<String> {
     let chars: Vec<char> = regex.chars().collect();
     let mut out = String::new();
     let mut i = 0;
@@ -797,17 +796,14 @@ mod tests {
     fn routes(files: &[(&str, &str)]) -> Vec<String> {
         let sources: Vec<_> = files
             .iter()
-            .map(|(p, t)| crate::ops::routes::RouteSource {
-                path: Path::new("/p").join(p).into(),
-                text: (*t).to_owned(),
-            })
+            .map(|(p, t)| crate::RouteSource { path: Path::new("/p").join(p).into(), text: (*t).to_owned() })
             .collect();
         let route = |e: super::Endpoint| {
             assert_eq!((e.framework.as_str(), e.method.as_str()), ("Django", "ANY"));
             let file = e.path.0.strip_prefix("/p").unwrap().to_string_lossy().replace('\\', "/");
             format!("{} {} {file}:{}", e.url, e.target(), e.line + 1)
         };
-        crate::ops::routes::python::endpoints(&sources).into_iter().map(route).collect()
+        crate::python::endpoints(&sources).into_iter().map(route).collect()
     }
 
     fn urls(files: &[(&str, &str)]) -> Vec<String> {
@@ -824,11 +820,9 @@ mod tests {
 
     /// `name url file:line:col` of each URL name, and the namespaces with names not read.
     fn names(files: &[(&str, &str)]) -> (Vec<String>, Vec<String>) {
-        let source = |(p, t): &(&str, &str)| crate::ops::routes::RouteSource {
-            path: Path::new("/p").join(p).into(),
-            text: (*t).to_owned(),
-        };
-        let found = crate::ops::routes::python::url_names(&files.iter().map(source).collect::<Vec<_>>());
+        let source =
+            |(p, t): &(&str, &str)| crate::RouteSource { path: Path::new("/p").join(p).into(), text: (*t).to_owned() };
+        let found = crate::python::url_names(&files.iter().map(source).collect::<Vec<_>>());
         let name = |n: super::UrlName| {
             let file = n.path.strip_prefix("/p").unwrap().to_string_lossy().replace('\\', "/");
             format!("{} {} {file}:{}:{}", n.name, n.url.unwrap_or_default(), n.line + 1, n.col)
@@ -870,11 +864,11 @@ urlpatterns = [
             let conf = format!("from django.urls import *\nurlpatterns = [{entries}]\n");
             let files =
                 [SETTINGS, ("config/urls.py", &conf), ("shop/urls.py", "urlpatterns = [path('<slug>', v, name='s')]")];
-            let source = |(p, t): &(&str, &str)| crate::ops::routes::RouteSource {
+            let source = |(p, t): &(&str, &str)| crate::RouteSource {
                 path: Path::new("/p").join(p).into(),
                 text: (*t).to_owned(),
             };
-            let found = crate::ops::routes::python::url_names(&files.iter().map(source).collect::<Vec<_>>());
+            let found = crate::python::url_names(&files.iter().map(source).collect::<Vec<_>>());
             let of = found.names.into_iter().next().unwrap().arguments?;
             let show = |a: ide_language::django::UrlArgument| {
                 let optional = if a.optional { "?" } else { "" };

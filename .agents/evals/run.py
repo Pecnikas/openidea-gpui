@@ -47,7 +47,8 @@ def copy_files(commit, paths, folder):
         archive = subprocess.run(["git", "-c", "core.autocrlf=false", "archive", commit, *present], cwd=REPO, check=True,
                                  capture_output=True)
         with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as files:
-            files.extractall(folder, filter="tar")
+            # Not the filter "tar": with it Python makes folders on Windows that the sandbox of Codex cannot open.
+            files.extractall(folder, filter="data")
 
 
 def prepare(task, arm, work, harness):
@@ -103,6 +104,9 @@ def codex(prompt, arm, options, folder, harness):
         for plugin in PLUGINS:
             command += ["-c", f'plugins."{plugin}@openidea".enabled={str(plugin in ARMS[arm]).lower()}']
     else:
+        # Plugins, apps and memories come with the account too, not only with the file.
+        for feature in ("plugins", "apps", "memories"):
+            command += ["--disable", feature]
         command += ["--ignore-user-config", "-c", f"projects={{{json.dumps(str(folder))}={{trust_level=\"trusted\"}}}}"]
     for setting in options.config:
         command += ["-c", setting]

@@ -56,6 +56,13 @@ fn blanks(text: &str, at: usize) -> usize {
     at + text[at..].len() - text[at..].trim_start().len()
 }
 
+/// White space by the XML specification. Unicode has more of it, which is text here: a no-break space.
+const BLANKS: [char; 4] = [' ', '\t', '\r', '\n'];
+
+fn is_blank(text: &str) -> bool {
+    text.trim_matches(BLANKS).is_empty()
+}
+
 /// Reads on after every mistake; `problems` gets those of the parts themselves.
 fn scan(text: &str, problems: &mut Vec<Problem>) -> Vec<Part> {
     let mut out = Vec::new();
@@ -356,9 +363,10 @@ pub fn check(text: &str) -> Vec<Problem> {
                 }
             }
             Node::Text if open.is_empty() => {
-                let body = text[part.span.clone()].trim();
+                let before = text[part.span.clone()].trim_start_matches(BLANKS);
+                let body = before.trim_end_matches(BLANKS);
                 if !body.is_empty() && body != "<" {
-                    let start = blanks(text, part.span.start);
+                    let start = part.span.end - before.len();
                     problems.push(Problem::error(
                         start..start + body.len(),
                         "Text is not allowed outside the root element.",
@@ -700,12 +708,16 @@ pub fn format(text: &str, indent: &str) -> Option<String> {
                 }
             }
             Node::Close { .. } => {
-                open.pop();
+                // With nothing but text in it, blanks are its value.
+                if let Some(o) = open.pop()
+                    && i == o + 2
+                    && matches!(parts[o + 1].node, Node::Text)
+                {
+                    mixed[o] = true;
+                }
             }
             Node::CData => open.last().into_iter().for_each(|o| mixed[*o] = true),
-            Node::Text if !text[part.span.clone()].trim().is_empty() => {
-                open.last().into_iter().for_each(|o| mixed[*o] = true)
-            }
+            Node::Text if !is_blank(&text[part.span.clone()]) => open.last().into_iter().for_each(|o| mixed[*o] = true),
             _ => {}
         }
     }
