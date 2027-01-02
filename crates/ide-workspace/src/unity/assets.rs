@@ -1,7 +1,8 @@
 //! Filesystem operations for assets under a Unity project's Assets directory.
 //! Metadata moves with the asset; duplication gets new GUIDs before publication.
 
-use crate::{file_moves::FileMove, file_ops::execute_moves};
+use crate::files::file_moves::FileMove;
+use crate::files::file_ops::execute_moves;
 use ide_core::{IdeError, IdeResult, error::ErrorKind};
 use std::{
     collections::HashMap,
@@ -10,7 +11,7 @@ use std::{
 };
 
 mod duplicate;
-mod workspace_edit;
+pub(crate) mod workspace_edit;
 pub(crate) use workspace_edit::{expand_workspace_edit, validate_workspace_edit_paths};
 #[cfg(test)]
 mod tests;
@@ -26,7 +27,8 @@ pub fn project_root(path: &Path) -> Option<PathBuf> {
     path.ancestors().find_map(|p| {
         (p.file_name().is_some_and(|n| if cfg!(windows) { n.eq_ignore_ascii_case("Assets") } else { n == "Assets" })
             && p.parent().is_some_and(super::is_project))
-        .then(|| p.parent().unwrap().to_path_buf())
+        .then(|| p.parent().map(Path::to_path_buf))
+        .flatten()
     })
 }
 
@@ -185,7 +187,7 @@ fn delete_with(path: &Path, remove: &dyn Fn(&Path) -> IdeResult<()>) -> IdeResul
     fs::create_dir(&payload)?;
     let moves: Vec<_> = paths
         .iter()
-        .map(|p| FileMove { from: p.clone().into(), to: payload.join(p.file_name().unwrap()).into() })
+        .map(|p| FileMove { from: p.clone().into(), to: payload.join(p.file_name().unwrap_or_default()).into() })
         .collect();
     // Recycle-bin restore returns the group to staging. Keep its destinations
     // with it so originals can also be recovered without the IDE's history.

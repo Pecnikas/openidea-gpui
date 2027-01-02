@@ -2,7 +2,7 @@
 //! SvnExternalTest, SvnExternalCommitNoticedTest, SvnCommitTest, SvnAddTest,
 //! SvnDeleteTest and SvnIgnoreTest (scenarios only). An external or an inner
 //! checkout is a working copy of its own here; whether the host finds it as a
-//! root is checked in crates/ide-host/tests/ij_svn_roots.rs. Skipped without
+//! root is checked in crates/ide-host/tests/vcs/ij_svn_roots.rs. Skipped without
 //! `svn` locally; required in CI.
 
 mod common;

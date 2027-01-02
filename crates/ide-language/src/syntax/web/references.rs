@@ -12,7 +12,6 @@ use crate::syntax::lines::{LineIndex, byte_at};
 use crate::syntax::{Grammar, parse};
 use ide_core::{Pos, Range, SymbolKind};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use tree_sitter::{Node, Tree};
 
 /// Index symbol kinds of web definitions; names carry the CSS sigil. None is type-like:
@@ -21,7 +20,7 @@ pub const CSS_CLASS: SymbolKind = SymbolKind::Property;
 pub const CSS_ID: SymbolKind = SymbolKind::Field;
 pub const CSS_VARIABLE: SymbolKind = SymbolKind::Variable;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WebReferenceKind {
     /// A class in a `class` / `className` attribute: `.name` selectors.
@@ -34,7 +33,7 @@ pub enum WebReferenceKind {
     CssVariable,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WebReference {
     pub kind: WebReferenceKind,
@@ -154,7 +153,7 @@ const MAX_VALUE_CHARS: usize = 120;
 /// The whitespace-separated token of `value` (starting at byte `base`) around byte `at`.
 fn token_at(value: &str, base: usize, at: usize) -> Option<(usize, &str)> {
     let rel = at.checked_sub(base)?;
-    let start = value[..rel.min(value.len())].rfind(char::is_whitespace).map_or(0, |i| i + 1);
+    let start = value[..rel.min(value.len())].trim_end_matches(|c: char| !c.is_whitespace()).len();
     let end = value[rel.min(value.len())..].find(char::is_whitespace).map_or(value.len(), |i| rel + i);
     (start < end).then(|| (base + start, &value[start..end]))
 }
@@ -264,7 +263,7 @@ pub(crate) fn anchors(tree: &Tree, text: &str, name: &str) -> Vec<Range> {
 }
 
 /// A path written in a document: an HTML URL attribute, a CSS `url()` / `@import`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileReference {
     pub range: Range,
@@ -383,4 +382,16 @@ pub(crate) fn file_references(g: &Grammar, css: Option<&Grammar>, tree: &Tree, t
     }
     spans.sort_unstable();
     spans.into_iter().map(|(s, e)| FileReference { range: idx.range(s, e), value: text[s..e].to_owned() }).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::token_at;
+
+    #[test]
+    fn a_token_starts_after_any_blank() {
+        let value = "card\u{3000}wide\u{a0}new";
+        assert_eq!(token_at(value, 10, 10 + value.len()), Some((10 + value.len() - 3, "new")));
+        assert_eq!(token_at(value, 10, 18), Some((17, "wide")));
+    }
 }

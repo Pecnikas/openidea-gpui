@@ -2,7 +2,6 @@
 use super::{CallError, GuestError, Invocation, MAX_VIEW_ITEMS, Runtime, StoreData, event_to_wit_view, wit_types};
 use crate::{FileDiff, ViewButton, ViewEvent, ViewTreeItem};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,7 +28,7 @@ mod bindings {
     });
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "value")]
 pub enum ReviewRequest {
     Open,
@@ -44,14 +43,14 @@ pub enum ReviewRequest {
     Close,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewTarget {
     pub row_key: String,
     pub comparison_key: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "value")]
 pub enum ReviewReply {
     Mounted(String),
@@ -68,13 +67,12 @@ pub enum ReviewReply {
         diff: FileDiff,
         path: String,
         review: crate::DiffReview,
-        #[specta(optional)]
         at: Option<crate::DiffPosition>,
     },
     Done,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewModel {
     pub rows: Vec<ReviewRow>,
@@ -83,13 +81,13 @@ pub struct ReviewModel {
     pub status: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReviewRow {
     pub item: ViewTreeItem,
     pub file: Option<ReviewFile>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewFile {
     pub name: String,
@@ -97,7 +95,7 @@ pub struct ReviewFile {
     pub status: ReviewStatus,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReviewStatus {
     Added,
@@ -321,7 +319,7 @@ impl Runtime {
                 .call(inv, self.limits.timeout, |e, store| {
                     let ctx = store.data_mut().new_invocation()?;
                     let result =
-                        e.review.as_ref().unwrap().call_open(&mut *store, view, Resource::new_borrow(ctx.rep()));
+                        super::exported(&e.review)?.call_open(&mut *store, view, Resource::new_borrow(ctx.rep()));
                     store.data_mut().drop_invocation(ctx);
                     result
                 })?
@@ -355,7 +353,7 @@ impl Runtime {
                 let model = self
                     .call(inv, self.limits.timeout, |e, store| {
                         let ctx = store.data_mut().new_invocation()?;
-                        let result = e.review.as_ref().unwrap().review_view().call_render(
+                        let result = super::exported(&e.review)?.review_view().call_render(
                             &mut *store,
                             resource,
                             Resource::new_borrow(ctx.rep()),
@@ -365,7 +363,7 @@ impl Runtime {
                     })?
                     .map_err(|err| CallError::Guest(err.into()))?;
                 let model = ReviewModel::try_from(model)?;
-                let mount = self.reviews.get_mut(id).unwrap();
+                let mount = self.reviews.get_mut(id).ok_or(CallError::Guest(GuestError::Stale))?;
                 mount.rows = model
                     .rows
                     .iter()
@@ -378,7 +376,7 @@ impl Runtime {
                 let reply = self
                     .call(inv, self.limits.timeout, |e, store| {
                         let ctx = store.data_mut().new_invocation()?;
-                        let result = e.review.as_ref().unwrap().review_view().call_read_preview(
+                        let result = super::exported(&e.review)?.review_view().call_read_preview(
                             &mut *store,
                             resource,
                             &wit::Target {
@@ -415,7 +413,7 @@ impl Runtime {
                     store.data_mut().interactive = true;
                     store.data_mut().user_invoked = true;
                     store.data_mut().review_activation = activation;
-                    let result = e.review.as_ref().unwrap().review_view().call_handle(
+                    let result = super::exported(&e.review)?.review_view().call_handle(
                         &mut *store,
                         resource,
                         &event,

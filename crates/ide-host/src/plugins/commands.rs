@@ -232,7 +232,7 @@ pub async fn plugin_post_events(
 }
 
 /// Kinds of workbench events plugins want (re-fetch on `subscriptionsChanged`).
-#[command(trust = trusted, desktop_body = async)]
+#[command(trust = trusted)]
 pub async fn plugin_event_kinds(plugins: &Arc<PluginHost>) -> Vec<EventKind> {
     plugins.event_kinds().into_iter().collect()
 }
@@ -593,7 +593,7 @@ pub async fn plugin_debug_attach_target(
 }
 
 /// Bounded slice of a log file tailed for a plugin run console tab.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginLogTailChunk {
     pub content: String,

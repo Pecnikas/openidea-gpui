@@ -1,8 +1,8 @@
 //! The plugin host: assembles the extension
 //! registry (`ide-extension`), the grant ledger and the Wasm runtime
 //! (`ide-plugin`). It runs where the project is — in the desktop app for local
-//! projects, in `openidea-server` for remote ones; the desktop shell only adapts
-//! it to Tauri commands.
+//! projects, in `openidea-server` for remote ones; the desktop app calls
+//! it directly.
 //!
 //! Lifecycle of a package: its manifest is parsed and every declaration
 //! validated by its extension point (no side effects); the grant ledger decides
@@ -16,77 +16,46 @@
 //! projects) and folders linked with `openidea-plugin link` (`links.json`).
 
 mod api;
-mod auth;
-mod build_graph;
+mod appearance;
 pub mod commands;
-pub mod commit;
-mod console_rules;
-mod database;
 mod dependencies;
-pub mod devices;
-pub(crate) mod diagnostics;
-mod diff_review;
-pub mod docs;
-mod editor_context;
-mod endpoints;
-mod event_paths;
-mod event_wake;
+mod editor;
+mod events;
 mod execution;
-mod external_watch;
-mod files_changed;
-mod git_actions;
-mod hover;
-mod http_secrets;
-mod http_stream;
-mod icon_extensions;
-mod icon_patterns;
-mod icon_settings;
-mod icons;
-pub mod index_ops;
-pub(crate) mod injections;
-mod inlay_hints;
-mod install;
-mod install_set;
-pub mod intellij;
-mod ipc;
-mod java_agents;
-pub mod language_features;
-mod linked_watch;
-mod market;
 mod mcp;
-pub mod navigation;
-mod net_requests;
-mod network_inbox;
-mod pending_updates;
+mod net;
+mod packages;
 mod plugin_apis;
 mod points;
-mod problems_changed;
 mod programs;
-mod project_generators;
-mod project_structure;
-mod project_view;
-mod providers;
+mod project;
 pub mod remote;
 pub mod remote_host;
 mod report;
-mod run_detectors;
-pub mod run_targets;
-mod screenshots;
-pub mod search;
-mod semantic_tokens;
-mod skills;
-mod snippets;
-mod theme;
+mod run;
 mod types;
-pub mod ui_points;
-pub mod views;
-pub mod web;
-mod websocket;
+mod ui;
+
+// The modules of the folders, under the paths the rest of the code names them by.
+use appearance::{icon_extensions, icon_patterns, icon_settings, icons, theme};
+pub(crate) use editor::{diagnostics, injections};
+use editor::{editor_context, hover, inlay_hints, providers, semantic_tokens, snippets};
+pub use editor::{index_ops, language_features, navigation};
+use events::{event_paths, event_wake, external_watch, files_changed, problems_changed};
+use net::{auth, http_secrets, http_stream, ipc, net_requests, network_inbox, websocket};
+pub use packages::{docs, intellij};
+use packages::{install, install_set, linked_watch, market, screenshots};
+use project::{build_graph, database, endpoints, project_generators, project_structure, project_view, skills};
+pub use run::{devices, run_targets};
+use run::{java_agents, run_detectors};
+pub use ui::{commit, search, ui_points, views, web};
+use ui::{console_rules, diff_review};
 
 pub use api::{CredentialSecretStore, FileSecretStore, HostWorkspace, PluginWorkspace, SecretStore};
 pub use build_graph::{BuildGraph, GradleModule};
 pub use docs::{MAX_PLUGIN_DOC, PluginDocs, explain_capabilities, plugin_docs};
 pub use event_wake::EventWake;
+pub use execution::CONTENT_ANSWER_LIMIT;
 pub(crate) use execution::plugin_run_config_owner;
 pub(crate) use hover::merge as merge_hover;
 pub use icons::{
@@ -107,6 +76,7 @@ pub(crate) use semantic_tokens::merge as merge_semantic_tokens;
 pub use theme::{POINT_ID as THEMES, ThemeDef, ThemeKind};
 pub use types::*;
 
+use ide_core::user_file::Unseen;
 use ide_core::{IdeError, IdeResult, LanguageId};
 use ide_extension::ledger::{self, BinaryGrant, Decision, Ledger, Request, Subject};
 use ide_extension::{
@@ -164,6 +134,19 @@ impl PersistedState {
             return override_val;
         }
         !self.disabled.contains(id)
+    }
+
+    /// Adds what `stored` says and this state does not.
+    fn add(&mut self, stored: Self) {
+        self.disabled.extend(stored.disabled);
+        for (project, overrides) in stored.project_overrides {
+            let own = self.project_overrides.entry(project).or_default();
+            for (id, enabled) in overrides {
+                own.entry(id).or_insert(enabled);
+            }
+        }
+        self.theme = self.theme.take().or(stored.theme);
+        self.market_url = self.market_url.take().or(stored.market_url);
     }
 }
 
@@ -382,7 +365,7 @@ impl LoadedPlugin {
 }
 
 /// The user's answer on an install or consent page.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Consent {
     /// Optional capabilities the user accepted (`net:crates.io`, …). Required
@@ -410,7 +393,7 @@ impl Consent {
 }
 
 /// What the install page shows before anything is copied.
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallPreview {
     pub id: String,
@@ -476,7 +459,25 @@ impl Drop for ModeDelivery {
 
 type PathVar = Arc<dyn Fn() -> Option<OsString> + Send + Sync>;
 
-pub struct PluginHost {
+pub struct PluginHost(crate::sealed::Sealed<PluginHostFields>);
+
+impl std::ops::Deref for PluginHost {
+    type Target = PluginHostFields;
+
+    fn deref(&self) -> &PluginHostFields {
+        &self.0
+    }
+}
+
+impl std::ops::DerefMut for PluginHost {
+    fn deref_mut(&mut self) -> &mut PluginHostFields {
+        &mut self.0
+    }
+}
+
+/// The fields of [`PluginHost`], reached through it (see `sealed::Sealed` for why they are apart).
+#[doc(hidden)]
+pub struct PluginHostFields {
     project_policy: RwLock<ProjectPolicy>,
     engine: PluginEngine,
     plugins_dir: PathBuf,
@@ -509,6 +510,8 @@ pub struct PluginHost {
     ledger: Arc<Mutex<Ledger>>,
     plugins: Arc<RwLock<BTreeMap<String, Arc<LoadedPlugin>>>>,
     state: Arc<Mutex<PersistedState>>,
+    /// Of the file of `state`; locked after it.
+    state_unseen: Mutex<Unseen>,
     /// What every plugin's [`api::PluginApi`] shares: sink, registry,
     /// workspace, status items, tasks, subscriptions.
     shared: Arc<api::Shared>,
@@ -587,10 +590,8 @@ impl PluginHost {
     pub fn new(plugins_dir: PathBuf, sink: Arc<dyn PluginEventSink>, limits: Limits) -> IdeResult<Self> {
         std::fs::create_dir_all(&plugins_dir)?;
         install::recover(&plugins_dir);
-        let state = std::fs::read_to_string(plugins_dir.join(STATE_FILE))
-            .ok()
-            .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default();
+        let mut state_unseen = Unseen::default();
+        let state: PersistedState = state_unseen.load(&plugins_dir.join(STATE_FILE)).unwrap_or_default();
         let registry = Arc::new(ExtensionRegistry::new());
         let extension_changes: dependencies::PendingChanges = Arc::default();
         let changes = extension_changes.clone();
@@ -668,7 +669,7 @@ impl PluginHost {
         }));
         let official_keys = market::built_in_official_keys();
         let market = RwLock::new(Self::load_market_index(&plugins_dir, &official_keys).map(Arc::new));
-        let host = Self {
+        let host = Self(crate::sealed::Sealed::new(PluginHostFields {
             market,
             official_keys: RwLock::new(official_keys),
             announced_updates: Mutex::default(),
@@ -703,6 +704,7 @@ impl PluginHost {
             index,
             plugins,
             state: Arc::new(Mutex::new(state)),
+            state_unseen: Mutex::new(state_unseen),
             shared,
             queues: Mutex::default(),
             delivering: Default::default(),
@@ -717,7 +719,7 @@ impl PluginHost {
             announced_tab_titles: AtomicU64::new(0),
             announced_skills: AtomicU64::new(0),
             pins,
-        };
+        }));
         host.refresh_pins(&host.ledger.lock());
         host.shared.net_requests.set_wake(host.event_wake());
         Ok(host)
@@ -3013,7 +3015,7 @@ impl PluginHost {
                 }
             }
         }
-        // Older frontends only know the payload-less event. Keep advertising it
+        // Older clients only know the payload-less event. Keep advertising it
         // when a plugin opted into paths: the host turns their legacy event into
         // a `full` refresh for path subscribers.
         if out.contains(&EventKind::ProblemsChangedPaths) {
@@ -3176,7 +3178,7 @@ impl PluginHost {
                 .filter(|event| !matches!(event, WorkbenchEvent::WebsocketReady(ready) if ready.plugin_id != p.id()))
                 .filter(|e| match e.kind() {
                     // A path subscriber also accepts the old payload-less event: older
-                    // frontends (and remote desktops) only send that one, and the host
+                    // clients (and remote desktops) only send that one, and the host
                     // turns it into a `full` refresh below.
                     EventKind::ProblemsChanged => wants_legacy_problems || (wants_problem_paths && !has_problem_paths),
                     EventKind::ProblemsChangedPaths => wants_problem_paths,
@@ -4651,9 +4653,17 @@ impl PluginHost {
     }
 
     fn save_state(&self) {
-        let json = serde_json::to_string_pretty(&*self.state.lock()).unwrap_or_default();
-        if let Err(e) = std::fs::write(self.plugins_dir.join(STATE_FILE), json) {
-            tracing::warn!("saving plugin state: {e}");
+        let file = self.plugins_dir.join(STATE_FILE);
+        let mut state = self.state.lock();
+        if let Some(stored) = self.state_unseen.lock().take(&file) {
+            state.add(stored);
+        }
+        let json = serde_json::to_string_pretty(&*state).unwrap_or_default();
+        drop(state);
+        let saved =
+            ide_core::user_file::keep_damaged::<PersistedState>(&file).and_then(|_| Ok(std::fs::write(file, json)?));
+        if let Err(e) = saved {
+            tracing::warn!("saving plugin state: {}", e.message);
         }
     }
 
@@ -4717,7 +4727,9 @@ impl PluginHost {
 
     fn save_links(&self, links: &Links) -> IdeResult<()> {
         let json = serde_json::to_string_pretty(links).map_err(|e| IdeError::internal(e.to_string()))?;
-        std::fs::write(self.plugins_dir.join(LINKS_FILE), json)?;
+        let file = self.plugins_dir.join(LINKS_FILE);
+        ide_core::user_file::keep_damaged::<Links>(&file)?;
+        std::fs::write(file, json)?;
         Ok(())
     }
 
@@ -5209,6 +5221,42 @@ mod tests {
         wake.wait(Duration::ZERO);
         drop(host);
         assert!(wake.wait(Duration::ZERO), "shutdown must release a parked pump");
+    }
+
+    #[test]
+    fn a_state_that_could_not_be_read_at_the_start_is_not_replaced() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (dir, away) = (tmp.path().join("plugins"), tmp.path().join("away.json"));
+        let file = dir.join(STATE_FILE);
+        // A folder cannot be read as a file, for any user.
+        std::fs::create_dir_all(&file).unwrap();
+        let host = PluginHost::new(dir, Arc::new(|_: Option<&str>, _| {}), Limits::default()).unwrap();
+        std::fs::write(&away, r#"{"disabled": ["acme.off"], "project_overrides": {"/p": {"acme.on": true}}}"#).unwrap();
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+        host.set_market_url(Some("https://market.invalid".into()));
+        let saved = ide_core::user_file::read_json::<PersistedState>(&file).unwrap().unwrap();
+        assert!(saved.disabled.contains("acme.off"));
+        assert!(saved.project_overrides["/p"]["acme.on"]);
+        assert_eq!(saved.market_url.as_deref(), Some("https://market.invalid"));
+    }
+
+    #[test]
+    fn a_plugin_enabled_again_after_a_damaged_state_was_set_aside_stays_enabled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("plugins");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(STATE_FILE), "{\"disabled\": [").unwrap();
+        let open = || PluginHost::new(dir.clone(), Arc::new(|_: Option<&str>, _| {}), Limits::default()).unwrap();
+        let host = open();
+        host.state.lock().disabled.insert("acme.x".into());
+        host.set_market_url(Some("https://market.invalid".into()));
+        host.state.lock().disabled.remove("acme.x");
+        host.set_market_url(None);
+        for host in [host, open()] {
+            assert!(host.state.lock().disabled.is_empty());
+            assert_eq!(host.market_url(), None);
+        }
     }
 
     #[derive(Deserialize, Debug)]

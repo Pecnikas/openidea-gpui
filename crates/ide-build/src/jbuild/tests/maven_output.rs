@@ -1,6 +1,18 @@
 //! What the IDE's Java build may write and delete in the project's own folders.
 
 use super::*;
+use crate::compile::{BuildEvent, BuildKind};
+use crate::jbuild::build::state_path_of;
+use crate::jbuild::model;
+use crate::jbuild::tests::outputs::lib_named;
+use ide_core::CancellationToken;
+#[cfg(unix)]
+use ide_core::needs;
+#[cfg(unix)]
+use std::collections::BTreeMap;
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex as StdMutex;
 
 const APP: &str =
     "package a;\npublic class A { public static void main(String[] args) { System.out.println(\"a\"); } }\n";
@@ -28,6 +40,7 @@ fn with_output(folder: &str) -> String {
 }
 
 /// The files below `dir`, with their content.
+#[cfg(unix)]
 fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
     let mut pending = vec![dir.to_path_buf()];
@@ -148,7 +161,7 @@ fn a_read_only_output_folder_is_left_alone() {
         mode(0o555);
         if fs::write(classes.join("probe"), "").is_ok() {
             mode(0o755);
-            eprintln!("skipped: runs as root");
+            needs::skipped("not-root", "root ignores file permissions");
             return;
         }
         let run_from = launched(&f);

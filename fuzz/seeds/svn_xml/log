@@ -1,0 +1,1 @@
+<log><logentry revision="4"><author>a</author><date>2024-02-30T00:00:00Z</date><paths><path action="A" kind="file" copyfrom-path="/x" copyfrom-rev="3">/y</path></paths><msg>m&#xe9;<![CDATA[x]]></msg></logentry></log>

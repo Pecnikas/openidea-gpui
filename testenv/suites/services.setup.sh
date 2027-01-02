@@ -21,8 +21,11 @@ install -d -o tester -g tester -m 700 "/run/user/$(id -u tester)"
 server=$repo/target/debug/openidea-server
 [ ! -e "$server" ] || [ "$OPENIDEA_SERVER_BINARY" -nt "$server" ] || strip -o "$OPENIDEA_SERVER_BINARY" "$server"
 
+# usage_follows_only_visible_selection has this script for the docker command.
+install -m 755 "$repo/crates/ide-gpui/tests/common/fake_usage.py" "$state/fake_usage.py"
+
 # The images the tests name; the one of the Compose daemon test is never pulled by the test.
-for image in busybox:latest php:8.3-cli python:3.12-alpine python:3.12-slim; do
+for image in alpine:latest busybox:latest php:8.3-cli python:3.12-alpine python:3.12-slim; do
   docker image inspect "$image" > /dev/null 2>&1 || docker pull -q "$image"
 done
 
@@ -43,6 +46,10 @@ DROP DATABASE IF EXISTS console_fixture WITH (FORCE);
 DROP ROLE IF EXISTS console_fixture;
 CREATE ROLE console_fixture LOGIN;
 CREATE DATABASE console_fixture OWNER console_fixture;
+DROP DATABASE IF EXISTS console_sessions WITH (FORCE);
+DROP ROLE IF EXISTS console_sessions;
+CREATE ROLE console_sessions LOGIN;
+CREATE DATABASE console_sessions OWNER console_sessions;
 DROP TABLE IF EXISTS "exact data", "empty data", "unsupported data" CASCADE;
 CREATE TABLE "exact data" ("exact key" numeric(32,6), id bigint, ts timestamp(6) with time zone, label text);
 INSERT INTO "exact data" VALUES

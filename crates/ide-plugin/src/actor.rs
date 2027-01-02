@@ -13,9 +13,10 @@
 //! idle reclaim ends it.
 
 use crate::runtime::{CallCancel, CallError, CallerDeadline, Runtime};
+use parking_lot::Mutex;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, mpsc};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -118,7 +119,7 @@ impl Actor {
                         job(&mut slot);
                         Ok(())
                     }) {
-                        *crash.lock().unwrap_or_else(|e| e.into_inner()) = Some(error);
+                        *crash.lock() = Some(error);
                         alive.store(false, Ordering::Release);
                         slot = None;
                     }
@@ -185,7 +186,7 @@ impl Actor {
             let deadline = give_up.map_or(CallerDeadline::None, CallerDeadline::Soft);
             let outcome = rt.with_caller_deadline(deadline, |rt| catch_call(|| f(rt)));
             if let Err(CallError::Trap(e)) = &outcome {
-                *crash.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
+                *crash.lock() = Some(e.clone());
                 // Before the reply: the caller sees the actor dead.
                 alive.store(false, Ordering::Release);
                 *slot = None;
@@ -249,7 +250,7 @@ impl Actor {
         let job: Job = Box::new(move |slot| {
             let Some(rt) = slot.as_mut() else { return };
             {
-                let mut running = in_job.lock().unwrap_or_else(|e| e.into_inner());
+                let mut running = in_job.lock();
                 if skip.is_cancelled() {
                     return;
                 }
@@ -260,9 +261,9 @@ impl Actor {
                 *running = true;
             }
             let outcome = rt.with_caller_deadline(caller, |rt| catch_call(|| f(rt)));
-            *in_job.lock().unwrap_or_else(|e| e.into_inner()) = false;
+            *in_job.lock() = false;
             if let Err(CallError::Trap(e)) = &outcome {
-                *crash.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
+                *crash.lock() = Some(e.clone());
                 alive.store(false, Ordering::Release);
                 *slot = None;
             }
@@ -288,8 +289,7 @@ impl Actor {
             }
             let timed_out = matches!(caller, CallerDeadline::Bounded(t) if Instant::now() >= t);
             if !cancel.is_cancelled() && !timed_out {
-                if deadline.is_some_and(|t| Instant::now() >= t) && !*running.lock().unwrap_or_else(|e| e.into_inner())
-                {
+                if deadline.is_some_and(|t| Instant::now() >= t) && !*running.lock() {
                     return Err(ActorError::SoftTimeout);
                 }
                 continue;
@@ -298,7 +298,7 @@ impl Actor {
             match cancelled_at {
                 None => {
                     cancelled_at = Some(Instant::now());
-                    let running = running.lock().unwrap_or_else(|e| e.into_inner());
+                    let running = running.lock();
                     if !*running {
                         return Err(failure());
                     }
@@ -306,7 +306,7 @@ impl Actor {
                 }
                 Some(at) if at.elapsed() >= grace => {
                     // Did not return in time: interrupt it (the instance is rebuilt).
-                    let running = running.lock().unwrap_or_else(|e| e.into_inner());
+                    let running = running.lock();
                     if *running {
                         self.cancel();
                     }
@@ -329,7 +329,7 @@ impl Actor {
             let Some(rt) = slot.as_mut() else { return done(Err(ActorError::Stopped)) };
             let outcome = catch_call(|| f(rt));
             if let Err(CallError::Trap(e)) = &outcome {
-                *crash.lock().unwrap_or_else(|e| e.into_inner()) = Some(e.clone());
+                *crash.lock() = Some(e.clone());
                 alive.store(false, Ordering::Release);
                 *slot = None;
             }
@@ -339,7 +339,7 @@ impl Actor {
     }
 
     fn enqueue(&self, job: Job) -> Result<(), ActorError> {
-        let tx = self.tx.lock().unwrap_or_else(|e| e.into_inner());
+        let tx = self.tx.lock();
         let Some(tx) = tx.as_ref() else { return Err(ActorError::Stopped) };
         self.pending.fetch_add(1, Ordering::Relaxed);
         tx.send(job).map_err(|_| {
@@ -365,7 +365,7 @@ impl Actor {
     /// The trap that ended this actor; `Some` only for the first caller, which
     /// reports it (also when the caller that saw it had stopped waiting).
     pub fn take_crash(&self) -> Option<String> {
-        self.crash.lock().unwrap_or_else(|e| e.into_inner()).take()
+        self.crash.lock().take()
     }
 
     /// The runtime is still usable (no call trapped, not stopped).
@@ -385,7 +385,7 @@ impl Actor {
     /// Admission and idle shutdown share the sender lock. A queued open counts
     /// until the worker has published whether it created a live review.
     pub fn try_stop_idle(&self) -> bool {
-        let mut tx = self.tx.lock().unwrap_or_else(|e| e.into_inner());
+        let mut tx = self.tx.lock();
         if self.pending.load(Ordering::Acquire) != 0 || self.has_reviews.load(Ordering::Acquire) {
             return false;
         }
@@ -403,9 +403,9 @@ impl Actor {
     /// With `join`, waits for that (bounded by the runtime's deadlines).
     pub fn stop(&self, join: bool) {
         self.cancel.stop_writes();
-        self.tx.lock().unwrap_or_else(|e| e.into_inner()).take();
+        self.tx.lock().take();
         if join {
-            let thread = self.thread.lock().unwrap_or_else(|e| e.into_inner()).take();
+            let thread = self.thread.lock().take();
             if let Some(t) = thread
                 && t.thread().id() != std::thread::current().id()
             {

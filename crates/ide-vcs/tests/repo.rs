@@ -408,6 +408,32 @@ fn accept_conflict_side_preserves_binary_blob_mode_and_deletion() {
     assert_eq!(fx.git(&["diff", "--name-only", "--diff-filter=U"]), "asset [1].bin\ngone.txt");
 }
 
+/// Something else resolves the conflict between the checkout of a side and its staging: here a hook, in real life a
+/// terminal. What it staged must stay.
+#[cfg(unix)]
+#[test]
+fn accept_conflict_side_keeps_what_was_staged_meanwhile() {
+    let fx = Fixture::new();
+    fx.write("f.txt", "base\n");
+    fx.commit_all("base");
+    fx.git(&["branch", "other"]);
+    fx.write("f.txt", "ours\n");
+    fx.commit_all("ours");
+    fx.git(&["switch", "-q", "other"]);
+    fx.write("f.txt", "theirs\n");
+    fx.commit_all("theirs");
+    fx.git(&["switch", "-q", "main"]);
+    let repo = fx.repo();
+    assert!(repo.merge("other").is_err());
+
+    let hook = ".git/hooks/post-checkout";
+    fx.write(hook, "#!/bin/sh\necho 'merged by hand' > f.txt\ngit add f.txt\n");
+    ide_core::script::make_executable(&fx.path(hook));
+    let error = repo.accept_conflict_side(&[fx.path("f.txt")], ConflictSide::Theirs).unwrap_err();
+    assert!(error.message.contains("the conflict in f.txt changed while resolving it"), "{error}");
+    assert_eq!(fx.git(&["show", ":f.txt"]), "merged by hand");
+}
+
 #[test]
 fn manual_unstash_accepts_current_branch_for_yours_and_stash_for_theirs() {
     for pop in [false, true] {
@@ -1564,7 +1590,10 @@ fn a_commit_hands_on_what_its_hooks_print() {
     let printed = |options: CommitOptions| {
         let lines = std::cell::RefCell::new(Vec::new());
         let cancel = CancellationToken::new();
-        let output = |text: String| lines.borrow_mut().push(text);
+        let output = |note| match note {
+            ide_vcs::CommitNote::Hooks(text) => lines.borrow_mut().push(text),
+            other => panic!("{other:?}"),
+        };
         repo.commit_with_cancel("change", &options, &|_| Ok(encoding_rs::UTF_8), &cancel, &output).unwrap();
         lines.into_inner().join("|").replace('\r', "")
     };
@@ -2587,9 +2616,9 @@ fn linked_worktree_and_submodule() {
 
 /// Manual benchmark: `OPENIDEA_VCS_BENCH_REPO=/path/to/large/repo cargo test -p ide-vcs --release -- --ignored bench`.
 #[test]
-#[ignore]
+#[ignore = "measurement: set OPENIDEA_VCS_BENCH_REPO to a repository"]
 fn bench_status_on_large_repo() {
-    let Some(path) = std::env::var_os("OPENIDEA_VCS_BENCH_REPO") else { return };
+    let path = std::env::var_os("OPENIDEA_VCS_BENCH_REPO").expect("OPENIDEA_VCS_BENCH_REPO names a repository");
     let repo = Repo::discover(Path::new(&path)).unwrap().unwrap();
     for i in 0..3 {
         let t = Instant::now();
@@ -3717,11 +3746,15 @@ fn status_skips_a_directory_it_cannot_read() {
     std::fs::create_dir(&locked).unwrap();
     std::fs::write(locked.join("inside.txt"), "x").unwrap();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let readable = std::fs::read_dir(&locked).is_ok();
     let st = fx.repo().status();
     std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).unwrap();
     let st = st.unwrap();
     assert_eq!(status_of(&st, "a.txt").unstaged, Some(ChangeKind::Modified));
     assert_eq!(status_of(&st, "new.txt").unstaged, Some(ChangeKind::Untracked));
+    if readable {
+        ide_core::needs::skipped("not-root", "root reads any folder");
+    }
 }
 
 #[test]
@@ -3732,7 +3765,9 @@ fn a_case_only_directory_rename_keeps_status_and_head_content() {
     std::fs::rename(fx.path("src/financial"), fx.path("src/tmp")).unwrap();
     std::fs::rename(fx.path("src/tmp"), fx.path("src/Financial")).unwrap();
     if !fx.path("src/financial/table/index.vue").exists() {
-        return; // A case-sensitive file system: these are different directories.
+        // These are different directories.
+        ide_core::needs::skipped("case-insensitive-disk", "the temporary folder is on a case-sensitive disk");
+        return;
     }
     fx.git(&["config", "core.ignorecase", "true"]);
     fx.write("src/Financial/table/index.vue", "<template>x</template>\n");
@@ -3934,4 +3969,48 @@ fn a_worktree_diff_refreshing_the_index_is_not_reported_as_a_repository_change()
     fx.write("b.txt", "changed\n");
     fx.git(&["add", "b.txt"]);
     assert!(!is_own_index_write(&index));
+}
+
+/// Smart Merge puts local changes aside; the commit that ends the merge brings them back, or says that it could not.
+#[test]
+fn the_commit_of_a_merge_says_when_local_changes_did_not_come_back() {
+    use ide_vcs::{CommitNote, MergeOptions, MergeOutcome};
+    for clash in [true, false] {
+        let fx = Fixture::new();
+        fx.write("both", "base\n");
+        fx.write("mine", "1\n");
+        fx.commit_all("base");
+        fx.git(&["checkout", "-q", "-b", "topic"]);
+        fx.write("both", "topic\n");
+        fx.write("mine", "topic\n");
+        fx.commit_all("topic");
+        fx.git(&["checkout", "-q", "main"]);
+        fx.write("both", "main\n");
+        fx.commit_all("main");
+        fx.write("mine", "local\n");
+        let repo = fx.repo();
+        let merged = repo.merge_attempt(&["topic".into()], &MergeOptions::default(), true).unwrap();
+        assert_eq!(merged, MergeOutcome::Conflicts);
+        fx.write("both", "solved\n");
+        // Without the other side's change of the file the local one fits again.
+        if !clash {
+            fx.write("mine", "1\n");
+        }
+        fx.git(&["add", "-A"]);
+        let notes = std::cell::RefCell::new(Vec::new());
+        let note = |note| notes.borrow_mut().push(note);
+        let cancel = CancellationToken::new();
+        let options = CommitOptions::default();
+        repo.commit_with_cancel("merge", &options, &|_| Ok(encoding_rs::UTF_8), &cancel, &note).unwrap();
+        assert!(repo.branch_info().unwrap().operation.is_none(), "committed");
+        let notes = notes.into_inner();
+        if clash {
+            let text = std::fs::read_to_string(fx.path("mine")).unwrap();
+            assert!(text.contains("local\n") && text.contains("<<<<<<<"), "{text}");
+            assert!(matches!(&notes[..], [CommitNote::ChangesInConflict(copy)] if !copy.is_empty()), "{notes:?}");
+        } else {
+            assert!(notes.is_empty(), "{notes:?}");
+            assert_eq!(std::fs::read_to_string(fx.path("mine")).unwrap(), "local\n");
+        }
+    }
 }

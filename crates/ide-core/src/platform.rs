@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
+
+/// Moves the app's data folder (an absolute path). The app's helpers need it too, to find the running app.
+pub const APP_DATA_DIR_ENV: &str = "OPENIDEA_GPUI_DATA_DIR";
 
 /// The Windows OS build used by ConPTY; unavailable on other platforms or on query failure.
 #[cfg(windows)]
@@ -20,7 +22,7 @@ pub fn windows_build_number() -> Option<u32> {
 }
 
 /// A caption button of a frameless window's title bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WindowButton {
     Minimize,
@@ -29,7 +31,7 @@ pub enum WindowButton {
 }
 
 /// Which caption buttons the title bar shows on each side, in order from left to right.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WindowButtonLayout {
     pub left: Vec<WindowButton>,

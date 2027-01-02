@@ -8,7 +8,6 @@ use crate::model::{LogcatLevel, LogcatLine};
 use crate::process;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::process::Command;
 use std::time::Duration;
 
@@ -17,7 +16,7 @@ const BATCH_IDLE: Duration = Duration::from_millis(60);
 const BATCH_MAX: usize = 300;
 
 /// A booted simulator, as `simctl list devices booted -j` reports it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BootedSimulator {
     pub udid: String,
@@ -132,7 +131,7 @@ pub fn simulator_log(
 ) -> IdeResult<()> {
     let mut cmd = Command::new("xcrun");
     cmd.args(["simctl", "spawn", udid, "log", "stream", "--style", "ndjson", "--level", "debug"]);
-    match process::stream_batched_with(&process::XCRUN, cmd, cancel, BATCH_IDLE, BATCH_MAX, parse_ndjson, on_batch) {
+    match process::stream_batched(process::XCRUN, cmd, cancel, BATCH_IDLE, BATCH_MAX, parse_ndjson, on_batch) {
         Ok((ok, _)) if ok || cancel.is_cancelled() => Ok(()),
         // `log stream` is killed when the simulator shuts down: that is an end, not a failure.
         Ok((_, stderr)) if stderr.iter().any(|l| l.contains("terminated with signal")) => Ok(()),

@@ -1,5 +1,6 @@
 //! One agent conversation: its process, session, turns and saved file.
 
+pub(crate) mod attribution;
 pub(crate) mod background;
 pub(crate) mod cancel;
 pub(crate) mod client;
@@ -146,10 +147,11 @@ impl Task {
         let s = self.state.lock();
         let cwd = s.task.cwd.0.clone();
         match s.task.isolation {
-            Isolation::Local => worktree::TaskBase::Local { cwd, start: s.task.base_commit.clone() },
-            Isolation::Worktree => {
-                worktree::TaskBase::Worktree { cwd, base: s.task.base_commit.clone().unwrap_or_else(|| "HEAD".into()) }
-            }
+            Isolation::Local => crate::worktree::changes::TaskBase::Local { cwd, start: s.task.base_commit.clone() },
+            Isolation::Worktree => crate::worktree::changes::TaskBase::Worktree {
+                cwd,
+                base: s.task.base_commit.clone().unwrap_or_else(|| "HEAD".into()),
+            },
         }
     }
 

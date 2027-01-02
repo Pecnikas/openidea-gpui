@@ -47,7 +47,7 @@ macro_rules! smoke {
     ($($name:ident: $generator:literal, [$(($k:literal, $v:literal)),* $(,)?], [$($arg:literal),* $(,)?];)*) => {
         $(
             #[test]
-            #[ignore]
+            #[ignore = "creates a real project and builds it with its toolchain"]
             fn $name() {
                 smoke($generator, &[$(($k, $v)),*], &[$($arg),*]);
             }
@@ -124,6 +124,24 @@ smoke! {
     openidea_plugin_language: "openidea-plugin", [("template", "language"), ("id", "acme.smoke")], ["openidea-plugin", "check", "."];
 }
 
+/// `bundle gem` takes the author from Git's settings, and writes placeholders without them.
+#[test]
+#[ignore = "creates a real project and builds it with its toolchain"]
+fn ruby_gems_without_a_git_user() {
+    let config = tempfile::NamedTempFile::new().unwrap();
+    for gem in ["ruby_gem_rspec", "ruby_gem_minitest"] {
+        // The environment of the generator's commands is this process's.
+        let mut command = Command::new(std::env::current_exe().unwrap());
+        command.args([gem, "--exact", "--ignored"]).env("GIT_CONFIG_GLOBAL", config.path());
+        for name in ["GIT_AUTHOR_NAME", "GIT_AUTHOR_EMAIL", "GIT_COMMITTER_NAME", "GIT_COMMITTER_EMAIL"] {
+            command.env_remove(name);
+        }
+        let out = command.env("GIT_CONFIG_NOSYSTEM", "1").output().unwrap();
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{gem}: {said}");
+    }
+}
+
 /// What `argv` prints in `dir`; panics when it fails.
 fn output(dir: &Path, argv: &[&str]) -> String {
     let out = Command::new(argv[0]).args(&argv[1..]).current_dir(dir).output().unwrap();
@@ -155,7 +173,7 @@ fn swift() {
 /// an environment the base interpreter becomes the project interpreter.
 #[cfg(unix)]
 #[test]
-#[ignore]
+#[ignore = "needs uv, poetry and python3"]
 fn python_environments_run_the_sample_from_the_project_folder() {
     for environment in ["uv", "venv", "poetry", "none"] {
         let tmp = tempfile::tempdir().unwrap();
@@ -197,7 +215,7 @@ fn python_environments_run_the_sample_from_the_project_folder() {
 
 /// A JavaScript project without Git keeps the edited package name and Gleam's starter files.
 #[test]
-#[ignore]
+#[ignore = "needs gleam and node"]
 fn gleam_javascript() {
     let (_tmp, dir) = create_project("gleam", false, &[("target", "javascript"), ("package", "web_demo")]);
     assert_eq!(dir.file_name().unwrap(), "smoke-app");

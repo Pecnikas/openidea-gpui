@@ -1,0 +1,9 @@
+on: [push]
+jobs:
+  a:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: echo ${{ matrix.x }}
+  b:
+    needs: a

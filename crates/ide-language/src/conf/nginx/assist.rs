@@ -279,8 +279,7 @@ impl Site {
             return Vec::new();
         }
         let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
-        let from = text[..offset].rfind(|c| !is_word(c)).map_or(0, |i| i + 1);
-        let from = if text.is_char_boundary(from) { from } else { offset };
+        let from = text[..offset].trim_end_matches(is_word).len();
         let to = offset + text[offset..].find(|c| !is_word(c)).unwrap_or(text.len() - offset);
         let before = &text[..from];
         if before.ends_with('$') || before.ends_with("${") {

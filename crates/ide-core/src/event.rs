@@ -6,12 +6,11 @@
 
 use crate::{DebugSessionId, Diagnostic, DocId, RunId, ServerId, TaskId, TerminalId, TextChange};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
 /// Identifies the exact version the user can choose to overwrite.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeploymentConflict {
     pub server: String,
@@ -21,7 +20,7 @@ pub struct DeploymentConflict {
 }
 
 /// The execution target recorded with an MCP agent run.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum McpAgentRunTarget {
     Host,
@@ -35,7 +34,7 @@ pub enum McpAgentRunTarget {
 /// Run would, answered the same way. `DebugConfiguration` does the same in Debug mode, so
 /// the window's own Debug action builds the launch. `Breakpoints` replaces the window's
 /// breakpoints, which the editor owns, persists and mirrors to the backend.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum McpUiRequest {
     Confirm {
@@ -74,29 +73,37 @@ pub enum McpUiRequest {
         target: McpAgentRunTarget,
     },
     RunConfiguration {
-        #[specta(type = specta_typescript::Unknown)]
         config: serde_json::Value,
     },
     /// Start a run configuration in Debug mode as the IDE's Debug action would.
     DebugConfiguration {
-        #[specta(type = specta_typescript::Unknown)]
         config: serde_json::Value,
     },
     /// The run points of a file (the gutter's Run icons), or the one at `line` (1-based), answered
     /// with a JSON array of `{ line, elementText, config }`.
-    RunPoints { path: crate::IpcPath, text: String, line: Option<u32> },
+    RunPoints {
+        path: crate::IpcPath,
+        text: String,
+        line: Option<u32>,
+    },
     /// Sets one line breakpoint in the window's own list, by absolute editor path. The window
     /// applies the edit to its current list, so a user's pending edit is not overwritten.
-    SetBreakpoint { path: String, breakpoint: McpBreakpoint },
+    SetBreakpoint {
+        path: String,
+        breakpoint: McpBreakpoint,
+    },
     /// Removes breakpoints from the window's own list. With no path, removes every line
     /// breakpoint; with a path but no line, removes all of that file's breakpoints.
-    RemoveBreakpoints { path: Option<String>, line: Option<u32> },
+    RemoveBreakpoints {
+        path: Option<String>,
+        line: Option<u32>,
+    },
     /// Flushes the editor's pending breakpoint syncs before an agent reads the backend list.
     FlushBreakpoints,
 }
 
 /// A line breakpoint in an MCP request, with a 1-based line like every other MCP tool.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpBreakpoint {
     pub line: u32,
@@ -106,7 +113,7 @@ pub struct McpBreakpoint {
     pub log_message: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum IdeEvent {
     /// Project data source settings changed; reload the Database tree.
@@ -137,11 +144,9 @@ pub enum IdeEvent {
         taken_over: bool,
         /// Plain-language explanation when a dev container exited from the OOM killer (`OOMKilled` / exit 137).
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[specta(optional)]
         oom_message: Option<String>,
         /// Local configuration file (`devcontainer.json` or Compose file) that sets the container's limit.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[specta(optional)]
         oom_config_path: Option<String>,
     },
     ProjectTrustChanged {
@@ -187,7 +192,6 @@ pub enum IdeEvent {
         removed: Vec<crate::IpcPath>,
         /// Subtrees whose ignore rules changed, after the matchers were rebuilt.
         #[serde(default)]
-        #[specta(optional)]
         ignore_rules: Vec<crate::IpcPath>,
     },
     /// Excluded or ignored folders whose contents changed; they stay out of `FsChanged`.
@@ -203,12 +207,15 @@ pub enum IdeEvent {
         changes: Vec<TextChange>,
         /// Part of a grouped transaction; the editor must not record a file-local undo.
         #[serde(default)]
-        #[specta(optional)]
         workspace_edit: bool,
         /// The text comes from the file (another program wrote it, a merge was resolved), not from an edit.
         #[serde(default)]
-        #[specta(optional)]
         from_disk: bool,
+        /// The workspace edit this is a part of, by the id that `WorkspaceEditApplied` reports once all its files are
+        /// written: until then an undo of this text alone would leave half of it. Missing: no such edit, or a server
+        /// that does not say.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        refactoring: Option<u32>,
     },
     /// A document's dirty flag changed (saved / modified externally).
     DocDirty {
@@ -237,7 +244,6 @@ pub enum IdeEvent {
         /// The open documents whose text the edit changed; a refactoring undone through the host leaves a step only in
         /// their editors. Missing: not known, as if every document changed.
         #[serde(default, skip_serializing_if = "Option::is_none")]
-        #[specta(optional)]
         changed: Option<Vec<crate::DocId>>,
     },
     /// An open document's language changed (Settings › File Types, Override File
@@ -310,7 +316,6 @@ pub enum IdeEvent {
         name: String,
         /// What the user sees as the server when another program serves in its place.
         #[serde(default)]
-        #[specta(optional)]
         label: Option<String>,
         status: ServerStatus,
         message: Option<String>,
@@ -419,7 +424,7 @@ pub enum IdeEvent {
 }
 
 /// What an askpass prompt asks for.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AskpassKind {
     /// Password or passphrase: hidden input.
@@ -431,7 +436,7 @@ pub enum AskpassKind {
 }
 
 /// A target `flutter run -d <id>` can name, or an Android device adb sees but Flutter can't use yet.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FlutterDevice {
     pub id: String,
@@ -445,12 +450,11 @@ pub struct FlutterDevice {
     pub unavailable: Option<String>,
     /// The [`FlutterEmulator`] it runs on: an AVD name, or `apple_ios_simulator`.
     #[serde(default)]
-    #[specta(optional)]
     pub emulator_id: Option<String>,
 }
 
 /// An Android emulator (AVD) or the iOS Simulator that `flutter emulators --launch` can start.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FlutterEmulator {
     pub id: String,
@@ -460,7 +464,7 @@ pub struct FlutterEmulator {
 }
 
 /// See [`FlutterDeviceList`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum FlutterDaemonStatus {
     #[default]
@@ -477,19 +481,18 @@ pub enum FlutterDaemonStatus {
 }
 
 /// The project's Flutter devices, best default first.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FlutterDeviceList {
     pub status: FlutterDaemonStatus,
     pub devices: Vec<FlutterDevice>,
     /// The emulators that no listed device runs on.
     #[serde(default)]
-    #[specta(optional)]
     pub emulators: Vec<FlutterEmulator>,
 }
 
 /// The connection to the Unity Editor that has the project open (its OpenIDEA package answers).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum UnityEditorState {
     /// No Unity Editor has the project open.
@@ -509,7 +512,7 @@ pub enum UnityEditorState {
 }
 
 /// Unity Editor play mode, as the pipeline service reports it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UnityPlayMode {
     #[default]
@@ -519,7 +522,7 @@ pub enum UnityPlayMode {
 }
 
 /// The running Unity Editor's com.unity.pipeline service for the project.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum UnityPipelineState {
     /// No pipeline service answers for this project.
@@ -536,7 +539,7 @@ pub enum UnityPipelineState {
 }
 
 /// The outcome of a Recompile Scripts command sent through the pipeline service.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum UnityRecompileResult {
     Completed,
@@ -548,7 +551,7 @@ pub enum UnityRecompileResult {
 }
 
 /// Which Unity test suite to run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UnityTestMode {
     EditMode,
@@ -556,7 +559,7 @@ pub enum UnityTestMode {
 }
 
 /// A single Unity test's outcome.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UnityTestOutcome {
     Passed,
@@ -566,7 +569,7 @@ pub enum UnityTestOutcome {
 }
 
 /// Aggregate counts for a Unity test run.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityTestSummary {
     pub total: u32,
@@ -577,7 +580,7 @@ pub struct UnityTestSummary {
 }
 
 /// A source location reported for a Unity test failure.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityTestLocation {
     pub file: String,
@@ -586,7 +589,7 @@ pub struct UnityTestLocation {
 }
 
 /// The result of one Unity test.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityTestCase {
     pub full_name: String,
@@ -598,7 +601,7 @@ pub struct UnityTestCase {
 }
 
 /// The lifecycle state of a Unity test run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UnityTestRunStatus {
     Running,
@@ -608,7 +611,7 @@ pub enum UnityTestRunStatus {
 }
 
 /// A snapshot of the current or last Unity test run.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityTestRun {
     pub mode: UnityTestMode,
@@ -621,7 +624,7 @@ pub struct UnityTestRun {
 }
 
 /// The severity of a captured Unity Editor Console entry.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UnityConsoleLevel {
     #[default]
@@ -631,7 +634,7 @@ pub enum UnityConsoleLevel {
 }
 
 /// A workspace source location parsed from a Unity Console stack trace or log message.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityConsoleLocation {
     pub file: String,
@@ -640,7 +643,7 @@ pub struct UnityConsoleLocation {
 }
 
 /// One entry captured from the Unity Editor Console.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityConsoleEntry {
     /// Unity's console sequence number; repeated polls of the same entry share it.
@@ -655,7 +658,7 @@ pub struct UnityConsoleEntry {
 }
 
 /// See [`IdeEvent::Direnv`].
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum DirenvStatus {
     /// `direnv` is not installed (on the search path).
@@ -668,7 +671,7 @@ pub enum DirenvStatus {
     Changed { file: String },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ServerStatus {
     Starting,
@@ -682,7 +685,7 @@ pub enum ServerStatus {
     Misconfigured,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LspRefreshKind {
     InlayHints,
@@ -696,7 +699,7 @@ pub enum LspRefreshKind {
     FlutterOutline,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NotifyLevel {
     Info,
@@ -704,7 +707,7 @@ pub enum NotifyLevel {
     Error,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum DebugEvent {
     /// First event of every session (only build output of a root session's
@@ -801,7 +804,7 @@ pub enum DebugEvent {
 }
 
 /// Which step of a request a [`JsNetworkEvent`] reports.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum JsNetworkKind {
     Request,
@@ -811,7 +814,7 @@ pub enum JsNetworkKind {
 }
 
 /// The script frame that made a request, where the browser ran it (0-based line and column).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JsInitiator {
     pub function: String,
@@ -822,7 +825,7 @@ pub struct JsInitiator {
 
 /// What a debugged page's browser reports about a request, reduced to what the Network view
 /// shows. Events of one request share `request_id`; each kind fills its own fields.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JsNetworkEvent {
     pub kind: JsNetworkKind,
@@ -845,7 +848,7 @@ pub struct JsNetworkEvent {
 }
 
 /// The backend that reads a debugged JVM's objects (instances, fields, referrers).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum JvmBackendState {
     Ready,

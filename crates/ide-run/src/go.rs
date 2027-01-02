@@ -1,5 +1,6 @@
 //! Typed Go configurations use the process service for both build and execution.
 use crate::RunConfig;
+use ide_core::cli_process::PipeReader;
 use ide_core::{IdeError, IdeResult};
 use std::collections::HashSet;
 use std::hash::{Hash, Hasher};
@@ -163,24 +164,8 @@ fn package_info(mut command: Command, dir: &Path, flags: &[String]) -> IdeResult
         command.creation_flags(ide_core::process::CREATE_NO_WINDOW);
     }
     let mut child = command.spawn()?;
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
-    let reader = std::thread::spawn(move || {
-        use std::io::Read;
-        let mut text = String::new();
-        if let Some(mut stdout) = stdout {
-            let _ = stdout.read_to_string(&mut text);
-        }
-        text
-    });
-    let errors = std::thread::spawn(move || {
-        use std::io::Read;
-        let mut text = String::new();
-        if let Some(mut stderr) = stderr {
-            let _ = stderr.read_to_string(&mut text);
-        }
-        text
-    });
+    let stdout = child.stdout.take().map(PipeReader::start);
+    let stderr = child.stderr.take().map(PipeReader::start);
     let deadline = Instant::now() + Duration::from_secs(10);
     let status = loop {
         match child.try_wait()? {
@@ -193,8 +178,10 @@ fn package_info(mut command: Command, dir: &Path, flags: &[String]) -> IdeResult
             }
         }
     };
-    let text = reader.join().unwrap_or_default();
-    let errors = errors.join().unwrap_or_default();
+    let text = |pipe: Option<PipeReader>| {
+        String::from_utf8_lossy(&pipe.map_or_else(Vec::new, PipeReader::finish)).into_owned()
+    };
+    let (text, errors) = (text(stdout), text(stderr));
     if !status.success() {
         return Err(IdeError::invalid(format!("Go package discovery failed: {errors}")));
     }
@@ -325,6 +312,18 @@ pub fn prepare_test_file(root: &Path, config: &mut RunConfig) -> IdeResult<()> {
 mod test_scope_tests {
     use super::*;
 
+    /// A `go` of a version manager may start its daemon, which inherits the pipes.
+    #[cfg(unix)]
+    #[test]
+    fn package_info_does_not_wait_for_what_go_leaves_running() {
+        let dir = tempfile::tempdir().unwrap();
+        let go = dir.path().join("go");
+        ide_core::script::write_executable_script(&go, "#!/bin/sh\nsleep 15 &\necho '{\"Name\": \"main\"}'\n");
+        let start = Instant::now();
+        assert_eq!(package_info(Command::new(&go), dir.path(), &[]).unwrap()["Name"], "main");
+        assert!(start.elapsed() < Duration::from_secs(10), "waited {:?}", start.elapsed());
+    }
+
     #[test]
     fn finds_declarations_without_requiring_a_testing_import_spelling() {
         assert_eq!(
@@ -337,7 +336,7 @@ mod test_scope_tests {
 
     #[test]
     fn rejects_names_shared_by_internal_and_external_test_packages() {
-        if Command::new("go").arg("version").output().is_err() {
+        if !ide_core::needs::works("go", "go", &["version"]) {
             return;
         }
         let dir = tempfile::tempdir().unwrap();

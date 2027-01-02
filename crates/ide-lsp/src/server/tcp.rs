@@ -6,6 +6,7 @@
 
 use super::launch::LaunchError;
 use ide_core::CancellationToken;
+use ide_core::redact::PROGRAM_OUTPUT;
 use ide_jsonrpc::{Handler, Peer};
 use ide_language::LanguageServerConfig;
 use parking_lot::Mutex;
@@ -103,7 +104,8 @@ pub(crate) fn connect_or_start(
         .kill_on_drop(true);
     let mut child =
         cmd.spawn().map_err(|e| LaunchError::Failed(format!("failed to start {}: {e}", binary.display())))?;
-    tracing::info!("{}: started {} {}, waiting for {target}", config.name, binary.display(), args.join(" "));
+    tracing::info!("{}: started {}, waiting for {target}", config.name, binary.display());
+    tracing::info!(target: PROGRAM_OUTPUT, "{}: started with {}", config.name, args.join(" "));
 
     let tail: Arc<Mutex<VecDeque<String>>> = Arc::default();
     let on_line: Arc<dyn Fn(String) + Send + Sync> = {

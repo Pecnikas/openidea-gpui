@@ -20,8 +20,6 @@ pub(crate) mod openidea;
 pub(crate) mod discover;
 pub(crate) mod normalize;
 
-pub(crate) use normalize::base64 as normalize_base64;
-
 use ide_jsonrpc::{Handler, Peer, RpcError, codes};
 use normalize::Normalizer;
 use parking_lot::Mutex;
