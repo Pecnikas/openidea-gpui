@@ -1,0 +1,51 @@
+# The lanes of Demo
+fastlane_version "2.200.0"
+default_platform(:ios)
+
+before_all do |lane|
+  ensure_git_status_clean if is_ci
+end
+
+desc "Bumps the build number"
+private_lane :bump do |options|
+  increment_build_number(build_number: options[:build])
+end
+
+platform :ios do
+  desc "Runs the unit tests"
+  desc "and the UI tests"
+  lane :test do |options|
+    scan(scheme: options.fetch(:scheme, "Demo"), devices: ["iPhone 16"], clean: true)
+  end
+
+  desc "Uploads a beta to TestFlight"
+  lane :beta do |options|
+    bump(build: options[:build])
+    match(type: "appstore", readonly: is_ci)
+    gym(scheme: "Demo", export_method: "app-store")
+    pilot(skip_waiting_for_build_processing: true, changelog: options[:notes]) unless options[:dry_run]
+    slack(message: "Build #{lane_context[SharedValues::BUILD_NUMBER]} is out")
+  end
+
+  lane :release do |version:, submit: false|
+    sh("echo #{version}")
+    UI.message("token #{ENV['SECRET']}")
+  end
+
+  private_lane :helper do
+    puts 1
+  end
+end
+
+platform :android do
+  lane :beta do
+    gradle(task: "bundleRelease")
+  end
+end
+
+lane :site do
+  puts "x"
+end
+
+error do |lane, exception, options|
+end

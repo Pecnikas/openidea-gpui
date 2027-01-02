@@ -453,6 +453,8 @@ impl Workspace {
         let remote_host = cx.new(|cx| crate::infra::deploy::RemoteHostPanel::new(backend.clone(), cx));
         let services = cx.new(|cx| crate::infra::services::ServicesPanel::new(backend.clone(), cx));
         let cargo = cx.new(|cx| crate::lang::rust::packages::cargo::CargoPanel::new(backend.clone(), window, cx));
+        let ios_tools =
+            cx.new(|cx| crate::lang::native::iostools::IosToolsPanel::new(weak.clone(), backend.clone(), cx));
         let npm_scripts = cx.new(|cx| crate::lang::web::npm::npmscripts::NpmPanel::new(run.clone(), weak.clone(), cx));
         let endpoints =
             cx.new(|cx| crate::http::endpoints::EndpointsPanel::new(backend.clone(), weak.clone(), window, cx));
@@ -464,6 +466,7 @@ impl Workspace {
         let panels: Vec<(ToolId, AnyView)> = vec![
             (ToolId::Cargo, cargo.clone().into()),
             (ToolId::NpmScripts, npm_scripts.clone().into()),
+            (ToolId::IosTools, ios_tools.into()),
             (ToolId::Endpoints, endpoints.clone().into()),
             (ToolId::UnitTests, unit_tests.clone().into()),
             (ToolId::Project, tree.clone().into()),
@@ -2391,6 +2394,10 @@ impl Workspace {
 
     pub fn unit_tests(&self) -> Entity<crate::lang::dotnet::unittests::UnitTestsPanel> {
         self.panel(ToolId::UnitTests).downcast().expect("the Unit Tests panel")
+    }
+
+    pub fn ios_tools(&self) -> Entity<crate::lang::native::iostools::IosToolsPanel> {
+        self.panel(ToolId::IosTools).downcast().expect("the iOS Tools panel")
     }
 
     pub fn npm_scripts(&self) -> Entity<crate::lang::web::npm::npmscripts::NpmPanel> {

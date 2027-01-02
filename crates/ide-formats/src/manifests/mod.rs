@@ -6,6 +6,7 @@
 //! A file is read on every keystroke, and most of the time while it is being written: nothing here gives up on a
 //! mistake. A string that is not closed ends with its line.
 
+mod apple;
 mod golang;
 mod gradle;
 mod gradle_kotlin;
@@ -89,6 +90,14 @@ pub enum Manifest {
     /// `go.mod` and `go.work`.
     GoMod,
     GoSum,
+    /// `Podfile`, a podspec, and fastlane's `Pluginfile`, whose lines read the same.
+    Podfile,
+    Fastfile,
+    /// An option of a fastlane action on each line: `Appfile`, `Gymfile`.
+    FastlaneSettings,
+    PackageSwift,
+    /// The `Package.resolved` of a Swift package.
+    PackageResolved,
 }
 
 impl Manifest {
@@ -100,6 +109,13 @@ impl Manifest {
             "pyproject.toml" => Self::Pyproject,
             "go.mod" | "go.work" => Self::GoMod,
             "go.sum" | "go.work.sum" => Self::GoSum,
+            "Podfile" | "Pluginfile" => Self::Podfile,
+            "Fastfile" => Self::Fastfile,
+            "Appfile" | "Matchfile" | "Gymfile" | "Scanfile" | "Deliverfile" | "Snapfile" | "Precheckfile"
+            | "Trainerfile" | "Screengrabfile" | "Supplyfile" => Self::FastlaneSettings,
+            "Package.swift" => Self::PackageSwift,
+            "Package.resolved" => Self::PackageResolved,
+            _ if name.ends_with(".podspec") => Self::Podfile,
             _ if name.ends_with(".versions.toml") => Self::Catalog,
             _ if name.ends_with(".gradle.kts") => Self::GradleKotlin,
             _ if name.ends_with(".gradle") => Self::GradleGroovy,
@@ -127,6 +143,11 @@ impl Manifest {
             Self::GradleGroovy => gradle::paint(text, &mut out),
             Self::GoMod => golang::module(text, &mut out),
             Self::GoSum => golang::sums(text, &mut out),
+            Self::Podfile => apple::ruby(ide_language::apple::podfile_paints(text), text, &mut out),
+            Self::Fastfile => apple::ruby(ide_language::apple::fastfile_paints(text, false), text, &mut out),
+            Self::FastlaneSettings => apple::ruby(ide_language::apple::fastfile_paints(text, true), text, &mut out),
+            Self::PackageSwift => apple::package_swift(text, &mut out),
+            Self::PackageResolved => scan::json(text, &mut |at| apple::resolved(text, &at, &mut out)),
         }
         out.retain(|(span, _)| !span.is_empty());
         debug_assert!(out.windows(2).all(|w| w[0].0.end <= w[1].0.start), "{out:?}");

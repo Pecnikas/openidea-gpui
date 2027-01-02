@@ -1,0 +1,4 @@
+<!-- OpenIDEA: iOS Tools tool window (a phone with a list of tasks) -->
+<svg width="16" height="16" viewBox="0 0 16 16" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect x="3.5" y="1.5" width="9" height="13" rx="2" stroke="#6C707E"/><path d="M6.5 3.5H9.5" stroke="#6C707E" stroke-linecap="round"/><path d="M6 7L7 8L8.5 6.5M6 11L7 12L8.5 10.5" stroke="#6C707E" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

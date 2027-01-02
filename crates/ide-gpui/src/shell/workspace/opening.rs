@@ -456,6 +456,7 @@ impl Workspace {
                         this.gradle.update(cx, |g, cx| g.project_opened(root.clone(), cx));
                         this.maven.update(cx, |m, cx| m.project_opened(root.clone(), cx));
                         this.sbt.update(cx, |s, cx| s.project_opened(root.clone(), cx));
+                        this.ios_tools().update(cx, |t, cx| t.project_opened(root.clone(), cx));
                         this.hierarchy().update(cx, |h, cx| h.project_opened(&root, cx));
                         if let Ok(cargo) =
                             this.panel(ToolId::Cargo).downcast::<crate::lang::rust::packages::cargo::CargoPanel>()
