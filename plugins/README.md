@@ -4570,8 +4570,8 @@ once.
   did, and its call stats (§3, _Sandbox and limits_). `host::log` lines go to
   the IDE log (_Show Log_ in Find Action) tagged with
   the plugin id; debug and trace lines are written when the IDE is started
-  with `RUST_LOG=info,ide_plugin=trace`. `eprintln!` output is logged as
-  well, and a panic's message is shown with the crash.
+  with `RUST_LOG=info,ide_plugin=trace`. `eprintln!` output is logged
+  then as well, and a panic's message is shown with the crash.
 
 ## 8. Distribution
 
