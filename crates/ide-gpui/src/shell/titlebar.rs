@@ -1,5 +1,5 @@
-//! Title bar widgets as the web ones: the project widget (initials avatar, name, popup) and the
-//! popup frame shared with the branch and run widgets.
+//! Title bar widgets: the project widget (initials avatar, name, popup) and the popup frame shared with the branch and
+//! run widgets.
 
 use crate::backend::Backend;
 use crate::shell::workspace::Workspace;
@@ -58,7 +58,7 @@ pub fn bar(window: &Window, project: Option<&str>, cx: &App) -> gpui_kit::compon
         .bg(crate::shell::look::title_background(cx.global::<theme::Setting>(), project, theme::palette(cx)))
 }
 
-/// IDEA's avatar initials (`projectInitials` of the web version).
+/// IDEA's avatar initials.
 pub fn initials(name: &str) -> String {
     let text = name.trim();
     let camel = {

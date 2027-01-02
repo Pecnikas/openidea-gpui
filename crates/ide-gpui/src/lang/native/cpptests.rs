@@ -1,6 +1,6 @@
 //! C / C++ test runners, as CLion's Google Test, Catch and Doctest configurations, and CTest: their console
 //! output (Catch2 v3: its TeamCity reporter) turned into test tree events, the arguments that make them report,
-//! the tests declared in a source file and the filters that run some of them (`src/features/run/testing/cpp.ts`).
+//! the tests declared in a source file and the filters that run some of them.
 
 use crate::exec::links::FileTarget;
 use crate::testing::testtree::{Event, LineParser, Status};
@@ -61,8 +61,6 @@ fn location(path: &[String], at: &At) -> Event {
 fn result(path: Vec<String>, status: Status, ms: Option<f64>) -> Event {
     Event::Result { path, status, ms }
 }
-
-// --- GoogleTest ---
 
 static GTEST_RUN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[ RUN {6}\] (.+)$").expect("a valid pattern"));
 /// Before a suite's tests; the line after them ends in a time instead. A typed suite's name can hold spaces and commas.
@@ -268,8 +266,6 @@ impl LineParser for GtestParser {
     }
 }
 
-// --- TeamCity service messages (Catch2's `--reporter teamcity`) ---
-
 /// `##teamcity[kind name='value' …]`: the kind and its attributes, unescaped.
 pub fn service_message(line: &str) -> Option<(String, HashMap<String, String>)> {
     let body = line.trim().strip_prefix("##teamcity[")?.strip_suffix(']')?;
@@ -352,8 +348,6 @@ impl LineParser for Catch2Parser {
         }
     }
 }
-
-// --- doctest ---
 
 static DOCTEST_RULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^={20,}$").expect("a valid pattern"));
 static DOCTEST_DURATION: LazyLock<Regex> =
@@ -457,8 +451,6 @@ impl LineParser for DoctestParser {
     }
 }
 
-// --- CTest ---
-
 static CTEST_START: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^\s*Start\s+\d+: (.+?)\s*$").expect("a valid pattern"));
 static CTEST_RESULT: LazyLock<Regex> = LazyLock::new(|| {
@@ -510,8 +502,6 @@ impl LineParser for CtestParser {
         self.failed_output.clone().map(|path| vec![Event::Output { path, line: line.to_owned() }]).unwrap_or_default()
     }
 }
-
-// --- meson test ---
 
 static MESON_RESULT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^\s*\d+/\d+\s+(\S.*?)\s+(OK|FAIL|SKIP|TIMEOUT|ERROR|EXPECTEDFAIL|UNEXPECTEDPASS|INTERRUPT)\s+(\d+(?:\.\d+)?)s\b")
@@ -574,8 +564,6 @@ pub fn parser(framework: CppFramework) -> Box<dyn LineParser> {
         CppFramework::Meson => Box::<MesonParser>::default(),
     }
 }
-
-// --- launching ---
 
 static DOCTEST_DURATION_ARG: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^--?(dt-)?(d|duration)(=|$)").expect("a valid pattern"));
@@ -714,8 +702,6 @@ pub fn filter(framework: CppFramework, test: &Declaration) -> Vec<String> {
         CppFramework::Ctest | CppFramework::Meson => Vec::new(),
     }
 }
-
-// --- rerun failed ---
 
 /// Catch2 options that take a value: a word after them is not a test spec.
 const CATCH2_VALUED: &[&str] = &[

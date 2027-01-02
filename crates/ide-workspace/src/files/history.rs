@@ -1,14 +1,13 @@
 use ide_core::{IdeError, IdeResult};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HistoryKind {
     /// A stored revision of `path`.
@@ -19,7 +18,7 @@ pub enum HistoryKind {
     Label,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HistoryEntry {
     /// Content hash (blake3 hex); identifies the stored blob. Empty for labels.
@@ -35,7 +34,6 @@ pub struct HistoryEntry {
     /// document text leaves out, for Undo and Revert of a deleted file. `id` itself when they are
     /// the text's own UTF-8.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(skip)]
     undo_blob: Option<UndoBlob>,
 }
 
@@ -80,7 +78,7 @@ fn repeats(last: &(String, Option<String>), version: &(String, Option<String>)) 
 }
 
 /// Changes under a folder (Show History on a directory).
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectoryHistory {
     /// Snapshots of files under the folder and labels, newest first.
@@ -91,7 +89,7 @@ pub struct DirectoryHistory {
 
 /// Paths and contents captured for one delete operation. Directory history is
 /// intentionally broader and can contain paths deleted in an earlier operation.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletionUndo {
     directories: Vec<ide_core::IpcPath>,
@@ -106,7 +104,7 @@ impl DeletionUndo {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeletedFile {
     path: ide_core::IpcPath,

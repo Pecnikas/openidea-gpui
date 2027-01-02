@@ -2,19 +2,17 @@
 //! Attaching folders writes only the primary project's `.openidea/` directory.
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 
 pub const FILE: &str = ".openidea/workspace.json";
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
     pub version: u32,
     pub name: String,
     #[serde(serialize_with = "serialize_projects")]
-    #[specta(type = Vec<String>)]
     pub projects: Vec<PathBuf>,
 }
 

@@ -10,7 +10,6 @@ use crate::script::budget::{Budget, MAX_BYTES};
 use ide_core::CancellationToken;
 use ide_core::{IdeError, IdeResult, IpcPath};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
@@ -22,7 +21,7 @@ const MAX_LISTED_HITS: usize = 20;
 
 /// One request a `run` expands to. `file` is the file that contains the request.
 /// `overrides` are closest-to-the-user first: an outer `(@…)` wins over an inner one.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunStep {
     pub file: IpcPath,

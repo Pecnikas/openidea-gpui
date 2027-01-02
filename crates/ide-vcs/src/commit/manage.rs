@@ -4,11 +4,10 @@ use crate::api::Repo;
 use crate::cli::{self, run};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
 /// Merge dialog › Modify options (shared by the Pull dialog).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeOptions {
     #[serde(default)]
@@ -29,7 +28,7 @@ pub struct MergeOptions {
     pub message: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum MergeOutcome {
     Done,
@@ -41,7 +40,7 @@ pub enum MergeOutcome {
 }
 
 /// Rebase dialog options.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RebaseOptions {
     /// Replay the selected commits onto this revision instead.
@@ -60,7 +59,7 @@ pub struct RebaseOptions {
     pub autosquash: Option<bool>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Worktree {
     pub path: ide_core::IpcPath,
@@ -74,12 +73,11 @@ pub struct Worktree {
     pub prunable: bool,
     /// This worktree belongs to a repository checked out as a submodule.
     #[serde(default)]
-    #[specta(optional)]
     pub submodule: bool,
 }
 
 /// Manage Remotes edits.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
 pub enum RemoteEdit {
     Add {

@@ -10,7 +10,6 @@
 
 use ide_extension::{ExtensionPoint, Package, Placement, Prepared, UiContribution, UiStore, decode};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,7 +19,7 @@ pub const POINT_ID: &str = "themes";
 const MAX_TOKENS: usize = 512;
 const MAX_VALUE_LEN: usize = 256;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ThemeKind {
     Dark,
@@ -28,7 +27,7 @@ pub enum ThemeKind {
 }
 
 /// `{"id", "name", "kind", "tokens": {"--bg-app": "#002b36", ...}, "backgroundImage"?: {...}}`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ThemeDef {
     pub id: String,
@@ -41,7 +40,7 @@ pub struct ThemeDef {
 }
 
 /// A theme's background image; a value left out keeps the IDE's default.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ThemeBackgroundImage {
     /// Relative to the package in the theme file; the resolved absolute path once loaded.

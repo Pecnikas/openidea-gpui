@@ -1,14 +1,14 @@
-//! C / C++ in the editor tab (web `editor/lsp/semantic/cpp/generate.ts`, `unimplemented.ts`): the Generate rows of
+//! C / C++ in the editor tab: the Generate rows of
 //! a class or struct with their field chooser, and the "Function declared but never defined" inspection, whose
 //! problems get Create Definition and Implement Inline as quick fixes. The code is read and written by `cppgen`.
 
 use crate::code::lsp::{Slot, pos_at};
 use crate::edit::actions::{Out, Sel};
 use crate::edit::editor::DocView;
-use crate::lang::native::cppgen::{self, Field, Generator, Prototype};
 use crate::ui::prompt::Level;
 use gpui_kit::component::input::Rope;
 use gpui_kit::*;
+use ide_codegen::cppgen::{self, Field, Generator, Prototype};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;

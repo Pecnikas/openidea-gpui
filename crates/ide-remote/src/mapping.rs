@@ -6,7 +6,6 @@ use ide_core::remote_settings::{DeploymentServer, DeploymentSettings};
 use ide_ssh::sftp::join;
 use percent_encoding::{AsciiSet, CONTROLS, utf8_percent_encode};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Component, Path, PathBuf};
 
 /// What a file name may hold but a URL path may not: `a#1.html` must not become a fragment.
@@ -37,7 +36,7 @@ pub struct Mappings {
 }
 
 /// A mapping resolved by the backend for the Remote Host browser.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ResolvedMapping {
     pub local: IpcPath,
     pub deployment: String,
