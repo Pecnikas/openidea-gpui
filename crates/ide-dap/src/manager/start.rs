@@ -230,7 +230,7 @@ impl DebugManager {
             arguments["program"] = json!(program);
             if config.adapter == "lldb-dap" {
                 let toolchain = cargo_args.first().filter(|a| a.starts_with('+')).map(String::as_str);
-                if let Some(mut load) = rust_formatters::init_commands(&cwd, toolchain).await {
+                if let Some(mut load) = rust_formatters::init_commands(&cwd, toolchain, &config.env).await {
                     if let Some(Value::Array(own)) = arguments.get("initCommands") {
                         load.extend(own.iter().filter_map(|c| c.as_str().map(str::to_owned)));
                     }
@@ -241,7 +241,7 @@ impl DebugManager {
         // A Rust program built outside Cargo: lldb-dap loads the toolchain's formatters for it too.
         if arguments.as_object_mut().and_then(|o| o.remove("rustFormatters")).is_some()
             && config.adapter == "lldb-dap"
-            && let Some(mut load) = rust_formatters::init_commands(&cwd, None).await
+            && let Some(mut load) = rust_formatters::init_commands(&cwd, None, &config.env).await
         {
             if let Some(Value::Array(own)) = arguments.get("initCommands") {
                 load.extend(own.iter().filter_map(|c| c.as_str().map(str::to_owned)));

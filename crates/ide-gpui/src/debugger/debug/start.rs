@@ -2,6 +2,21 @@
 
 use super::*;
 
+/// The variables of `config` with those of its environment files under them, as the session gets them.
+async fn whole_env(
+    host: &ide_host::Host,
+    w: &str,
+    config: &ide_run::RunConfig,
+) -> ide_core::IdeResult<BTreeMap<String, String>> {
+    let mut env = if config.extras.env_files.iter().any(|f| !f.trim().is_empty()) {
+        ops::run::run_env_files(host, w, config.clone()).await?
+    } else {
+        BTreeMap::new()
+    };
+    env.extend(config.env.clone());
+    Ok(env)
+}
+
 impl Debugger {
     /// Attaches the debugger of a process Attach to Process listed; the editor's breakpoints go with it.
     pub fn attach_process(&mut self, process: ide_dap::attach::AttachableProcess, cx: &mut Context<Self>) {
@@ -209,11 +224,7 @@ impl Debugger {
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             stop_and_wait(&host, &w, &stale).await?;
             let mut config = crate::lang::py::python::with_project_interpreter(&host, &w, config).await;
-            if config.extras.env_files.iter().any(|f| !f.trim().is_empty()) {
-                let mut env = ops::run::run_env_files(&host, &w, config.clone()).await?;
-                env.extend(std::mem::take(&mut config.env));
-                config.env = env;
-            }
+            config.env = whole_env(&host, &w, &config).await?;
             if crate::exec::run::is_local_dotnet(&config) && config.debug_adapter.as_deref() == Some("netcoredbg") {
                 config = ops::run::run_dotnet_resolve(&host, &w, config, true).await?;
             }
@@ -324,7 +335,7 @@ impl Debugger {
     /// Asks to stop the processes of the binary `config` builds or starts, then debugs it. lldb-dap can hang when
     /// the build rewrites a binary that is still running (#32).
     fn check_running(&mut self, config: ide_run::RunConfig, root: &Path, cx: &mut Context<Self>) {
-        let Ok(launch) = launch::launch_config(&config, &root.to_string_lossy()) else {
+        let Ok(mut launch) = launch::launch_config(&config, &root.to_string_lossy()) else {
             return self.start_checked(Some(config), false, false, cx);
         };
         // Starting until the look ends: Debug pressed again meanwhile asks nothing twice.
@@ -333,7 +344,9 @@ impl Debugger {
         // A program one of the IDE's own sessions debugs is not asked about: a session of the same configuration is
         // replaced (and stopped) anyway, and one of another configuration keeps running. The program of a session
         // that is over may take a moment to exit: that is waited for.
-        let found = self.backend.call(cx, move |host, _| async move {
+        let of = config.clone();
+        let found = self.backend.call(cx, move |host, w| async move {
+            launch.env = whole_env(&host, &w, &of).await?;
             let found = ide_dap::rebuild::running_debuggees(&launch).await?;
             if found.is_empty() {
                 return Ok(found);
