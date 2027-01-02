@@ -21,6 +21,7 @@ Conventions:
 - Crates keep their own error types internally (`thiserror`, `anyhow`) and convert to `IdeError` at their public edge.
 - Log with `tracing`, not `println!`. In `openidea-server`, stdout carries the protocol.
 - Blocking or long work goes to `spawn_blocking` / rayon and honours a `CancellationToken`.
+- Two shapes cost minutes of build time and are avoided. A state struct that many futures or closures hold (`Host`, `Project`, `PluginHost`) keeps its fields behind `Sealed` (`crates/ide-host/src/sealed.rs`, which has the measurement): rustc proves `Send` and `Sync` from the fields again for each such body. A generic function that spawns a task boxes the future first and hands it to a function that isn't generic (`Backend::call` in `ide-gpui`): the runtime's task code is compiled for each future type.
 
 ## Comments
 

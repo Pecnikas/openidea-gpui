@@ -157,6 +157,13 @@ pub struct Core {
 }
 
 impl Core {
+    /// Runs `work` on the host runtime. It takes a boxed future so that the runtime's task code is compiled once:
+    /// [`Backend::call`] has over a thousand callers, each with a future of its own type, and a copy of that code for
+    /// each was a tenth of this crate's machine code.
+    fn spawn(&self, work: std::pin::Pin<Box<dyn Future<Output = ()> + Send>>) {
+        self.runtime.spawn(work);
+    }
+
     pub fn host(&self) -> Arc<Host> {
         self.host.clone()
     }
@@ -771,9 +778,9 @@ impl Backend {
     {
         let (done, result) = futures::channel::oneshot::channel();
         let (host, window) = (self.host.clone(), self.window.clone());
-        self.core.runtime.spawn(async move {
+        self.core.spawn(Box::pin(async move {
             done.send(f(host, window).await).ok();
-        });
+        }));
         cx.spawn(async move |_| {
             result.await.unwrap_or_else(|_| Err(IdeError::new(ide_core::error::ErrorKind::Cancelled, "host stopped")))
         })
@@ -803,10 +810,10 @@ impl Backend {
         Fut: Future<Output = BackendEvent> + Send + 'static,
     {
         let (host, window, tx) = (self.host.clone(), self.window.clone(), self.tx.clone());
-        self.core.runtime.spawn(async move {
+        self.core.spawn(Box::pin(async move {
             let event = f(host, window.clone()).await;
             tx.unbounded_send((window, event)).ok();
-        });
+        }));
     }
 
     /// Closes the projects of all windows and stops the host.

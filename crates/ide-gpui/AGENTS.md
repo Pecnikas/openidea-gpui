@@ -23,6 +23,10 @@ for. Run one file, or one test of it:
 `xvfb-run cargo nextest run -p ide-gpui --test <folder> <file>::<name>` (without `xvfb-run` on macOS and Windows). Not
 with `cargo test`: the tests of a binary need a process each.
 
+Two shapes cost minutes of build time here and in `ide-host`. A state struct that many futures hold keeps its fields
+behind `Sealed` (`crates/ide-host/src/sealed.rs` says why and how to measure it). A generic function that spawns boxes
+the future first and spawns it from a function that isn't generic, as `Backend::call` does.
+
 ## Where a module goes
 
 `src/` has one folder per feature area; `src/<area>.rs` says what the area holds and lists its modules. A new module

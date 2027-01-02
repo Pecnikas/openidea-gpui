@@ -6,9 +6,35 @@ use std::ops::Range;
 /// code, prompts, passwords. The app's log file leaves them out unless `RUST_LOG` asks for them.
 pub const PROGRAM_OUTPUT: &str = "program_output";
 
+/// Warns that something failed, and says with the target [`PROGRAM_OUTPUT`] what the other program said about it: the
+/// log file has the first and not the second. `warn_with_output!(what it said, "git status of {}", root.display())`
+#[macro_export]
+macro_rules! warn_with_output {
+    ($said:expr, $($what:tt)+) => {{
+        tracing::warn!($($what)+);
+        tracing::warn!(target: $crate::redact::PROGRAM_OUTPUT, "{}: {}", format_args!($($what)+), $said);
+    }};
+}
+
 /// Names whose value (`name=value`, `name: value`, `--name value`) is secret, in lower case; a part of a longer name counts.
-const SECRET_NAMES: [&str; 8] =
-    ["password", "passwd", "passphrase", "secret", "token", "api_key", "apikey", "signature"];
+const SECRET_NAMES: [&str; 13] = [
+    "password",
+    "passwd",
+    "passphrase",
+    "_pass",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "private_key",
+    "privatekey",
+    "access_key",
+    "accesskey",
+    "signature",
+];
+
+/// Files that errors and backtraces name with a position: `secrets.rs:317:9` is no secret.
+const SOURCE_EXTENSIONS: [&str; 8] = ["rs", "json", "toml", "yaml", "yml", "java", "kt", "ts"];
 
 /// What stands before the value of the file in serde's errors: `invalid type: string "…", expected …`.
 const QUOTING_ERRORS: [&str; 2] = ["invalid type: string \"", "invalid value: string \""];
@@ -89,6 +115,9 @@ fn named_secrets(line: &str) -> String {
         if !SECRET_NAMES.iter().any(|secret| name.contains(secret)) {
             continue;
         }
+        if has_position(&name, &line[at..]) || counts_tokens(&name, &line[at..]) {
+            continue;
+        }
         let Some(value) = value_after(line, start, at) else { continue };
         out.push_str(&line[done..value.start]);
         out.push_str("<REDACTED>");
@@ -96,6 +125,25 @@ fn named_secrets(line: &str) -> String {
     }
     out.push_str(&line[done..]);
     out
+}
+
+/// A source file with its line and column after it. Both are required: `password: 123456` has one number.
+fn has_position(name: &str, after: &str) -> bool {
+    let number = |text: &str| text.bytes().take_while(u8::is_ascii_digit).count();
+    let extension = name.rsplit_once('.').map(|(_, extension)| extension);
+    let Some(line) = after.strip_prefix(':') else { return false };
+    let digits = number(line);
+    extension.is_some_and(|e| SOURCE_EXTENSIONS.contains(&e))
+        && digits > 0
+        && line[digits..].strip_prefix(':').is_some_and(|column| number(column) > 0)
+}
+
+/// How many tokens a model may use or has used: `"max_tokens":4096`, `input_tokens=12`.
+fn counts_tokens(name: &str, after: &str) -> bool {
+    let value = after.trim_start_matches(['"', '\\', ' ']);
+    let Some(value) = value.strip_prefix([':', '=']).map(|value| value.trim_start_matches(' ')) else { return false };
+    let rest = value.trim_start_matches(|c: char| c.is_ascii_digit());
+    name.ends_with("_tokens") && rest.len() < value.len() && rest.chars().next().is_none_or(|c| " ,}])\n".contains(c))
 }
 
 /// What follows the secret name at `start..end` of `line` and is to be hidden; the blanks after a `=` go with it.
@@ -238,6 +286,8 @@ mod tests {
             ("GET /x?access_token=hunter2&page=2", "GET /x?access_token=<REDACTED>&page=2"),
             ("API-KEY = \"hunter 2\", next", "API-KEY =<REDACTED>, next"),
             ("token='hunter2", "token=<REDACTED>"),
+            ("+ export DB_PASS=hunter2", "+ export DB_PASS=<REDACTED>"),
+            ("AWS_SECRET_ACCESS_KEY=hunter2 privateKey=x", "AWS_SECRET_ACCESS_KEY=<REDACTED> privateKey=<REDACTED>"),
             ("token=", "token="),
             ("total_ms=12 path=/a/b", "total_ms=12 path=/a/b"),
             ("пароль password=ёж", "пароль password=<REDACTED>"),
@@ -251,6 +301,53 @@ mod tests {
             ("the password is wrong", "the password is wrong"),
         ] {
             assert_eq!(log_text(text), logged);
+        }
+    }
+
+    /// Without the position of a panic or the reason of a failure the log is of no use.
+    #[test]
+    fn the_log_keeps_what_is_no_secret() {
+        for text in [
+            "ERROR panic: thread 'main' panicked at crates/ide-ssh/src/secrets.rs:317:9:",
+            "             at /x/tokio-util-0.7.13/src/sync/cancellation_token.rs:292:9",
+            "cannot parse agent-secrets.json:3:14: expected a comma",
+            r#"{"max_tokens":4096,"model":"m","error":"overloaded"}"#,
+            r#"{\"input_tokens\": 12}"#,
+            "input_tokens=12 output_tokens=7",
+            "WARN ide_ssh::secrets: no credential store: locked",
+            "credential store: cannot read an entry (me@host): locked",
+            "credential store: could not forget an entry (proxy-password): locked",
+            "credential store: could not remove a file (/d/saved-passwords.json): denied",
+            "credential store: the list of entries (/d/saved-passwords.json): damaged; moved to /d/old",
+            "credential store: an entry does not fit and is forgotten (github-token): too long",
+            "credential store: could not move an entry there (github-token): locked",
+            "could not check ssh-passwords.json for old credentials: denied",
+            "a password is not in the credential store: locked",
+            "the single sign-on is not in the credential store: locked",
+            "cannot tell whether an SSH password is saved, the question failed: closed",
+            "a plugin's value (api_key) is kept in the plugin's data directory: locked",
+            "a plugin's value (acme.ai/token): locked",
+            "agent settings: API_TOKEN is kept in the file (/d/agent-secrets.json): locked",
+        ] {
+            assert_eq!(log_text(text), text);
+        }
+        for text in [
+            "password: 123456",
+            "password:123456:7",
+            "db.password:123456:7",
+            "secrets.rs: hunter2",
+            "secret.json:123456",
+            "passwords: 1, 2",
+            "tokens: 123456",
+            "max_tokens: hunter2",
+            "max_tokens: 12hunter2",
+            r#"{"access_token":123456}"#,
+        ] {
+            let logged = log_text(text);
+            assert!(
+                !logged.contains("hunter2") && !logged.contains("123456") && logged.contains("<REDACTED>"),
+                "{logged}"
+            );
         }
     }
 

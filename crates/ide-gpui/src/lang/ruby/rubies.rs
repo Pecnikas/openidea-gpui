@@ -287,7 +287,7 @@ impl Rubies {
                         this.status = Some(status);
                     }
                     Ok(_) => {}
-                    Err(e) => tracing::warn!("cannot resolve the project Ruby: {}", e.message),
+                    Err(e) => ide_core::warn_with_output!(e.message, "cannot resolve the project Ruby"),
                 }
                 this.refresh = None;
                 cx.notify();

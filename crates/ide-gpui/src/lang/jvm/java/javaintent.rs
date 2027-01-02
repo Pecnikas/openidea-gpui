@@ -3,8 +3,8 @@
 //! They read the syntax tree, so they are offered before the language server is ready.
 
 use crate::backend::Backend;
+use crate::code::edits::{Carried, stamp};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::LanguageId;
@@ -98,7 +98,7 @@ impl CodeActionProvider for Strings {
     ) -> Task<Result<()>> {
         match action.data {
             Some(serde_json::Value::String(text)) => cx.write_to_clipboard(ClipboardItem::new_string(text)),
-            _ => crate::lang::py::pyintent::perform(state, action, window, cx),
+            _ => crate::code::edits::perform(state, action, window, cx),
         }
         Task::ready(Ok(()))
     }
