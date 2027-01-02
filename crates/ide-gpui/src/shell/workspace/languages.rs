@@ -212,7 +212,7 @@ impl Workspace {
                     }
                     Ok(())
                 });
-                backend.report(reported::SETTING_NOT_SAVED, task, cx);
+                backend.report(crate::backend::SETTING_NOT_SAVED, task, cx);
             }
         };
         let command = |name: &'static str| vec![("checkCommand", serde_json::Value::from(name))];
