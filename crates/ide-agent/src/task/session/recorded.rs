@@ -13,6 +13,9 @@ pub(crate) const HISTORY_LOAD_WAIT: Duration = Duration::from_secs(15);
 /// Reads this soon after a failed load get its error instead of starting the agent again.
 pub(crate) const HISTORY_RETRY_AFTER: Duration = Duration::from_secs(1);
 
+const RESTRICTED_HISTORY: &str =
+    "Project is in Restricted Mode. Trust the project to let the agent load this conversation.";
+
 /// Agents whose recorded sessions can become tasks (import, fork).
 pub(crate) const RECORDED_SESSION_AGENTS: [&str; 4] = ["claude", "codex", "copilot", "jcode"];
 
@@ -35,7 +38,12 @@ impl Task {
         self.shared.runtime.spawn(async move {
             // Every load runs an agent process with its MCP servers: a batch of them takes turns.
             let slot = slots.running.acquire().await;
-            let loaded = task.ensure_session_for(epoch, OpenFor::History).await;
+            // Reading a conversation is allowed in Restricted Mode, starting the agent for it is not. Trust may
+            // also have been taken back while this load waited for its turn.
+            let loaded = match task.check_dispatch_trust() {
+                Ok(()) => task.ensure_session_for(epoch, OpenFor::History).await,
+                Err(_) => Err(RESTRICTED_HISTORY.to_owned()),
+            };
             let end = match loaded {
                 Ok(_) => {
                     task.mark_context_usage_stale();
