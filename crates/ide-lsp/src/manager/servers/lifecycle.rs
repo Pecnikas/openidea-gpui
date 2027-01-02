@@ -184,7 +184,7 @@ impl LspManager {
                 return;
             }
             Err(LaunchError::Failed(message)) => {
-                tracing::warn!("{}: {message}", server.name);
+                ide_core::warn_with_output!(message, "{} did not start", server.name);
                 if server.fail_start(
                     generation,
                     Conn::Failed,
@@ -249,7 +249,7 @@ impl LspManager {
                 caps
             }
             Err(e) => {
-                tracing::warn!("{}: initialize failed: {e}", server.name);
+                ide_core::warn_with_output!(e, "{}: initialize failed", server.name);
                 match e {
                     // The server is exiting: let it, so the crash report has its exit code and last output.
                     RpcError::Closed => {

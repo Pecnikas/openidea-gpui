@@ -703,7 +703,7 @@ async fn check(
         None
     } else {
         kotlin_classpath(host, window, input.clone(), &cancel).await.unwrap_or_else(|e| {
-            tracing::info!("detekt runs without types: {}", e.message);
+            ide_core::warn_with_output!(e.message, "detekt runs without types");
             None
         })
     };
