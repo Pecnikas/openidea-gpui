@@ -67,7 +67,9 @@ fn areas(local_desktop: bool) -> Vec<(&'static str, Vec<tool::Tool>)> {
     if local_desktop {
         areas.push((DEV_CONTAINERS, devcontainer::tools()));
     }
-    areas.push(("Plugins", plugins::tools()));
+    if crate::plugins::enabled() {
+        areas.push(("Plugins", plugins::tools()));
+    }
     areas
 }
 
