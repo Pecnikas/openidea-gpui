@@ -219,9 +219,11 @@ impl Git {
 
     pub fn new(workspace: WeakEntity<Workspace>, backend: Backend, cx: &mut Context<Self>) -> Self {
         let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
-            BackendEvent::Ide(IdeEvent::VcsChanged { .. }) | BackendEvent::Saved { result: Ok(()), .. } => {
+            BackendEvent::Ide(IdeEvent::VcsChanged { .. }) => {
+                this.retry_histories(cx);
                 this.refresh(cx)
             }
+            BackendEvent::Saved { result: Ok(()), .. } => this.refresh(cx),
             BackendEvent::Ide(IdeEvent::SettingsChanged { .. }) => this.load_root_branches(cx),
             // A status run rewrites `.git/index`, so a batch with nothing outside `.git` is left alone.
             BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, ignore_rules })

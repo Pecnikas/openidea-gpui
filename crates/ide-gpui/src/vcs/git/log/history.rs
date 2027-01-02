@@ -24,6 +24,8 @@ pub struct HistoryTab {
     pub rows: Vec<HistoryRow>,
     pub selected: Option<usize>,
     pub loading: bool,
+    /// The repository changed since the tab asked: an error may be about the state before.
+    outdated: bool,
     pub error: Option<String>,
 }
 
@@ -55,6 +57,9 @@ impl Git {
         self.worktrees_shown = false;
         if let Some(i) = self.histories.iter().position(|t| t.path == path && t.lines == lines) {
             self.history_shown = Some(i);
+            if self.histories[i].error.is_some() {
+                self.load_history(i, cx);
+            }
             return cx.notify();
         }
         self.histories.push(HistoryTab {
@@ -62,12 +67,30 @@ impl Git {
             lines,
             rows: Vec::new(),
             selected: None,
-            loading: true,
+            loading: false,
+            outdated: false,
             error: None,
         });
         let at = self.histories.len() - 1;
         self.history_shown = Some(at);
-        let path = path.to_path_buf();
+        self.load_history(at, cx);
+        cx.notify();
+    }
+
+    /// The repository changed, or was found only now: the histories that could not be read are asked for again.
+    pub(in crate::vcs::git) fn retry_histories(&mut self, cx: &mut Context<Self>) {
+        for i in 0..self.histories.len() {
+            self.histories[i].outdated = true;
+            if self.histories[i].error.is_some() {
+                self.load_history(i, cx);
+            }
+        }
+    }
+
+    fn load_history(&mut self, i: usize, cx: &mut Context<Self>) {
+        let Some(tab) = self.histories.get_mut(i).filter(|t| !t.loading) else { return };
+        (tab.loading, tab.outdated, tab.error) = (true, false, None);
+        let (path, lines) = (tab.path.clone(), tab.lines);
         let task = self.backend.call(cx, {
             let path = path.clone();
             move |host, w| async move {
@@ -100,10 +123,12 @@ impl Git {
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
-                if let Some(tab) = this.histories.iter_mut().find(|t| t.path == path && t.lines == lines) {
+                if let Some(i) = this.histories.iter().position(|t| t.path == path && t.lines == lines) {
+                    let tab = &mut this.histories[i];
                     tab.loading = false;
                     match result {
                         Ok(rows) => tab.rows = rows,
+                        Err(_) if tab.outdated => this.load_history(i, cx),
                         Err(e) => tab.error = Some(e.message),
                     }
                 }
@@ -112,7 +137,6 @@ impl Git {
             .ok();
         })
         .detach();
-        cx.notify();
     }
 
     pub fn close_history(&mut self, i: usize, cx: &mut Context<Self>) {
