@@ -141,8 +141,6 @@ impl Tree {
         let task = self.backend.call(cx, {
             let (from, to) = (from.clone(), to.clone());
             move |host, w| async move {
-                // A change of case only, on a disk that ignores case, names the file itself.
-                ide_vfs::validate_rename(&from, &to)?;
                 let list = vec![ide_core::FileMove { from: from.into(), to: to.into() }];
                 let request = ide_core::RequestId::next();
                 ops::refactor::refactor_file_move_edits(&host, &w, request, list).await
@@ -233,10 +231,8 @@ impl Tree {
             .collect();
         // An undo pressed in one of them before the move is done waits for it.
         self.editors.update(cx, |a, cx| a.file_move_begins(&references, cx));
+        // The host checks the paths before it changes anything: in a remote window they are not on this computer.
         let task = self.backend.call(cx, move |host, w| async move {
-            for m in &list {
-                ide_vfs::validate_rename(&m.from, &m.to)?;
-            }
             let edited = references.iter().map(|path| ide_workspace::file_moves::moved_path(path, &list)).collect();
             let id = ops::refactor::refactor_move_files(&host, &w, list, edit, label.into()).await?;
             Ok((id, edited))

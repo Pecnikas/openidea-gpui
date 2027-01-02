@@ -8,6 +8,7 @@ use ide_host::Host;
 use ide_jsonrpc::Peer;
 use ide_ssh::shell::quote;
 use ide_ssh::{RemoteFs, Session};
+use ide_tools::server::ReleaseSource;
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -156,7 +157,7 @@ impl Prepared {
         let command = if self.windows {
             windows::attach_command(&self.session, &data, &self.root).await?
         } else {
-            let bin = ensure_server(&self.session, &data).await?;
+            let bin = ensure_server(&self.session, &data, &ReleaseSource::default()).await?;
             ide_ssh::shell::posix_command(&format!("{} --attach {} 2>&1", quote(&bin), quote(&self.root)))
         };
         let stream = self
@@ -217,11 +218,11 @@ pub(super) enum Server {
 }
 
 impl Server {
-    pub(super) async fn path(self, data: &Path) -> IdeResult<PathBuf> {
-        let data = data.to_owned();
+    async fn path(self, data: &Path, source: &ReleaseSource) -> IdeResult<PathBuf> {
+        let (data, source) = (data.to_owned(), source.clone());
         let cancel = ide_core::CancellationToken::new();
         let _stop = cancel.clone().drop_guard();
-        tokio::task::spawn_blocking(move || self.fetch(&data, &ide_tools::server::ReleaseSource::default(), &cancel))
+        tokio::task::spawn_blocking(move || self.fetch(&data, &source, &cancel))
             .await
             .map_err(|e| IdeError::internal(e.to_string()))?
     }
@@ -230,7 +231,7 @@ impl Server {
     pub(super) fn fetch(
         self,
         data: &Path,
-        source: &ide_tools::server::ReleaseSource,
+        source: &ReleaseSource,
         cancel: &ide_core::CancellationToken,
     ) -> IdeResult<PathBuf> {
         let (os, arch) = match self {
@@ -268,6 +269,7 @@ pub(super) async fn choose_server(
     uname: &str,
     installed: Option<String>,
     version: impl AsyncFnOnce(String) -> IdeResult<String>,
+    source: &ReleaseSource,
 ) -> IdeResult<Choice> {
     let server = match (server_binary(data, uname), installed) {
         (Some(Server::Local(path)), _) => return Ok(Choice::Upload(path)),
@@ -287,10 +289,10 @@ pub(super) async fn choose_server(
         }
         (Some(release), None) => release,
     };
-    server.path(data).await.map(Choice::Upload)
+    server.path(data, source).await.map(Choice::Upload)
 }
 
-async fn ensure_server(session: &Session, data: &Path) -> IdeResult<String> {
+async fn ensure_server(session: &Session, data: &Path, source: &ReleaseSource) -> IdeResult<String> {
     let probe = session
         .exec("uname -sm; command -v openidea-server || true", None)
         .await?
@@ -302,7 +304,7 @@ async fn ensure_server(session: &Session, data: &Path) -> IdeResult<String> {
         let version = session.exec(&format!("{} --version", quote(&bin)), None).await?;
         Ok(if version.success() { version.stdout_str() } else { String::new() })
     };
-    let path = match choose_server(data, uname, installed, version).await? {
+    let path = match choose_server(data, uname, installed, version, source).await? {
         Choice::Installed(bin) => return Ok(bin),
         Choice::Upload(path) => path,
     };
@@ -431,16 +433,12 @@ mod tests {
             key_file: String::new(),
             proxy: Default::default(),
         };
-        let files = ide_ssh::SshFiles { known_hosts: tmp.path().join("known_hosts"), config: None };
-        let session = match Session::connect(&target, Some("secret"), &files).await {
-            Err(ide_ssh::ConnectError::UnknownHostKey(key)) => {
-                key.trust(&files.known_hosts).unwrap();
-                Session::connect(&target, Some("secret"), &files).await.ok().unwrap()
-            }
-            other => other.ok().unwrap(),
-        };
+        let session = session(&target, tmp.path()).await;
         let data = tmp.path().join("data");
-        assert_eq!(ensure_server(&session, &data).await.unwrap(), "/opt/bin/openidea-server");
+        assert_eq!(
+            ensure_server(&session, &data, &ReleaseSource::default()).await.unwrap(),
+            "/opt/bin/openidea-server"
+        );
         assert!(!data.join("server").exists(), "nothing was downloaded");
 
         let with_build = format!("openidea-server 0.2.0 build #a1b2 (protocol {})\n", ide_host::rpc::PROTOCOL_VERSION);
@@ -448,6 +446,71 @@ mod tests {
         assert!(speaks_protocol(&format!("openidea-server 0.2.0 (protocol {})", ide_host::rpc::PROTOCOL_VERSION)));
         assert!(!speaks_protocol(&format!("openidea-server 0.2.0 (protocol {})", ide_host::rpc::PROTOCOL_VERSION + 1)));
         assert!(!speaks_protocol("openidea-server 0.2.0"));
+    }
+
+    /// An installed server of another protocol is passed over: what this app has for the host is uploaded.
+    #[cfg(unix)]
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_older_server_on_the_host_is_passed_over() {
+        if std::env::var_os("OPENIDEA_SERVER_BINARY").is_some() {
+            ide_core::needs::skipped("no-server-binary", "OPENIDEA_SERVER_BINARY names the server");
+            return;
+        }
+        // An architecture this machine has no local server build for.
+        let (uname, arch) = match std::env::consts::ARCH {
+            "aarch64" => ("Linux x86_64", "x86_64"),
+            _ => ("Linux aarch64", "aarch64"),
+        };
+        let tmp = tempfile::tempdir().unwrap();
+        let (bin, home, data) = (tmp.path().join("bin"), tmp.path().join("home"), tmp.path().join("data"));
+        std::fs::create_dir_all(&bin).unwrap();
+        for (name, says) in [("uname", uname), ("openidea-server", "openidea-server 0.4.0 (protocol 6)")] {
+            ide_core::script::write_executable_script(&bin.join(name), format!("#!/bin/sh\necho '{says}'\n"));
+        }
+        let search = std::env::join_paths(
+            std::iter::once(bin).chain(std::env::split_paths(&std::env::var_os("PATH").unwrap_or_default())),
+        )
+        .unwrap();
+        // The host's commands run here; its home, which the stand-in calls `HOME`, is a folder of the test.
+        const HOME: &str = "/home/dev";
+        let here = home.to_string_lossy().into_owned();
+        let port = ide_ssh::testing::sshd_with_process(tmp.path().into(), move |script| {
+            let mut shell = tokio::process::Command::new("sh");
+            shell.arg("-c").arg(script.replace(HOME, &here)).env("PATH", &search);
+            Some(shell)
+        })
+        .await;
+        let target = SshTarget {
+            host: "127.0.0.1".into(),
+            port: Some(port),
+            user: "dev".into(),
+            auth: SshAuth::Password,
+            key_file: String::new(),
+            proxy: Default::default(),
+        };
+        let session = session(&target, tmp.path()).await;
+        let unpublished =
+            ReleaseSource { base: format!("file://{}", tmp.path().join("releases").display()), ..Default::default() };
+        let none = ensure_server(&session, &data, &unpublished).await.unwrap_err();
+        assert!(none.message.contains(&format!("for linux-{arch}")), "the old one is not taken instead: {none}");
+
+        let cached = ide_tools::server::cached_path(&data, env!("CARGO_PKG_VERSION"), "linux", arch);
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, b"server").unwrap();
+        let uploaded = ensure_server(&session, &data, &unpublished).await.unwrap();
+        let uploaded = home.join(Path::new(&uploaded).strip_prefix(HOME).unwrap());
+        assert_eq!(std::fs::read(&uploaded).unwrap(), b"server", "{}", uploaded.display());
+    }
+
+    async fn session(target: &SshTarget, base: &Path) -> Session {
+        let files = ide_ssh::SshFiles { known_hosts: base.join("known_hosts"), config: None };
+        match Session::connect(target, Some("secret"), &files).await {
+            Err(ide_ssh::ConnectError::UnknownHostKey(key)) => {
+                key.trust(&files.known_hosts).unwrap();
+                Session::connect(target, Some("secret"), &files).await.ok().unwrap()
+            }
+            other => other.ok().unwrap(),
+        }
     }
 
     fn host(base: &std::path::Path) -> Host {
