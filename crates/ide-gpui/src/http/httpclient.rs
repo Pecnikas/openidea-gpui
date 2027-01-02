@@ -596,7 +596,7 @@ impl Render for ResponseView {
                     .gap_1()
                     .child(
                         div()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .text_color(p.fg_secondary)
                             .child(format!("{} {}", exchange.request.method, exchange.request.url)),
                     )
@@ -674,7 +674,7 @@ impl Render for ResponseView {
                             .min_h_0()
                             .flex()
                             .flex_col()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .text_size(metrics::fs_ui())
                             .child(list(self.list.clone(), row).flex_1().min_h_0())
                             .into_any_element()
@@ -688,7 +688,7 @@ impl Render for ResponseView {
                         .px_3()
                         .flex()
                         .flex_col()
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .text_size(metrics::fs_ui())
                         .children(exchange.response.iter().flat_map(|r| r.headers.iter()).map(|(k, v)| {
                             div()

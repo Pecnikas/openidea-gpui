@@ -534,7 +534,7 @@ impl Render for RebasePlanDialog {
                         div()
                             .w(px(72.))
                             .flex_none()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .text_color(p.fg_muted)
                             .child(r.commit.short_id.clone()),
                     )

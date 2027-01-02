@@ -17,7 +17,6 @@ use crate::session::Session;
 use crate::session::Suspension;
 use ide_core::IdeResult;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicI64, Ordering};
@@ -36,7 +35,7 @@ pub(crate) use threads::{debugged_run_thread_dump, session_thread_dump};
 pub const JVM_MEMORY_ADAPTERS: &[&str] = &["java-debug", crate::jvm::kotlin::ADAPTER, crate::jvm::kotlin_lsp::ADAPTER];
 pub const HISTOGRAM_TIMEOUT: Duration = Duration::from_secs(10);
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JvmClassRow {
     pub name: String,
@@ -50,7 +49,7 @@ pub struct JvmClassRow {
     pub ambiguous: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JvmMemorySnapshot {
     /// Largest `bytes` first.
@@ -67,7 +66,7 @@ pub struct JvmMemorySnapshot {
     pub source: JvmMemorySource,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum JvmMemorySource {
     /// `GC.class_histogram -all`: sizes, and objects not yet collected.
@@ -76,7 +75,7 @@ pub enum JvmMemorySource {
     Debugger,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum JvmMemoryUnavailable {
     /// An attach session whose JVM is remote, or local but not found by its JDWP port.
@@ -95,7 +94,7 @@ pub enum JvmMemoryUnavailable {
     TimedOut,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum JvmMemoryResult {
     Ready {

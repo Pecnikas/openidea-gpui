@@ -4,11 +4,10 @@ use ide_core::settings::Settings;
 use ide_core::{IdeEvent, IdeResult, RequestId, TaskId};
 use ide_workspace::settings::{SettingsScope, SettingsWarning};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectInfo {
     pub trusted: bool,
@@ -204,7 +203,7 @@ pub fn project_roots(host: &Host, window: &str) -> IdeResult<ide_workspace::Proj
 }
 
 /// A project attached to the window's project, with its own Project Structure.
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceMember {
     pub root: ide_core::IpcPath,
@@ -902,7 +901,7 @@ pub async fn workspace_discover_projects(
 }
 
 /// How New Workspace… ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum WorkspaceCreated {
     /// `workspace` is already stored there and was left as it is. `open`: a window has it, so it

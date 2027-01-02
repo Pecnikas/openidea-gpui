@@ -1,13 +1,12 @@
 //! Paste JSON as Structs: the clipboard's JSON in an editable field, the types inferred from it with a name each
 //! (renaming one renames every use), the places the sample does not decide, the output option of the language
 //! (serde for Rust) and a preview of the code that Insert adds to the file as one edit. The sample is read on the
-//! background executor and a result that a later edit made stale is dropped. The conversion is [`crate::lang::json::jsontypes`],
-//! the language [`crate::lang::rust::jsonrust`].
+//! background executor and a result that a later edit made stale is dropped. The conversion is [`ide_codegen::jsontypes`],
+//! the language [`ide_codegen::jsonrust`].
 
 use crate::app::locale;
 use crate::edit::editor::DocView;
 use crate::edit::paint::syntax::LineStyles;
-use crate::lang::json::jsontypes::{self, Choice, JsonError, Lang, Picks, Tree, Why};
 use crate::shell::workspace::Workspace;
 use crate::ui::dialog;
 use crate::ui::theme::{self, metrics};
@@ -17,6 +16,7 @@ use gpui_kit::component::input::{Input, InputEvent, InputState, Textarea, Textar
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_codegen::jsontypes::{self, Choice, JsonError, Lang, Picks, Tree, Why};
 use std::collections::{HashMap, HashSet};
 
 actions!(rust, [PasteJsonAsStructs]);
@@ -471,7 +471,7 @@ impl Render for JsonStructsDialog {
             .border_1()
             .border_color(p.border)
             .rounded(metrics::control_radius())
-            .font_family(theme::CODE_FONT)
+            .font_family(theme::code_family())
             .children(self.code.lines().take(SHOWN_LINES).enumerate().map(|(n, line)| {
                 let text = if line.is_empty() { " ".to_owned() } else { line.to_owned() };
                 div()

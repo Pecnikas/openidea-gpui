@@ -27,7 +27,6 @@ use ide_sdk::java::{Jdk, add_jdk_root, jdk_at, jdtls_jdks, rescan_jdks};
 use ide_tools::platform::{Arch, Os, Platform};
 use ide_tools::{InstallEvent, Tools};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -36,7 +35,7 @@ use std::time::Instant;
 static FORCED_RENDER_SEQ: AtomicU64 = AtomicU64::new(1);
 
 /// Whether a preview render request targets an Android XML layout or a Compose `@Preview` function.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AndroidPreviewKind {
     #[default]
@@ -45,7 +44,7 @@ pub enum AndroidPreviewKind {
 }
 
 /// Snapshot of Android Preview readiness (engine, JDK 21+, cache, trust, and optional file context).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidPreviewStatus {
     pub engine_installed: bool,
@@ -75,7 +74,7 @@ pub struct AndroidPreviewStatus {
 }
 
 /// Request to scan compiled `.class` bytecode (via ASM in the Java worker) for Compose `@Preview` functions.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidPreviewListRequest {
     pub file_path: PathBuf,
@@ -85,7 +84,7 @@ pub struct AndroidPreviewListRequest {
 }
 
 /// Discovered Compose `@Preview` / Multipreview entries for a Kotlin file plus `ui-tooling` readiness.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidPreviewListResult {
     pub previews: Vec<ComposePreviewItem>,
@@ -96,7 +95,7 @@ pub struct AndroidPreviewListResult {
 }
 
 /// Parameters for rendering an Android XML layout or Jetpack Compose `@Preview` to a cached PNG.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidPreviewRenderRequest {
     pub file_path: PathBuf,
@@ -149,7 +148,7 @@ pub struct AndroidPreviewRenderRequest {
 }
 
 /// Rendered PNG file path, cache/render version key, dimensions, and diagnostics.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidPreviewRenderResult {
     pub png_path: IpcPath,

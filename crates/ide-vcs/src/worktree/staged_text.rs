@@ -7,7 +7,6 @@ use gix::index::entry::{Flags, Mode, Stage};
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use crate::api::Repo;
 use crate::cli::TempIndex;
@@ -17,21 +16,21 @@ use crate::worktree::diff::{normalize_eol, replace_text};
 use crate::worktree::text_encoding::{TextEncoding, decode, encode, has_bom, is_binary};
 use crate::{ApplyCommitReview, write};
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct StagedText {
     pub text: String,
     /// Identifies the index entry, including its mode, when this text was read.
     pub version: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct StagedTextEdit {
     pub path: IpcPath,
     pub version: String,
     pub text: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StagingLineHunk {
     pub kind: HunkKind,
@@ -47,7 +46,7 @@ pub struct StagingLineHunk {
     pub unstaged: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StagingLineHunks {
     pub index_version: String,

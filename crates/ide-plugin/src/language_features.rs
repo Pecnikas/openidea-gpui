@@ -1,29 +1,28 @@
 //! Optional API 1.4 language features and embedded language ranges.
 use ide_core::Range;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 /// A parameter label, as text or UTF-16 offsets within the signature.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub enum ParameterLabel {
     Text(String),
     Offsets((u32, u32)),
 }
 /// FormatOptions data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FormatOptions {
     pub tab_size: u32,
     pub insert_spaces: bool,
 }
 /// Parameter data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Parameter {
     pub label: ParameterLabel,
     pub documentation: Option<String>,
 }
 /// Signature data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Signature {
     pub label: String,
@@ -31,7 +30,7 @@ pub struct Signature {
     pub parameters: Vec<Parameter>,
 }
 /// SignatureHelp data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SignatureHelp {
     pub signatures: Vec<Signature>,
@@ -39,21 +38,21 @@ pub struct SignatureHelp {
     pub active_parameter: u32,
 }
 /// Highlight data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Highlight {
     pub range: Range,
     pub kind: String,
 }
 /// DocumentLink data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentLink {
     pub range: Range,
     pub target: String,
 }
 /// CodeLens data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CodeLens {
     pub range: Range,
@@ -62,7 +61,7 @@ pub struct CodeLens {
     pub argument: Option<String>,
 }
 /// FoldRange data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FoldRange {
     pub start_line: u32,
@@ -70,7 +69,7 @@ pub struct FoldRange {
     pub kind: String,
 }
 /// ColorInfo data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ColorInfo {
     pub range: Range,
@@ -80,7 +79,7 @@ pub struct ColorInfo {
     pub alpha: f32,
 }
 /// DocumentSymbol data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentSymbol {
     pub name: String,
@@ -91,7 +90,7 @@ pub struct DocumentSymbol {
     pub parent: Option<u32>,
 }
 /// GutterAction data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GutterAction {
     pub line: u32,
@@ -101,7 +100,7 @@ pub struct GutterAction {
     pub argument: Option<String>,
 }
 /// An action rendered at the left edge of a line and revealed by hover.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HoverAction {
     /// The line the button is drawn on; normally the declaration line.
@@ -117,7 +116,7 @@ pub struct HoverAction {
     pub argument: Option<String>,
 }
 /// Injection data.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Injection {
     pub range: Range,

@@ -6,10 +6,9 @@ use ide_command::command;
 use ide_core::{Diagnostic, IdeResult, IpcPath, Pos, Range};
 use ide_lsp::types::CodeAction;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// The problems of one file to fix.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileProblems {
     pub path: IpcPath,
@@ -17,7 +16,7 @@ pub struct FileProblems {
 }
 
 /// What [`inspect_fix`] did; the problems in neither count have no quick fix.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InspectFixes {
     pub fixed: u32,
