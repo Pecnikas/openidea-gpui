@@ -1130,6 +1130,26 @@ fn show_history_lists_the_commits_of_the_file_and_selecting_one_opens_its_diff(c
 }
 
 #[gpui_kit::test]
+fn a_history_asked_for_before_the_repository_is_there_appears_with_it(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.trust();
+    let git = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
+    wait(&mut rig, &git, "the repository state", |g| g.repo == RepoState::NotRepo);
+    let file = rig.project().join("a.txt");
+    std::fs::write(&file, "a\n").unwrap();
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.show_history(&file, cx)));
+    wait(&mut rig, &git, "the error", |g| g.histories[0].error.is_some());
+
+    let dir = rig.project();
+    git_cli(&dir, &["init", "-q"]);
+    git_cli(&dir, &["config", "user.name", "Tester"]);
+    git_cli(&dir, &["config", "user.email", "t@example.com"]);
+    git_cli(&dir, &["add", "-A"]);
+    git_cli(&dir, &["commit", "-qm", "first"]);
+    wait(&mut rig, &git, "the history", |g| g.histories[0].rows.len() == 1 && g.histories[0].error.is_none());
+}
+
+#[gpui_kit::test]
 fn history_for_selection_lists_the_commits_that_touched_the_lines(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
     let (git, dir) = repo(&mut rig);
