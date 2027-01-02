@@ -20,13 +20,12 @@ use ide_text::{AppliedChange, ByteEdit, Document, LineEnding};
 use load::head_on_disk;
 use parking_lot::{Mutex, ReentrantMutex, RwLock};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use state::{DocState, Registry, Slot, canonicalize_document_path, is_untitled, read_only_error};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// What the UI needs to show an opened document.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentInfo {
     pub id: DocId,
@@ -46,37 +45,31 @@ pub struct DocumentInfo {
     pub can_reload_encoding: bool,
     /// Marks files above the editor's code insight size limit for reduced editor
     /// features such as disabling language servers and folding.
-    #[specta(optional)]
     pub large: bool,
     /// File exceeds the hard editing limit independently of the code insight preference.
     #[serde(default)]
-    #[specta(optional)]
     pub too_large: bool,
     /// Effective `.editorconfig` properties, when any section applies.
-    #[specta(optional)]
     pub editorconfig: Option<EditorConfigProps>,
     /// Set for read-only virtual documents (library classes a language server
     /// provides, e.g. `jdt://…`); `path` then holds the same URI.
-    #[specta(optional)]
     pub uri: Option<String>,
     /// Editor mode replacing the language's own one (an Angular project's
     /// HTML templates).
-    #[specta(optional)]
     pub ui_mode: Option<String>,
 }
 
 /// The language and editor mode a file is shown with, like `DocumentInfo`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentLanguage {
     pub language: LanguageId,
     /// Editor mode replacing the language's own one (`DocumentInfo::ui_mode`).
-    #[specta(optional)]
     pub ui_mode: Option<String>,
 }
 
 /// Encoding and BOM currently applied to an open document.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DocumentEncoding {
     pub encoding: String,

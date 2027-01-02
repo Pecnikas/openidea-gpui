@@ -3,10 +3,9 @@ use crate::catalogue::TrustClass;
 use ide_core::{IdeError, IdeResult};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustDecisions {
     pub projects: Vec<PathBuf>,
@@ -499,7 +498,7 @@ impl crate::Host {
     }
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TrustStatus {
     pub root: ide_core::IpcPath,

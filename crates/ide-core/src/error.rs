@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 pub type IdeResult<T> = Result<T, IdeError>;
 
@@ -7,17 +6,16 @@ pub type IdeResult<T> = Result<T, IdeError>;
 ///
 /// Crates keep rich internal errors and convert at their public edge; the UI
 /// switches on `kind` and shows `message`.
-#[derive(Clone, Debug, thiserror::Error, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, thiserror::Error, Serialize, Deserialize)]
 #[error("{kind:?}: {message}")]
 pub struct IdeError {
     pub kind: ErrorKind,
     pub message: String,
     /// Structured detail for errors the UI acts on; `null` for plain errors.
-    #[specta(optional)]
     pub data: Option<ErrorData>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum ErrorData {
     Tool {
@@ -30,7 +28,6 @@ pub enum ErrorData {
         upstream: String,
         divergence: Option<Box<PushDivergence>>,
         /// Other refs may already have been published in the same push.
-        #[specta(optional)]
         report: Option<Box<PushReport>>,
     },
     /// Git updated some refs before a later ref or push URL failed.
@@ -51,11 +48,22 @@ pub enum ErrorData {
     /// An item could not be moved to the Trash (or the system has none) and is still in place;
     /// the message gives the reason. Deleting it permanently is the user's decision.
     TrashUnavailable,
+    /// The SSH server's host key is not in `known_hosts`; the message has its fingerprint. Trusting it is the
+    /// user's decision.
+    UnknownSshHostKey,
+    /// A server or a key file wants a password or passphrase: none was given, or (`rejected`) a wrong one.
+    Credential {
+        rejected: bool,
+    },
+    /// The HTTP status a request failed with.
+    HttpStatus {
+        status: u16,
+    },
 }
 
 /// Git's reported result for each destination ref. A remote with several push URLs can
 /// report more than one result for the same ref.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushReport {
     pub remote: Option<String>,
     pub refs: Vec<PushRefResult>,
@@ -67,7 +75,7 @@ impl PushReport {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PushRefResult {
     pub reference: String,
     pub status: PushRefStatus,
@@ -75,7 +83,7 @@ pub struct PushRefResult {
     pub commits: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PushRefStatus {
     FastForward,
@@ -87,7 +95,7 @@ pub enum PushRefStatus {
 
 /// The two tips shown in the rejected-push dialog. A retry must use this lease
 /// even if a fetch advances the remote-tracking branch while the dialog is open.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PushDivergence {
     pub source: String,
@@ -98,7 +106,7 @@ pub struct PushDivergence {
     pub remote_commits: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ErrorKind {
     NotFound,
@@ -124,6 +132,10 @@ impl IdeError {
         if self.data.is_none() {
             self.data = Some(ErrorData::Tool { tool: tool.into(), missing: false });
         }
+        self
+    }
+    pub fn with_data(mut self, data: ErrorData) -> Self {
+        self.data = Some(data);
         self
     }
     pub fn missing_tool(tool: impl Into<String>) -> Self {
