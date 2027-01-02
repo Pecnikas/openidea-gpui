@@ -344,22 +344,27 @@ mod tests {
         .unwrap_or_else(|_| panic!("processes still running: {pids:?}"));
     }
 
+    /// The time limit passes on the test's own clock, once the command and its child run: how long a machine needs to
+    /// start them (PowerShell, some seconds) plays no part.
     #[tokio::test]
     async fn timeout_stops_the_process_tree() {
         let dir = tempdir().unwrap();
-        let mut request = sleeping_tree(dir.path());
-        #[cfg(unix)]
-        {
-            request.timeout = Duration::from_millis(300);
-        }
-        #[cfg(windows)]
-        {
-            request.timeout = Duration::from_secs(3);
-        }
-        let deadline = request.timeout;
-        let start = tokio::time::Instant::now();
-        assert_eq!(execute(request).await, Outcome::Failed(Category::Timeout));
-        assert!(start.elapsed() >= deadline);
+        let limit = Duration::from_secs(3600);
+        let request = RunSpec { timeout: limit, ..sleeping_tree(dir.path()) };
+        let running = tokio::spawn(run(request, CancellationToken::new()));
+        timeout(Duration::from_secs(60), async {
+            while !dir.path().join("ready").exists() {
+                sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("command did not start its child");
+        assert!(!running.is_finished());
+
+        tokio::time::pause();
+        tokio::time::advance(limit).await;
+        tokio::time::resume();
+        assert_eq!(running.await.unwrap(), Outcome::Failed(Category::Timeout));
         assert_tree_stopped(dir.path()).await;
     }
 

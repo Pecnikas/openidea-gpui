@@ -92,7 +92,13 @@ fn is_hosted(path: &str) -> bool {
     path.starts_with("../") && path.split('/').find(|p| *p != "..").is_some_and(|p| PAGES.contains(&p))
 }
 
-/// Whether `wanted` is how a link writes `path`: whole, without its extension, or as the page made of it.
+/// Whether `link` names a note, which can be anywhere, and not an address.
+fn is_note(link: &Link) -> bool {
+    link.kind == LinkKind::Wiki && !link.path.starts_with("./") && !link.path.starts_with("../")
+}
+
+/// Whether `wanted` can be how a link writes `path`: whole, without its extension, or as the page made of it. Another
+/// file can have that address: [`Around::at_address`] tells.
 fn names_file(wanted: &str, path: &str) -> bool {
     let (wanted, path) = (wanted.to_lowercase(), path.to_lowercase());
     let bare = |p: &str| p.strip_suffix(".html").or(p.strip_suffix(".htm")).unwrap_or(p).to_owned();
@@ -188,13 +194,16 @@ impl<'a> Around<'a> {
 
     /// A Markdown file as it is now.
     pub fn page(&mut self, path: &str) -> Option<Arc<Page>> {
-        if path == self.path {
-            return Some(self.own.clone());
-        }
+        if path == self.path { Some(self.own.clone()) } else { self.shared(path) }
+    }
+
+    /// The page every file of the project is answered with: read through the context, also the file asked about. Its
+    /// own text may be older than a change that was reported already.
+    fn shared(&mut self, path: &str) -> Option<Arc<Page>> {
         if let Some(known) = self.pages.read.get(path) {
             return known.clone();
         }
-        let page = self.text(path).map(|text| {
+        let page = (self.context.read)(&self.absolute(path)).map(|text| {
             let mut page = if is_mdx(path) { page::read_mdx(&text, self.vault) } else { page::read(&text, self.vault) };
             // Only the file itself is asked for these.
             (page.labels, page.unknown, page.code) = Default::default();
@@ -217,7 +226,7 @@ impl<'a> Around<'a> {
                 return false;
             }
             if let Some(path) = relative(&self.root, &file) {
-                self.page(&path);
+                self.shared(&path);
             }
         }
         self.pages.all = !(self.context.cancelled)();
@@ -300,26 +309,28 @@ impl<'a> Around<'a> {
         })
     }
 
+    /// What is at the address `path`: that file or folder, else the page a site makes it of.
+    fn at_address(&self, path: &str) -> Option<Reached> {
+        self.found(path).or_else(|| {
+            let bare = path.strip_suffix(".html").or(path.strip_suffix(".htm")).unwrap_or(path);
+            let mut pages = EXTENSIONS.iter().map(|extension| format!("{bare}.{extension}"));
+            pages.find(|page| self.entry(page) == Some(Entry::File)).map(Reached::Page)
+        })
+    }
+
     pub fn reach(&mut self, link: &Link) -> Reached {
         if link.path.is_empty() {
             return Reached::Page(self.path.to_owned());
         }
-        if link.kind == LinkKind::Wiki && !link.path.starts_with("./") && !link.path.starts_with("../") {
-            return self.note(&link.path);
+        if is_note(link) {
+            return self.note(self.path, &link.path);
         }
         let Some(path) = wanted(self.path, link) else { return Reached::Unknown };
-        if let Some(found) = self.found(&path) {
+        if let Some(found) = self.at_address(&path) {
             return found;
         }
         let last = path.rsplit('/').next().unwrap_or_default();
         let page_of = last.strip_suffix(".html").or(last.strip_suffix(".htm"));
-        let bare = path.strip_suffix(".html").or(path.strip_suffix(".htm")).unwrap_or(&path).to_owned();
-        for extension in EXTENSIONS {
-            let path = format!("{bare}.{extension}");
-            if self.entry(&path) == Some(Entry::File) {
-                return Reached::Page(path);
-            }
-        }
         let route = page_of.is_some() || !last.contains('.');
         // The address on a site, a page of one, or what a build makes.
         let other = link.path.starts_with('/') || is_hosted(&link.path) || route && self.is_site();
@@ -329,11 +340,11 @@ impl<'a> Around<'a> {
         Reached::Missing(path)
     }
 
-    /// The file `[[name]]` means: anywhere in the project, the nearest of several.
-    fn note(&mut self, name: &str) -> Reached {
+    /// The file `[[name]]` in the file `from` means: anywhere in the project, the nearest of several.
+    fn note(&mut self, from: &str, name: &str) -> Reached {
         let want = name.trim_matches('/').to_lowercase();
         let Some(names) = self.names() else { return Reached::Unknown };
-        let folder = parent(self.path).to_owned();
+        let folder = parent(from);
         let ends = |path: &str| path == want || path.strip_suffix(&want).is_some_and(|p| p.ends_with('/'));
         let like = loose(&want);
         let mut found: Option<(usize, &String)> = None;
@@ -375,13 +386,17 @@ impl<'a> Around<'a> {
                 || loose(stem(bare)) == loose(&want)
         };
         let mut out = Vec::new();
+        // By the address: many links have the same one.
+        let mut resolved: HashMap<String, bool> = HashMap::new();
         for (from, page) in self.known() {
             for (n, link) in page.links.iter().enumerate() {
                 let leads = match link.kind {
                     _ if link.path.is_empty() => from == path,
-                    LinkKind::Wiki if notes(link) => self.note(&link.path) == Reached::Page(path.to_owned()),
-                    LinkKind::Wiki => false,
-                    _ => wanted(&from, link).is_some_and(|w| names_file(&w, path)),
+                    _ if is_note(link) => notes(link) && self.note(&from, &link.path) == Reached::Page(path.to_owned()),
+                    _ => wanted(&from, link).filter(|w| names_file(w, path)).is_some_and(|w| {
+                        let leads = |w: &String| self.at_address(w) == Some(Reached::Page(path.to_owned()));
+                        *resolved.entry(w).or_insert_with_key(leads)
+                    }),
                 };
                 if leads {
                     out.push((from.clone(), page.clone(), n));
