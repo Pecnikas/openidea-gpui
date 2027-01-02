@@ -185,8 +185,8 @@ start_tests() { # <package> <cargo flags...> -- <test binary args...>
     cargo nextest run --locked --profile ci --no-tests pass --test-threads "$test_threads" \
       -p "$pkg" "${flags[@]}" -- "$@" 2> >(tee "$errors" >&2) && return
     sleep 1 # for tee, which nothing waits for: a process a test left behind may hold its input open
-    mapfile -t names < <(sed 's/\x1b\[[0-9;]*m//g' "$errors" |
-      sed -nE "s/^.*(FAIL|TIMEOUT|ABORT|SIG[A-Z]+|FLAKY[^]]*) +\[[^]]*\] +(\([^)]*\) +)?($pkg(::[^ ]+)?) +([^ ]+)$/\3 \5/p" | sort -u)
+    # Without the status: `ide-host::vcs svn::commits`.
+    mapfile -t names < <("$(dirname "$0")/failed-tests.sh" "$errors" | sed -E 's/^.* ([^ ]+ +[^ ]+)$/\1/' | sort -u)
   else
     cargo test --locked -p "$pkg" --no-fail-fast "${flags[@]}" -- "$@" 2> >(tee "$errors" >&2) && return
     sleep 1
