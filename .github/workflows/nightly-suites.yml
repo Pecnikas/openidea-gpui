@@ -23,7 +23,7 @@ concurrency:
 
 env:
   # The suites of every night.
-  SUITES: python web services native
+  SUITES: python web services native misc
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: 1
 
