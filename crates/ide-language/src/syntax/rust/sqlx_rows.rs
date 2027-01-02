@@ -2,6 +2,7 @@
 
 use super::diesel::attributes;
 use crate::syntax::{LanguageId, Syntax};
+use heck::{ToKebabCase, ToLowerCamelCase, ToShoutySnakeCase, ToSnakeCase, ToUpperCamelCase};
 use std::ops::Range;
 use tree_sitter::Node;
 
@@ -45,18 +46,17 @@ fn has_word(attribute: &str, word: &str) -> bool {
     attribute.split(|c: char| !c.is_alphanumeric() && c != '_').any(|w| w == word)
 }
 
-/// A field's name under sqlx's `rename_all`.
+/// A field's name under sqlx's `rename_all`: its macro makes the names with `heck`, too.
 fn renamed(name: &str, case: Option<&str>) -> Option<String> {
-    let capital = |w: &str| w[..1].to_uppercase() + &w[1..];
-    let words = || name.split('_').filter(|w| !w.is_empty());
     Some(match case {
-        None | Some("snake_case") => name.to_owned(),
+        None => name.to_owned(),
+        Some("snake_case") => name.to_snake_case(),
         Some("lowercase") => name.to_lowercase(),
         Some("UPPERCASE") => name.to_uppercase(),
-        Some("SCREAMING_SNAKE_CASE") => name.to_uppercase(),
-        Some("kebab-case") => name.replace('_', "-"),
-        Some("camelCase") => words().enumerate().map(|(i, w)| if i == 0 { w.to_owned() } else { capital(w) }).collect(),
-        Some("PascalCase") => words().map(capital).collect(),
+        Some("SCREAMING_SNAKE_CASE") => name.to_shouty_snake_case(),
+        Some("kebab-case") => name.to_kebab_case(),
+        Some("camelCase") => name.to_lower_camel_case(),
+        Some("PascalCase") => name.to_upper_camel_case(),
         Some(_) => return None,
     })
 }
@@ -169,6 +169,30 @@ mod tests {
         let found = Syntax::new().sqlx_structs(text);
         let shown: Vec<_> = found.iter().map(|s| format!("{}: {}", s.name, s.columns.join(" "))).collect();
         assert_eq!(shown, ["User: id full_name type", "Page: pageSize"]);
+    }
+
+    #[test]
+    fn a_column_is_renamed_as_sqlx_does_it() {
+        let column = |case: &str, field: &str| {
+            let text =
+                format!("#[derive(sqlx::FromRow)]\n#[sqlx(rename_all = \"{case}\")]\nstruct Row {{ {field}: i64 }}");
+            Syntax::new().sqlx_structs(&text)[0].columns.join(" ")
+        };
+        for (case, field, expected) in [
+            ("PascalCase", "über", "Über"),
+            ("camelCase", "user_âge", "userÂge"),
+            ("camelCase", "über_maß", "überMaß"),
+            ("PascalCase", "user_id", "UserId"),
+            ("SCREAMING_SNAKE_CASE", "user_âge", "USER_ÂGE"),
+            ("UPPERCASE", "user_âge", "USER_ÂGE"),
+            ("lowercase", "user_id", "user_id"),
+            ("kebab-case", "_user__id", "user-id"),
+            ("snake_case", "_user__id", "user_id"),
+            ("camelCase", "userName", "userName"),
+            ("camelCase", "UserID", "userId"),
+        ] {
+            assert_eq!(column(case, field), expected, "{field} in {case}");
+        }
     }
 
     #[test]
