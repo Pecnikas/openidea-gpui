@@ -101,7 +101,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
             let may_block =
                 v.language == "rust" && may_block(&crate::exec::targets::slashes(&v.rel_path().to_string_lossy()));
             let task = v.backend.call(cx, move |host, w| async move {
-                let settings = host.project(&w)?.settings.effective();
+                let settings = crate::backend::effective_settings(&host, &w);
                 let (profile, style) = (profile_of(&settings), style_of(unit, &settings));
                 let wanted = |producer: &str| !(may_block && producer.starts_with("rust-blocking"));
                 let syntax = host.syntax();
@@ -215,7 +215,7 @@ impl CodeActionProvider for Fixes {
             let Some((backend, language, unit, mut found)) = asked else { return Ok(Vec::new()) };
             let task = cx.update(|cx| {
                 backend.call(cx, move |host, w| async move {
-                    let settings = host.project(&w)?.settings.effective();
+                    let settings = crate::backend::effective_settings(&host, &w);
                     let (profile, style) = (profile_of(&settings), style_of(unit, &settings));
                     let syntax = host.syntax();
                     found.retain(|f| is_on(&profile, f.producer));
