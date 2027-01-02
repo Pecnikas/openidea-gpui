@@ -616,11 +616,7 @@ impl LinkInspector {
                         }
                         format!("[{}]", parts.join(", "))
                     } else if let Some(entries) = self.entries(*id, class).await? {
-                        let mut parts = Vec::new();
-                        for (k, v) in entries.iter().take(SHOWN) {
-                            parts.push(format!("{}={}", self.show(k, false).await?, self.show(v, false).await?));
-                        }
-                        format!("{{{}}}", parts.join(", "))
+                        self.show_entries(&entries).await?
                     } else if class.ends_with("Exception") || class.ends_with("Error") {
                         self.throwable_text(v).await?
                     } else {
@@ -637,17 +633,22 @@ impl LinkInspector {
                     }
                     format!("[{}]", parts.join(", "))
                 }
-                KValue::Map(entries) => {
-                    let mut parts = Vec::new();
-                    for (k, v) in entries.iter().take(SHOWN) {
-                        parts.push(format!("{}={}", self.show(k, false).await?, self.show(v, false).await?));
-                    }
-                    format!("{{{}}}", parts.join(", "))
-                }
+                KValue::Map(entries) => self.show_entries(entries).await?,
                 KValue::Entry(e) => format!("{}={}", self.show(&e.0, false).await?, self.show(&e.1, false).await?),
                 other => plain(other),
             })
         })
+    }
+
+    async fn show_entries(&self, entries: &[(KValue, KValue)]) -> Result<String, InspectError> {
+        let mut parts = Vec::new();
+        for (k, v) in entries.iter().take(SHOWN) {
+            parts.push(format!("{}={}", self.show(k, false).await?, self.show(v, false).await?));
+        }
+        if entries.len() > SHOWN {
+            parts.push(format!("\u{2026} {} more", entries.len() - SHOWN));
+        }
+        Ok(format!("{{{}}}", parts.join(", ")))
     }
 
     /// What a template or `toString()` gives: plain values only, objects by their content.

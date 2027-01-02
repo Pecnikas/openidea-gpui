@@ -104,6 +104,7 @@ async fn numbers_and_operators() {
             ("7 - 10", "-3: Int"),
             ("2 + 3 * 4", "14: Int"),
             ("7.5 - 2", "5.5: Double"),
+            ("1.5 + 2", "3.5: Double"),
             ("1.5 * 2", "3.0: Double"),
             ("7.5 % 2", "1.5: Double"),
             ("1 / 4.0", "0.25: Double"),
@@ -166,6 +167,14 @@ async fn comparisons_and_logic() {
             ("'a' == 'a'", "true: Boolean"),
             ("'a' == 'b'", "false: Boolean"),
             ("true == false", "false: Boolean"),
+            ("true == true", "true: Boolean"),
+            ("\"a\" == 1", "false: Boolean"),
+            // A Double does not hold these numbers: they must not be compared as such.
+            ("9007199254740993 == 9007199254740992", "false: Boolean"),
+            ("9007199254740993 > 9007199254740992", "true: Boolean"),
+            ("listOf(1).withIndex() == listOf(1).withIndex()", "true: Boolean"),
+            ("listOf(1).withIndex() == listOf(2).withIndex()", "false: Boolean"),
+            ("listOf(1).withIndex() == listOf(0, 1).withIndex().drop(1)", "false: Boolean"),
             ("\"a\" === \"a\"", "true: Boolean"),
             ("\"a\" !== \"b\"", "true: Boolean"),
             ("\"a\" !== \"a\"", "false: Boolean"),
@@ -356,6 +365,9 @@ async fn calls_on_strings() {
 #[tokio::test]
 async fn calls_on_lists() {
     let fake = empty_frame().await;
+    // No more are shown.
+    let hundred = (1..=100).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
+    let pairs = (1..=100).map(|n| format!("{n}=0")).collect::<Vec<_>>().join(", ");
     check(
         &fake,
         &[
@@ -479,13 +491,14 @@ async fn calls_on_lists() {
             ("listOf(1, 2, 1) - 9", "[1, 2, 1]: List"),
             ("listOf(1, 2, 1) - listOf(1)", "[2]: List"),
             ("listOf(1, 2).toString()", "\"[1, 2]\": String"),
-            (
-                "(1..150).toList()",
-                &format!(
-                    "[{}, \u{2026} 50 more]: List",
-                    (1..=100).map(|n| n.to_string()).collect::<Vec<_>>().join(", ")
-                ),
-            ),
+            ("(1..100).toList()", &format!("[{hundred}]: List")),
+            ("(1..150).toList()", &format!("[{hundred}, \u{2026} 50 more]: List")),
+            ("\"\" + (1..100).toList()", &format!("\"[{hundred}]\": String")),
+            ("\"\" + (1..101).toList()", &format!("\"[{hundred}, \u{2026} 1 more]\": String")),
+            ("(1..100).associateWith { 0 }", &format!("{{{pairs}}}: Map")),
+            ("(1..102).associateWith { 0 }", &format!("{{{pairs}, \u{2026} 2 more}}: Map")),
+            ("\"\" + (1..100).associateWith { 0 }", &format!("\"{{{pairs}}}\": String")),
+            ("\"\" + (1..102).associateWith { 0 }", &format!("\"{{{pairs}, \u{2026} 2 more}}\": String")),
             ("(1..300).map { a -> (1..1000).count { it > a } }.size", "! too many steps"),
         ],
     )
