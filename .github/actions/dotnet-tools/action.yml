@@ -14,13 +14,12 @@ runs:
     - shell: bash
       run: |
         . .github/tool-versions.env
-        ext=; [ "$RUNNER_OS" = Windows ] && ext=.exe
-        pids=() has=dotnet
+        pids=() has=dotnet programs=()
         install() { # <package> <version> <variable> <program>
           dotnet tool install --tool-path "$RUNNER_TEMP/$1" --version "$2" "$1" &
           pids+=($!)
           has+=,$4
-          echo "$3=$RUNNER_TEMP/$1/$4$ext" >> "$GITHUB_ENV"
+          programs+=("$3=$RUNNER_TEMP/$1/$4")
           [ "$ON_PATH" != true ] || echo "$RUNNER_TEMP/$1" >> "$GITHUB_PATH"
         }
         install dotnet-trace "$DOTNET_DIAGNOSTICS" DOTNET_TRACE dotnet-trace
@@ -29,6 +28,16 @@ runs:
         install dotnet-t4 "$DOTNET_T4" T4 t4
         install ilspycmd "$ILSPYCMD" ILSPYCMD ilspycmd
         for pid in "${pids[@]}"; do wait "$pid"; done
+        for program in "${programs[@]}"; do
+          # On Windows the SDK writes an .exe for one tool and a .cmd for another.
+          for ext in "" .exe .cmd missing; do
+            [ "$ext" != missing ] || { echo "::error::${program#*=} was not installed"; ls "$(dirname "${program#*=}")"; exit 1; }
+            # Git's bash finds x.exe under the name x, and Windows does not start it by that name.
+            [ "$RUNNER_OS" != Windows ] || [ -n "$ext" ] || continue
+            [ ! -f "${program#*=}$ext" ] || break
+          done
+          echo "$program$ext" | tee -a "$GITHUB_ENV"
+        done
         echo "installed in $SECONDS s"
         echo "OPENIDEA_TEST_HAS=${OPENIDEA_TEST_HAS:+$OPENIDEA_TEST_HAS,}$has" >> "$GITHUB_ENV"
       env:
