@@ -174,13 +174,16 @@ fn selected(list: &Value) -> Option<Selected> {
         }
         let Some(program) = suite.get("binary-path").and_then(Value::as_str) else { continue };
         let mut args = Vec::new();
-        // All tests need no names. The harness leaves the ignored ones out by itself.
-        let left_out = |t: &Value| !matches(t) && t.pointer("/filter-match/reason") != Some(&"ignored".into());
+        // All tests need no names. The harness leaves the ignored ones out by itself, but not the ordinary ones that
+        // `--run-ignored only` leaves out for the same reason.
+        let ignored = |t: &Value| t.get("ignored").and_then(Value::as_bool) == Some(true);
+        let by_itself = |t: &Value| ignored(t) && t.pointer("/filter-match/reason") == Some(&"ignored".into());
+        let left_out = |t: &Value| !matches(t) && !by_itself(t);
         if tests.values().any(left_out) {
             args.extend(chosen.iter().map(|(name, _)| (*name).clone()));
             args.push("--exact".to_owned());
         }
-        if chosen.iter().any(|(_, t)| t.get("ignored").and_then(Value::as_bool) == Some(true)) {
+        if chosen.iter().any(|(_, t)| ignored(t)) {
             args.push("--include-ignored".to_owned());
         }
         found = Some(Selected { program: program.into(), args, others: Vec::new() });
@@ -293,6 +296,31 @@ mod tests {
         let ignored = json!({ "ignored": true, "filter-match": { "status": "mismatch", "reason": "ignored" } });
         let most = suite("/t/most", json!({ "e": test(false, "matches"), "slow": ignored }));
         assert!(selected(&list(json!({ "app::most": most }))).unwrap().args.is_empty());
+    }
+
+    /// What nextest 0.9.155 says of `--run-ignored`: the reason "ignored" stands at every test the option leaves out,
+    /// with `only` at the ordinary ones.
+    #[test]
+    fn run_ignored_decides_which_tests_reach_the_harness() {
+        let yes = |ignored: bool| json!({ "ignored": ignored, "filter-match": { "status": "matches" } });
+        let no = |ignored: bool, reason: &str| {
+            let status = json!({ "status": "mismatch", "reason": reason });
+            json!({ "ignored": ignored, "filter-match": status })
+        };
+        let args = |tests: Value| {
+            let list = json!({ "rust-suites": { "app": { "binary-path": "/t/app", "testcases": tests } } });
+            selected(&list).unwrap().args
+        };
+        let only = args(json!({ "fast": no(false, "ignored"), "slow": yes(true) }));
+        assert_eq!(only, ["slow", "--exact", "--include-ignored"]);
+        assert_eq!(args(json!({ "slow": yes(true) })), ["--include-ignored"], "only, and all tests are ignored ones");
+        assert_eq!(args(json!({ "fast": yes(false), "slow": yes(true) })), ["--include-ignored"], "all");
+        let all = args(json!({ "fast": no(false, "expression"), "slow": yes(true) }));
+        assert_eq!(all, ["slow", "--exact", "--include-ignored"], "all, with a filter");
+        assert!(args(json!({ "fast": yes(false), "slow": no(true, "ignored") })).is_empty(), "default");
+        let default =
+            args(json!({ "fast": yes(false), "other": no(false, "expression"), "slow": no(true, "ignored") }));
+        assert_eq!(default, ["fast", "--exact"], "default, with a filter");
     }
     /// As cargo starts rustc or nextest a test binary that hangs.
     #[cfg(unix)]
