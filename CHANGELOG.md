@@ -33,6 +33,14 @@ Dart and Flutter, iOS tools, browser and device UI tests, and SQL in strings of 
 - Live templates for Swift, its tests and fastlane.
 - Pod Install and Pod Update use Bundler only when the `Gemfile` names CocoaPods.
 
+### Kotlin
+
+- Ktor: `application.yaml` is read like `application.conf`, and generated requests use the port of `embeddedServer` or an `sslPort`. Go to Declaration leads from `authenticate("admin")` to its provider, and Related Symbol from `install(Plugin)` to the settings of a plugin of the project.
+- Koin: a dependency that no module defines is marked, also a parameter of `singleOf(::Service)` and a definition that only another scope has. Nothing is said when a module comes from a library or can't be read.
+- jOOQ: the banner about outdated classes also works when the migrations are in another module, and a statement that can't be read silences only the tables it names. Convention plugins are read.
+- gRPC: icons in `.proto` files lead to Go as well.
+- Functions, properties and enum constants of other files have their colours without a language server, and smart casts a background.
+
 ### Python
 
 - SQLAlchemy and SQLModel: SQL in `text()` and the like is highlighted and completed, and Go to Declaration works on the strings of `ForeignKey` and `relationship`.
