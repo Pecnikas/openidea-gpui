@@ -551,9 +551,9 @@ fn save_as_leaves_a_file_alone_that_was_made_after_the_path_was_checked(cx: &mut
     let target = folder.join("copy.txt");
     let (ws, overlay) = rig.ws.read_with(&rig.cx, |w, _| (rig.ws.clone(), w.overlay().clone()));
     rig.cx.update(|window, cx| view.update(cx, |v, cx| v.save_as(window, cx)));
-    let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).expect("the path");
-    let typed = target.to_string_lossy().into_owned();
-    rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value(typed, window, cx)));
+    rig.cx.run_until_parked();
+    // The path of the open file is selected and typed over.
+    rig.cx.simulate_input(target.to_str().unwrap());
     rig.until_clocked("the path to be free", |cx| {
         overlay.read_with(cx, |o, cx| o.verdict(cx)).is_some_and(|(_, allowed)| allowed)
     });
