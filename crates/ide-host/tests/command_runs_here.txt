@@ -1,4 +1,3 @@
-cancel_task the stop of a task of this process
 gh_account_repos the network, with the accounts of this machine
 go_playground_share the network, from here
 http_from_curl pure text
