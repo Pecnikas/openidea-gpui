@@ -2022,6 +2022,36 @@ fn updating_the_checked_out_branch_pulls_when_it_has_diverged(cx: &mut TestAppCo
     assert!(dir.join("l.txt").exists());
 }
 
+/// The stashes of the project open before are not listed under the error of the new one.
+#[gpui_kit::test]
+fn a_new_project_does_not_keep_the_stashes_of_the_old_one(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    std::fs::write(dir.join("a.txt"), "stashed\n").unwrap();
+    git_cli(&dir, &["stash"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the stash", |g| g.stashes.len() == 1);
+
+    let other = rig.dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    git_cli(&other, &["init", "-q", "-b", "main"]);
+    for (k, v) in [("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+        git_cli(&other, &["config", k, v]);
+    }
+    std::fs::write(other.join("o.txt"), "one\n").unwrap();
+    git_cli(&other, &["add", "."]);
+    git_cli(&other, &["commit", "-qm", "first"]);
+    std::fs::write(other.join("o.txt"), "two\n").unwrap();
+    git_cli(&other, &["stash"]);
+    std::fs::write(other.join(".git/logs/refs/stash"), "damaged\n").unwrap();
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_project(other, None, window, cx)));
+    rig.until("the error of the other project", |cx| {
+        cx.update(|window, _| window.refresh());
+        git.read_with(cx, |g, _| g.root().is_some_and(|r| r.ends_with("other")) && g.stash_error.is_some())
+    });
+    assert!(git.read_with(&rig.cx, |g, _| g.stashes.is_empty()));
+}
+
 #[gpui_kit::test]
 fn a_new_project_does_not_keep_the_log_range_of_the_old_one(cx: &mut TestAppContext) {
     let mut rig = rig(cx);
