@@ -4,6 +4,9 @@
 
 #[cfg(unix)]
 pub mod instance;
+#[cfg(windows)]
+#[path = "app/instance_windows.rs"]
+pub mod instance;
 pub mod locale;
 pub mod log;
 pub mod recovery;
