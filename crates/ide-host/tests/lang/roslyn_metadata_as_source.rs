@@ -60,9 +60,10 @@ fn pos(text: &str, needle: &str, offset: u32) -> Pos {
 async fn goto(host: &Host, doc: DocId, at: Pos, kind: GotoKind) -> Vec<Location> {
     let start = Instant::now();
     loop {
-        let found = ops::lsp::lsp_goto(host, WINDOW, doc, at, kind).await.unwrap();
-        if !found.is_empty() || start.elapsed() > Duration::from_secs(240) {
-            return found;
+        // A request may also time out meanwhile.
+        let found = ops::lsp::lsp_goto(host, WINDOW, doc, at, kind).await;
+        if found.as_ref().is_ok_and(|f| !f.is_empty()) || start.elapsed() > Duration::from_secs(240) {
+            return found.unwrap();
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     }
