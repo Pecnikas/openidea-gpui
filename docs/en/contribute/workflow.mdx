@@ -103,6 +103,8 @@ The first Linux job can run on the project's own runner; pull requests from fork
 
 `.github/workflows/e2e.yml` (Real-server e2e) runs nightly and by hand the `#[ignore]`d [language smoke tests](/en/contribute/testing/smoke) and other real-server tests.
 
+`.github/workflows/nightly-suites.yml` (Test suites in containers) runs nightly and by hand the `#[ignore]`d tests that need language servers, debuggers, SDKs or databases, each suite in the container that has them. See [`testenv/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/testenv/README.md).
+
 ## Product decisions
 
 If a change needs a product decision you can't make (behaviour users would notice, a trade-off between options, scope), ask in the issue and stop rather than guessing. The issue gets `needs-decision` until a maintainer answers.
