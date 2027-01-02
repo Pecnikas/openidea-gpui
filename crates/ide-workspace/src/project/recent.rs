@@ -865,8 +865,8 @@ mod tests {
         let [a, b] = ["a", "b"].map(|n| tmp.path().join(n));
         let group = |name: &str| RecentProjectGroup { name: name.into(), paths: Vec::new(), expanded: true };
         recent.touch(&a, None).unwrap();
-        recent.touch(&b, None).unwrap();
         recent.remove(&a).unwrap();
+        recent.touch(&b, None).unwrap();
         recent.set_groups(vec![group("one"), group("two")]).unwrap();
         recent.set_groups(vec![group("two")]).unwrap();
         for recent in [recent, RecentProjects::load(tmp.path())] {
