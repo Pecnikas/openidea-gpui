@@ -3183,12 +3183,12 @@ fn a_marked_jvm_object_shows_its_label_wherever_it_appears_until_it_is_unmarked(
         let sel = dbg.read_with(&rig.cx, |d, _| format!("{:?} rows {:?}", d.selected_var(), d.current_rows().into_iter().map(|r| (r.name, r.value, r.mark)).collect::<Vec<_>>()));
         eprintln!("DBG {when}: click {row:?} bounds {bounds:?} selected {sel} cover {cover} contexts {contexts:?}");
     };
-    state(&mut rig, "before");
     rig.cx.simulate_click(row, Modifiers::none());
-    state(&mut rig, "clicked");
     rig.cx.simulate_keystrokes("f3");
-    state(&mut rig, "key");
     rig.cx.run_until_parked();
+    if marks(&rig)[1].is_some() {
+        state(&mut rig, "lost");
+    }
     assert_eq!(marks(&rig), [None, None, None, None]);
 }
 
