@@ -1,0 +1,23 @@
+{
+  "": {
+    "site": {
+      "description": ""
+    }
+  },
+  "ios": {
+    "test": {
+      "description": "Runs the unit tests\nand the UI tests"
+    },
+    "beta": {
+      "description": "Uploads a beta to TestFlight"
+    },
+    "release": {
+      "description": ""
+    }
+  },
+  "android": {
+    "beta": {
+      "description": ""
+    }
+  }
+}

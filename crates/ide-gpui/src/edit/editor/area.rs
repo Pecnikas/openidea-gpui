@@ -345,6 +345,8 @@ pub struct EditorArea {
     /// Paths a diff viewer asked to open behind the tabs, and the tabs it opened that way.
     diff_wanted: std::collections::HashSet<PathBuf>,
     diff_opened: Vec<Entity<DocView>>,
+    /// Files that [`Self::inspect_file`] is looking at, which stay open without a tab until it is done.
+    inspecting: Vec<PathBuf>,
     /// The tabs the open diff viewers hold on to (the viewer drops its token when it goes), and their second views,
     /// which stay until what was typed in them has reached the host.
     claims: Vec<(Entity<DocView>, std::rc::Weak<()>)>,
@@ -446,6 +448,7 @@ impl EditorArea {
             mirrors: HashMap::new(),
             diff_wanted: Default::default(),
             diff_opened: Vec::new(),
+            inspecting: Vec::new(),
             claims: Vec::new(),
             diff_views: Vec::new(),
             mirror_wait: Default::default(),

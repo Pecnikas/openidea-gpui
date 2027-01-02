@@ -34,7 +34,14 @@ impl Bundle {
             return Ok(vec![]);
         }
         let text = run_xcode_test_results(host, window, self.path.clone()).await?;
-        parse(&text).map_err(|e| ide_core::IdeError::invalid(format!("Invalid xcresult test report. {e}")))
+        let mut events =
+            parse(&text).map_err(|e| ide_core::IdeError::invalid(format!("Invalid xcresult test report. {e}")))?;
+        // The results count without what the tests attached: Xcode before 16 cannot export it.
+        match super::xcuitest::attachments(host, window, &self.path).await {
+            Ok(found) => events.extend(found),
+            Err(e) => tracing::warn!("the attachments of the tests cannot be read: {}", e.message),
+        }
+        Ok(events)
     }
 }
 
@@ -57,6 +64,22 @@ fn parse(text: &str) -> serde_json::Result<Vec<Event>> {
 /// The longest test identifier that is read, in bytes.
 const MAX_IDENTIFIER: usize = 4096;
 
+/// What follows the plan in `test://com.apple.xcode/<plan>/<target>/<class>/<test>`.
+fn tail_of(url: &str) -> Option<&str> {
+    let tail = url.strip_prefix("test://")?.splitn(3, '/').nth(2)?;
+    (!tail.is_empty() && tail.len() <= MAX_IDENTIFIER).then_some(tail)
+}
+
+fn split_tail(tail: &str) -> Option<Vec<String>> {
+    let path: Vec<String> = tail.split('/').take(32).map(ide_language::decode_uri_component).collect();
+    (path.len() < 32 && !path.iter().any(String::is_empty)).then_some(path)
+}
+
+/// The place in the results tree of the test that `url` names.
+pub(super) fn path_of_url(url: &str) -> Option<Vec<String>> {
+    split_tail(tail_of(url)?)
+}
+
 fn visit(node: &Value, parent: &[String], out: &mut Vec<Event>) {
     // Limit path depth before the results tree materialises its ancestors.
     if parent.len() >= 32 {
@@ -78,14 +101,9 @@ fn visit(node: &Value, parent: &[String], out: &mut Vec<Event>) {
             // The URL carries the exact -only-testing identifier. XCTest omits the
             // parentheses on methods here, while Swift Testing keeps them.
             let url = field("nodeIdentifierURL");
-            if let Some(tail) = url.strip_prefix("test://").and_then(|s| s.splitn(3, '/').nth(2))
-                && !tail.is_empty()
-                && tail.len() <= MAX_IDENTIFIER
-            {
-                path = tail.split('/').take(32).map(ide_language::decode_uri_component).collect();
-                if path.len() >= 32 || path.iter().any(String::is_empty) {
-                    return;
-                }
+            if let Some(tail) = tail_of(url) {
+                let Some(own) = split_tail(tail) else { return };
+                path = own;
             } else if id.contains('/') && id.len() <= MAX_IDENTIFIER {
                 let parts: Vec<_> = id.split('/').filter(|s| !s.is_empty()).collect();
                 if parts.len() > 30 {
@@ -117,8 +135,8 @@ fn visit(node: &Value, parent: &[String], out: &mut Vec<Event>) {
             }
         }
         "Failure Message" | "Skip Message" if !parent.is_empty() => {
-            for line in name.lines() {
-                out.push(Event::Output { path: path.clone(), line: line.into() });
+            for line in super::xcuitest::explained(name) {
+                out.push(Event::Output { path: path.clone(), line });
             }
             let at = &node["sourceLocation"];
             if let Some(file) = at["filePath"].as_str().filter(|p| !p.is_empty()) {

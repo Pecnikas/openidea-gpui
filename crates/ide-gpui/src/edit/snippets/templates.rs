@@ -420,6 +420,7 @@ pub const CONTEXTS: &[(&str, &[(&str, &str)])] = &[
             ("shellscript", "Shell Script"),
             ("sql", "SQL"),
             ("svelte", "Svelte"),
+            ("swift", "Swift"),
             ("toml", "TOML"),
             ("typescript", "TypeScript"),
             ("typescriptreact", "TypeScript JSX"),

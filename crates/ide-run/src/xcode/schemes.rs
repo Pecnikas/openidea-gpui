@@ -20,6 +20,8 @@ pub struct XcodeScheme {
     pub arguments: Vec<String>,
     /// The `LaunchAction`'s enabled environment variables.
     pub environment: Vec<(String, String)>,
+    /// The targets the `TestAction` names and does not skip.
+    pub testables: Vec<String>,
     /// The `.xctestplan` files the `TestAction` references.
     pub test_plans: Vec<PathBuf>,
     pub default_test_plan: Option<PathBuf>,
@@ -167,6 +169,7 @@ pub fn parse_scheme(xml: &str, container: &Path) -> Option<XcodeScheme> {
     let mut reader = Reader::from_str(xml);
     let mut stack: Vec<String> = Vec::new();
     let mut seen_root = false;
+    let mut in_testable = false;
     loop {
         let event = reader.read_event().ok()?;
         let empty = matches!(event, Event::Empty(_));
@@ -198,8 +201,14 @@ pub fn parse_scheme(xml: &str, container: &Path) -> Option<XcodeScheme> {
                             scheme.environment.push((key, attr("value").unwrap_or_default()));
                         }
                     }
-                    (Some("TestAction"), "TestableReference") if attr("skipped").as_deref() != Some("YES") => {
-                        scheme.has_tests = true;
+                    (Some("TestAction"), "TestableReference") => {
+                        in_testable = attr("skipped").as_deref() != Some("YES");
+                        scheme.has_tests |= in_testable;
+                    }
+                    (Some("TestAction"), "BuildableReference")
+                        if in_testable && stack.last().is_some_and(|open| open == "TestableReference") =>
+                    {
+                        scheme.testables.extend(attr("BlueprintName"));
                     }
                     (Some("TestAction"), "TestPlanReference") => {
                         scheme.has_tests = true;

@@ -36,7 +36,7 @@ pub use js::{bdd, string_keys};
 pub use jvm::frameworks::{jooq, koin, kotlin_grpc, ktor};
 pub use jvm::{build, heap, java, jvm_icons, kotlin_names, maven_placeholder, stream_trace, thread_dump};
 pub(crate) use jvm::{library_classes, library_files};
-pub use mobile::{android_preview, flutter, ios, xcode_bsp, xcode_clean, xcode_files};
+pub use mobile::{android_preview, flutter, ios, ios_tools, xcode_bsp, xcode_clean, xcode_files};
 use python::pytest_fixtures;
 pub use python::{django, plots, pydantic_fields, pytest_fixture_types, python_stubs, rst};
 pub use settings::{settings_import, settings_sync};
@@ -103,6 +103,7 @@ ide_command::domains!(
     host_metrics: crate::ops::host_metrics,
     http: crate::ops::http,
     ios: crate::ops::ios,
+    ios_tools: crate::ops::ios_tools,
     java: crate::ops::java,
     jooq: crate::ops::jooq,
     jvm_icons: crate::ops::jvm_icons,

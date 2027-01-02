@@ -27,7 +27,9 @@ fn marked(rig: &mut Rig, path: &Path, text: &str, wanted: &[&str]) {
     rig.until(&format!("{wanted:?}"), |cx| {
         cx.executor().advance_clock(Duration::from_millis(500));
         ws.read_with(cx, |w, cx| {
-            let found = w.intel().read(cx).diagnostics_for(path);
+            let mut found = w.intel().read(cx).diagnostics_for(path);
+            // The misspelt names are typos as well.
+            found.retain(|d| !d.message.starts_with("Typo"));
             let mut at: Vec<_> = found.iter().map(|d| (d.range.start, d.range.end)).collect();
             at.sort();
             let line = |n: u32| text.lines().nth(n as usize).unwrap();

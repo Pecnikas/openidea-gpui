@@ -34,6 +34,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/theme/mod.rs`, `src/dialog/dialog.rs` | `Theme::input_background` is `secondary`; a dialog is painted in `muted` | fields, check boxes and dialogs had the grey of the window frame, `background` here |
 | `src/diff/mod.rs` | `Diff::code_size(Pixels)`: text size and row height of the code | the unified diff follows the editor zoom |
 | `src/diff/mod.rs` | the add-comment button ends where the code of its line starts | it covered the first letter of the line |
+| `src/kbd.rs` | `Kbd::binding_for_action_in` prefers a binding without the platform key off macOS | menus showed Win+Shift+V beside Ctrl+Shift+V |
 | `src/setting/item.rs` | the column of a setting's name may be narrower than the name, which then wraps | long names ran under their field with a large font |
 | `src/menu/app_menu_bar.rs` | `AppMenuBar::open`, `AppMenuBar::is_open` | the title bar of Linux and Windows shows the menus only while one is open |
 

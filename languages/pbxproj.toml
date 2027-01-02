@@ -1,0 +1,8 @@
+id = "pbxproj"
+name = "Xcode Project"
+extensions = ["pbxproj"]
+line-comment = "//"
+block-comment = ["/*", "*/"]
+indent = { tab-size = 4, insert-spaces = false }
+# A property list of the old kind; its own reader (`ide_language::apple::settings`) colours it.
+ui-mode = "C"

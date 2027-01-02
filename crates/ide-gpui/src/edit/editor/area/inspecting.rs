@@ -26,6 +26,7 @@ impl EditorArea {
             let path = tab.read(cx).path.clone();
             return Task::ready(Some(intel.read(cx).diagnostics_for(&path)));
         }
+        self.inspecting.push(path.clone());
         self.open_behind(path.clone(), window, cx);
         cx.spawn(async move |this, cx| {
             let (mut claim, mut found, mut rest, mut waited) = (None, Vec::new(), Duration::ZERO, Duration::ZERO);
@@ -45,6 +46,10 @@ impl EditorArea {
             }
             let opened = claim.take().is_some();
             this.update(cx, |this, cx| {
+                // Another call may look at the same file.
+                if let Some(i) = this.inspecting.iter().position(|p| *p == path) {
+                    this.inspecting.swap_remove(i);
+                }
                 this.sweep_diff_tabs(cx);
                 // The list of closed tabs is the user's: this was none.
                 if let Some(i) = this.closed.iter().rposition(|p| *p == path).filter(|_| of(this, &path, cx).is_none())

@@ -101,9 +101,17 @@ fn type_decl(line: &str, raw: &str) -> Option<(&'static str, String, String)> {
 /// run the executable. A test's path is its enclosing types and the function (`[TallySuite, addsPrices]`),
 /// as `swift test --filter` and the results name them.
 pub fn targets(text: &str, rel: &str) -> Vec<Target> {
+    targets_in(text, rel, cfg!(target_os = "macos"))
+}
+
+/// [`targets`]; with `xcode` those of tests in any folder too, as an Xcode project lays them out.
+pub fn targets_in(text: &str, rel: &str, xcode: bool) -> Vec<Target> {
     let mut out = Vec::new();
-    let Some((_, target, in_tests)) = package_of(rel) else { return out };
-    if !in_tests {
+    let owner = package_of(rel);
+    if owner.is_none() && !xcode {
+        return out;
+    }
+    if let Some((_, target, false)) = owner {
         let file = rel.rsplit(['/', '\\']).next().unwrap_or(rel);
         if file == "main.swift" {
             let row = text.lines().position(|l| {
@@ -158,8 +166,7 @@ pub fn targets(text: &str, rel: &str) -> Vec<Target> {
             after.starts_with('(').then(|| (name.to_owned(), after.starts_with("()") || after.starts_with("( )")))
         });
         if let Some((kw, name, after)) = type_decl(line, raw).filter(|_| func.is_none() || !line.contains("func ")) {
-            let xctest =
-                kw == "class" && after.trim_start().starts_with(':') && word_at(&after, "XCTestCase").is_some();
+            let xctest = kw == "class" && inherits_tests(&after);
             types.push(Open { name, depth, row, xctest, suite: suite_attr, tests: 0 });
             test_attr = false;
             suite_attr = false;
@@ -239,8 +246,34 @@ fn product_of(manifest: &str, target: &str) -> String {
     target.to_owned()
 }
 
+/// Whether what follows the name of a class (`: BaseTestCase {`) names `XCTestCase`, or a class that is one by its name:
+/// UI tests often share a base class of their own, in another file.
+fn inherits_tests(after: &str) -> bool {
+    let Some(types) = after.trim_start().strip_prefix(':') else { return false };
+    let types = types.split('{').next().unwrap_or(types);
+    types
+        .split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .any(|name| ["TestCase", "Tests", "Test", "TestBase"].iter().any(|end| name.ends_with(end)))
+}
+
+/// Whether the test or suite at `path` is in a class of XCTest, and not one of Swift Testing.
+pub fn is_xctest(text: &str, path: &[String]) -> bool {
+    path.first().is_some_and(|class| {
+        let decl = Regex::new(&format!(r"\bclass\s+{}\b([^{{]*)", regex::escape(class)));
+        decl.ok().and_then(|d| d.captures(text).map(|m| inherits_tests(&m[1]))).unwrap_or(false)
+    })
+}
+
 /// The configuration that runs `target` of the Swift file `file` (`rel` inside the project).
 pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
+    if let Some(config) = package_config(target, file, rel) {
+        return Some(config);
+    }
+    let text = std::fs::read_to_string(file).ok()?;
+    crate::lang::native::xcodetest::config(target, file, rel, &text)
+}
+
+fn package_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     let (package, module, _) = package_of(rel)?;
     let depth = rel.split(['/', '\\']).filter(|s| !s.is_empty() && *s != ".").count()
         - package.split('/').filter(|p| !p.is_empty()).count();
@@ -270,11 +303,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
         _ => {
             // What Debug launches: the XCTest selection `Module.Class/method`, or Swift Testing's filter.
             let text = std::fs::read_to_string(file).unwrap_or_default();
-            let xctest = target.path.first().is_some_and(|class| {
-                let decl = Regex::new(&format!(r"\bclass\s+{}\s*:[^{{]*\bXCTestCase\b", regex::escape(class)));
-                decl.is_ok_and(|d| d.is_match(&text))
-            });
-            if xctest {
+            if is_xctest(&text, &target.path) {
                 extras.params.insert(TEST_LIBRARY.into(), "xctest".into());
                 extras.params.insert(XCTEST.into(), format!("{module}.{}", target.path.join("/")));
             } else {

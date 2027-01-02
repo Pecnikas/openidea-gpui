@@ -108,6 +108,18 @@ pub(crate) fn requirements(text: &str) -> Parts {
     painted(text, ide_language::conf::lines::requirements(text))
 }
 
+pub(crate) fn xcconfig(text: &str) -> Parts {
+    painted(text, ide_language::apple::settings::xcconfig(text))
+}
+
+pub(crate) fn strings(text: &str) -> Parts {
+    painted(text, ide_language::apple::settings::plist(text, true))
+}
+
+pub(crate) fn pbxproj(text: &str) -> Parts {
+    painted(text, ide_language::apple::settings::plist(text, false))
+}
+
 /// The folds of the languages of `ide_language::conf`.
 pub(crate) fn conf_folds(language: &str, text: &str) -> Vec<FoldRange> {
     let folds = match language {

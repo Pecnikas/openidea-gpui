@@ -29,6 +29,7 @@ pub enum ToolId {
     Agent,
     Cargo,
     NpmScripts,
+    IosTools,
     PythonPackages,
     PythonConsole,
     Plots,
@@ -48,7 +49,7 @@ pub enum ToolId {
 
 impl ToolId {
     /// In stripe order: the upper group, then the bottom tools.
-    pub const ALL: [ToolId; 38] = [
+    pub const ALL: [ToolId; 39] = [
         ToolId::Project,
         ToolId::Commit,
         ToolId::Structure,
@@ -82,6 +83,7 @@ impl ToolId {
         ToolId::Agent,
         ToolId::Cargo,
         ToolId::NpmScripts,
+        ToolId::IosTools,
         ToolId::Endpoints,
         ToolId::Plots,
         ToolId::Actions,
@@ -124,6 +126,7 @@ impl ToolId {
             ToolId::Agent => "Agent",
             ToolId::Cargo => "Cargo",
             ToolId::NpmScripts => "npm Scripts",
+            ToolId::IosTools => "iOS Tools",
             ToolId::Endpoints => "Endpoints",
             ToolId::Logcat => "Logcat",
             ToolId::LspConsole => "LSP Console",
@@ -180,6 +183,7 @@ impl ToolId {
                 | ToolId::Agent
                 | ToolId::Cargo
                 | ToolId::NpmScripts
+                | ToolId::IosTools
                 | ToolId::Endpoints
                 | ToolId::FlutterProperties
                 | ToolId::Plots
@@ -222,6 +226,7 @@ impl ToolId {
             ToolId::Agent => "toolwindow-agents",
             ToolId::Cargo => "file-cargo",
             ToolId::NpmScripts => "file-npm",
+            ToolId::IosTools => "toolwindow-ios",
             ToolId::Endpoints => "toolwindow-endpoints",
             ToolId::Logcat => "toolwindow-logcat",
             ToolId::LspConsole => "file-json",
@@ -262,6 +267,7 @@ impl ToolId {
             ToolId::PullRequests => Some(Box::new(ViewPullRequests)),
             ToolId::Cargo => Some(Box::new(ViewCargo)),
             ToolId::NpmScripts => Some(Box::new(crate::lang::web::npm::npmscripts::ShowNpmScripts)),
+            ToolId::IosTools => Some(Box::new(crate::lang::native::iostools::ShowIosTools)),
             ToolId::Endpoints => Some(Box::new(crate::http::endpoints::ViewEndpoints)),
             ToolId::Database => Some(Box::new(crate::database::db::ViewDatabase)),
             ToolId::RemoteHost => Some(Box::new(crate::infra::deploy::BrowseRemoteHost)),
@@ -440,6 +446,7 @@ impl Workspace {
                 cx.defer(move |cx| later.update(cx, |p, cx| p.select_first(cx)));
                 panel.read(cx).focus_handle(cx)
             }
+            ToolId::IosTools => self.ios_tools().read(cx).focus_handle(cx),
             ToolId::UnitTests => self.unit_tests().read(cx).focus_handle().clone(),
             ToolId::LspConsole => self.lsp_console().read(cx).focus_handle().clone(),
             ToolId::Endpoints => self.endpoints().read(cx).focus_handle(cx),
