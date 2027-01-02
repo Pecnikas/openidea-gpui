@@ -96,22 +96,25 @@ fn command(docker: &Path, up: &Up) -> Command {
     cmd
 }
 
-async fn ensure_server(docker: &Path, up: &Up, data: &Path) -> IdeResult<String> {
+async fn ensure_server(
+    docker: &Path,
+    up: &Up,
+    data: &Path,
+    source: &ide_tools::server::ReleaseSource,
+) -> IdeResult<String> {
     let output = command(docker, up).arg("uname -sm; command -v openidea-server || true").output().await?;
     let probe = String::from_utf8_lossy(&output.stdout);
     let mut lines = probe.lines();
-    let platform = lines.next().unwrap_or_default();
-    if let Some(bin) = lines.find(|s| client::absolute(s)) {
-        return Ok(bin.to_owned());
-    }
-    let path = ssh::server_binary(data, platform)
-        .ok_or_else(|| {
-            IdeError::unavailable(
-                "Install openidea-server in the container or set OPENIDEA_SERVER_BINARY to a compatible local binary.",
-            )
-        })?
-        .path(data)
-        .await?;
+    let uname = lines.next().unwrap_or_default();
+    let installed = lines.find(|s| client::absolute(s)).map(String::from);
+    let version = async |bin: String| {
+        let output = command(docker, up).args(["\"$1\" --version", "sh", &bin]).output().await?;
+        Ok(if output.status.success() { String::from_utf8_lossy(&output.stdout).into_owned() } else { String::new() })
+    };
+    let path = match ssh::choose_server(data, uname, installed, version, source).await? {
+        ssh::Choice::Installed(bin) => return Ok(bin),
+        ssh::Choice::Upload(path) => path,
+    };
     let bytes = tokio::fs::read(path).await?;
     let build = blake3::hash(&bytes).to_hex();
     let mut child = command(docker, up)
@@ -202,7 +205,7 @@ pub async fn connect(
     .await
     .map_err(|e| IdeError::internal(e.to_string()))??;
     let attached = host.dev_containers_attached.hold(&up.container);
-    let bin = ensure_server(&docker, &up, &data).await?;
+    let bin = ensure_server(&docker, &up, &data, &Default::default()).await?;
     let args = server_args(&up, &bin);
     client::open(remote, window, &up.folder, |handler| {
         Peer::spawn(&docker.to_string_lossy(), &args, &std::env::temp_dir(), &[], handler, Box::new(|_| {}))
@@ -286,6 +289,52 @@ mod tests {
         std::fs::write(&docker, "#!/bin/sh\nexit 1\n").unwrap();
         assert_eq!(daemon_platform(&docker), None, "the build itself reports a daemon that does not answer");
         server_before_build(&docker, tmp.path(), &unpublished, &cancel).unwrap();
+    }
+
+    /// An installed server of another protocol is passed over: what this app has for the container is uploaded.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn an_older_server_in_the_container_is_passed_over() {
+        if std::env::var_os("OPENIDEA_SERVER_BINARY").is_some() {
+            ide_core::needs::skipped("no-server-binary", "OPENIDEA_SERVER_BINARY names the server");
+            return;
+        }
+        let tmp = tempfile::tempdir().unwrap();
+        let (bin, home, data) = (tmp.path().join("bin"), tmp.path().join("home"), tmp.path().join("data"));
+        std::fs::create_dir_all(&bin).unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        // An architecture this machine has no local server build for.
+        let (uname, arch) = match std::env::consts::ARCH {
+            "aarch64" => ("Linux x86_64", "x86_64"),
+            _ => ("Linux aarch64", "aarch64"),
+        };
+        let write = |path: &Path, text: String| ide_core::script::write_executable_script(path, text);
+        write(&bin.join("uname"), format!("#!/bin/sh\necho '{uname}'\n"));
+        let installed = bin.join("openidea-server");
+        let says = |protocol: u32| format!("#!/bin/sh\necho 'openidea-server 0.4.0 (protocol {protocol})'\n");
+        write(&installed, says(6));
+        // `docker exec -i -u dev c sh -c …` runs here, with the container's own home and programs.
+        let docker = tmp.path().join("docker");
+        let (path, home_of) = (bin.display(), home.display());
+        write(&docker, format!("#!/bin/sh\nshift 5\nexport HOME='{home_of}' PATH='{path}':\"$PATH\"\nexec \"$@\"\n"));
+        let up = Up { container: "c".into(), user: "dev".into(), folder: "/work".into() };
+        let unpublished = ide_tools::server::ReleaseSource {
+            base: format!("file://{}", tmp.path().join("releases").display()),
+            ..Default::default()
+        };
+        let none = ensure_server(&docker, &up, &data, &unpublished).await.unwrap_err();
+        assert!(none.message.contains(&format!("for linux-{arch}")), "the old one is not taken instead: {none}");
+        write(&installed, says(ide_host::rpc::PROTOCOL_VERSION));
+        let taken = ensure_server(&docker, &up, &data, &unpublished).await.unwrap();
+        assert_eq!(Path::new(&taken), installed, "one of this protocol saves the download");
+
+        write(&installed, says(6));
+        let cached = ide_tools::server::cached_path(&data, env!("CARGO_PKG_VERSION"), "linux", arch);
+        std::fs::create_dir_all(cached.parent().unwrap()).unwrap();
+        std::fs::write(&cached, b"server").unwrap();
+        let uploaded = ensure_server(&docker, &up, &data, &unpublished).await.unwrap();
+        assert!(Path::new(&uploaded).starts_with(&home), "{uploaded}");
+        assert_eq!(std::fs::read(&uploaded).unwrap(), b"server");
     }
 
     /// `docker` is readied like every child (on Windows: no console window): it gets the environment overlay.

@@ -14,6 +14,7 @@ use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_core::settings::InspectionSettings;
 use ide_core::{Diagnostic, IdeError, IdeResult, Pos, Range, RequestId, Severity, TextEdit};
 use ide_host::Host;
 use ide_host::ops::analysis::{FileProblems, InspectEvent, InspectFixes, InspectSummary, kind_of};
@@ -897,6 +898,28 @@ impl InspectPanel {
 
     /// Structural fixes go through the same selectable replacement preview as a manual search.
     pub fn apply_or_preview(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.backend.is_remote() {
+            return self.apply_or_preview_of(self.backend.effective().inspections, window, cx);
+        }
+        // The inspections that reported are those of the other machine.
+        let read = self.backend.call(cx, |host, w| async move {
+            crate::backend::project_setting::<InspectionSettings>(&host, &w, "inspections").await
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            let inspections = read.await;
+            this.update_in(cx, |this, window, cx| match inspections {
+                Ok(inspections) => this.apply_or_preview_of(inspections, window, cx),
+                Err(e) => {
+                    this.note = Some(e.message);
+                    cx.notify();
+                }
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn apply_or_preview_of(&mut self, inspections: InspectionSettings, window: &mut Window, cx: &mut Context<Self>) {
         if self.running || self.fixing.is_some() {
             return;
         }
@@ -910,10 +933,8 @@ impl InspectPanel {
             self.note = Some("Select one structural inspection to preview its replacements.".into());
             return cx.notify();
         }
-        let settings = self.backend.effective();
         let id = format!("structural:{}", d.message);
-        let Some(spec) = settings
-            .inspections
+        let Some(spec) = inspections
             .active()
             .get(&id)
             .filter(|o| o.enabled != Some(false))

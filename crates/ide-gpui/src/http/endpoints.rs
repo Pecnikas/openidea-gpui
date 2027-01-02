@@ -12,7 +12,7 @@ use crate::{http::httpclient, ui::icons};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-use ide_core::{IdeError, IdeEvent, IdeResult, Pos};
+use ide_core::{IdeEvent, IdeResult, Pos};
 use ide_host::ops::routes::{self, Endpoint};
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
@@ -23,7 +23,7 @@ actions!(endpoints, [ViewEndpoints, UrlActions]);
 /// Files changed on disk are read again after this quiet time.
 const RELOAD_AFTER: Duration = Duration::from_millis(600);
 /// The scratch file generated requests are written to.
-pub const REQUESTS_FILE: &str = "generated-requests.http";
+pub use ide_host::ops::http::REQUESTS_FILE;
 
 /// What survives a reload: the declaration, not its place in the list.
 type Key = (PathBuf, String, String, String);
@@ -771,33 +771,6 @@ impl Render for EndpointsPanel {
     }
 }
 
-/// Adds `block` to the generated requests on disk; returns the file and the line of the new request.
-fn append_request(dir: &Path, block: &str) -> std::io::Result<(PathBuf, u32)> {
-    std::fs::create_dir_all(dir)?;
-    let path = dir.join(REQUESTS_FILE);
-    let old = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
-        Err(e) => return Err(e),
-    };
-    let (gap, line) = gap_before(&old);
-    use std::io::Write as _;
-    let mut file = std::fs::OpenOptions::new().create(true).append(true).open(&path)?;
-    file.write_all(format!("{gap}{block}").as_bytes())?;
-    Ok((path, line))
-}
-
-/// What separates a new request from `old`, and the line the request then starts at.
-fn gap_before(old: &str) -> (&'static str, u32) {
-    let gap = match () {
-        _ if old.trim().is_empty() => "",
-        _ if old.ends_with("\n\n") => "",
-        _ if old.ends_with('\n') => "\n",
-        _ => "\n\n",
-    };
-    (gap, (old.matches('\n').count() + gap.len()) as u32)
-}
-
 /// Find Clients' answer: the endpoint and each caller with its place.
 pub type Clients = (String, Vec<((PathBuf, Pos), routes::EndpointClient)>);
 
@@ -875,7 +848,7 @@ impl Workspace {
                 .update_in(cx, |this, window, cx| {
                     let view = this.editors().read(cx).tabs().iter().find(|t| t.read(cx).path == path).cloned()?;
                     let line = view.update(cx, |v, cx| {
-                        let (gap, line) = gap_before(&v.text(cx));
+                        let (gap, line) = ide_host::ops::http::gap_before(&v.text(cx));
                         v.append_text(format!("{gap}{block}"), window, cx);
                         line
                     });
@@ -885,7 +858,15 @@ impl Workspace {
                 .flatten();
             let added = match added {
                 Some(added) => Ok(added),
-                None => cx.background_spawn(async move { append_request(&dir, &block) }).await,
+                None => {
+                    let add = this.update(cx, |this, cx| {
+                        this.backend().call(cx, |host, _| async move {
+                            ide_host::ops::http::http_add_request(&host, block).await
+                        })
+                    });
+                    let Ok(add) = add else { return };
+                    add.await.map(|(path, line)| (path.into_path_buf(), line))
+                }
             };
             this.update_in(cx, |this, window, cx| match added {
                 Ok((path, line)) => {
@@ -898,7 +879,7 @@ impl Workspace {
                     });
                     this.open_file(path, Some(Pos::new(line, 0)), window, cx);
                 }
-                Err(e) => this.notify(Level::Error, IdeError::from(e).message, cx),
+                Err(e) => this.notify(Level::Error, e.message, cx),
             })
             .ok();
         })
@@ -1081,16 +1062,5 @@ mod tests {
         }
         assert!(at_row(&marks, text, 0).is_none());
         assert!(at_row(&marks, text, 5).is_none());
-    }
-
-    #[test]
-    fn generated_requests_are_added_after_the_ones_there_are() {
-        let dir = tempfile::tempdir().unwrap();
-        let (path, line) = append_request(dir.path(), "### a\nGET http://a\n").unwrap();
-        assert_eq!(line, 0);
-        let (_, line) = append_request(dir.path(), "### b\nGET http://b\n").unwrap();
-        let text = std::fs::read_to_string(path).unwrap();
-        assert_eq!(text, "### a\nGET http://a\n\n### b\nGET http://b\n");
-        assert_eq!(text.lines().nth(line as usize), Some("### b"));
     }
 }
