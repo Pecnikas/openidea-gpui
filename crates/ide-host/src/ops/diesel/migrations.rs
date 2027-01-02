@@ -55,7 +55,7 @@ pub async fn diesel_create_migration(host: &Host, folder: IpcPath, name: String)
     host.blocking(move || create(&folder, &name, now).map(IpcPath)).await
 }
 
-ide_command::domain!(migrations: diesel_migrations_dir, diesel_create_migration);
+ide_command::domain!(diesel_migrations: diesel_migrations_dir, diesel_create_migration);
 
 #[cfg(test)]
 mod tests {
