@@ -870,7 +870,7 @@ mod tests {
         recent.set_groups(vec![group("one"), group("two")]).unwrap();
         recent.set_groups(vec![group("two")]).unwrap();
         for recent in [recent, RecentProjects::load(tmp.path())] {
-            assert_eq!(recent.paths(), [b.clone()]);
+            assert_eq!(recent.paths(), std::slice::from_ref(&b));
             assert_eq!(recent.groups(), [group("two")]);
         }
     }
