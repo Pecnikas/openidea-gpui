@@ -5,10 +5,9 @@ use crate::chain::{ChainOp, ChainWarning, RootKind, StreamChain};
 use crate::model::{Link, Record, StepKind, TraceValue};
 use crate::resolve::{resolve, sorted_pass_through};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// A call to find among the method exits of the statement's execution.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepSpec {
     pub name: String,
@@ -19,7 +18,7 @@ pub struct StepSpec {
 }
 
 /// Sent as JSON to the debugger-side bundle, which wraps each step's return in a recorder.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RealRunPlan {
     /// `None` when the stream is already held in [`Self::local`].
@@ -42,7 +41,7 @@ pub struct RealRunPlan {
     pub last_line: u32,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RealRunRefusal {
     NotJavaStreamRoot { root: String },
@@ -120,7 +119,7 @@ pub fn recorded_steps(chain: &StreamChain) -> Vec<String> {
     std::iter::once(source).chain(recording.map(|op| op.name.clone())).collect()
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraceRecording {
     pub records: Vec<Record>,
@@ -129,7 +128,7 @@ pub struct TraceRecording {
     pub terminal: TerminalOutcome,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TerminalOutcome {
     Value { value: TraceValue },
@@ -138,7 +137,7 @@ pub enum TerminalOutcome {
 }
 
 /// Something the user must know to read the trace correctly.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TraceBanner {
     Truncated {
@@ -160,7 +159,7 @@ pub enum TraceBanner {
     Threw,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LinkedTrace {
     pub records: Vec<Record>,

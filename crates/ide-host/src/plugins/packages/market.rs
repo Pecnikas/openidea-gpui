@@ -50,7 +50,7 @@ pub(in crate::plugins) struct CachedMarketIndex {
 }
 
 /// A marketplace entry with what is installed.
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketPlugin {
     #[serde(flatten)]

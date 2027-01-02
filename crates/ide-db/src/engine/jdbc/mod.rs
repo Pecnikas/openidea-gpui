@@ -6,7 +6,6 @@ use crate::source::local_settings::persist_local;
 use crate::{DataSource, QueryResult, ResultColumn};
 use ide_core::{CancellationToken, IdeError, IdeResult, error::ErrorKind};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::io::{Cursor, Read};
 use std::path::{Path, PathBuf};
@@ -21,7 +20,7 @@ mod ducklake;
 use bridge::Bridge;
 pub(crate) use bridge::{JdkCandidates, JdkChoice};
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbJdbcDriver {
     pub id: String,

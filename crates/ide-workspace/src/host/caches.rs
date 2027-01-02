@@ -4,12 +4,11 @@
 
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::fs;
 use std::path::{Path, PathBuf};
 
 /// Optional parts of the invalidation; the symbol index is always rebuilt.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InvalidateCachesOptions {
     /// Local History of every project.

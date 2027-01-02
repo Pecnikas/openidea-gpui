@@ -16,14 +16,13 @@ pub mod fuzz;
 use ide_core::error::ErrorKind;
 use ide_core::{ChangeSet, IdeError, IdeResult, Pos, Range, TextChange, TextEdit};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use ropey;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LineEnding {
     #[default]
