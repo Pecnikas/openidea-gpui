@@ -1522,6 +1522,82 @@ fn undo_in_tree(rig: &mut common::Rig) {
     rig.cx.run_until_parked();
 }
 
+/// Both renames updated the import: each undo in the file takes the last of them back with the file's name.
+#[gpui_kit::test]
+fn undo_in_an_editor_takes_back_one_rename_after_the_other(cx: &mut TestAppContext) {
+    let text = "import money\n";
+    let mut rig = common::rig_with(cx, &[("money.py", b"x = 1\n"), ("main.py", text.as_bytes())]);
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    let p = rig.project();
+    let main = open_tab(&mut rig, "main.py");
+    for (from, to, want) in [("money.py", "price.py", "import price\n"), ("price.py", "cost.py", "import cost\n")] {
+        move_file(&mut rig, from, true, to);
+        rig.until("the rename", |cx| p.join(to).is_file() && text_of(cx, &main) == want);
+        rig.settle(std::time::Duration::from_millis(300));
+    }
+    for (name, gone, want) in [("price.py", "cost.py", "import price\n"), ("money.py", "price.py", text)] {
+        undo_in(&mut rig, &main);
+        rig.until("the undo", |cx| p.join(name).is_file() && !p.join(gone).exists() && text_of(cx, &main) == want);
+        rig.settle(std::time::Duration::from_millis(300));
+    }
+}
+
+/// The file is gone, which the host says in the same way as that it forgot the move.
+#[gpui_kit::test]
+fn a_move_that_cannot_be_undone_does_not_give_way_to_the_one_before_it_without_a_word(cx: &mut TestAppContext) {
+    let (mut rig, _) = referenced_rig(cx);
+    let p = rig.project();
+    for name in ["one.txt", "two.txt"] {
+        std::fs::write(p.join(name), "text\n").unwrap();
+        move_file(&mut rig, name, false, "sub");
+        rig.until("the move", |_| p.join("sub").join(name).is_file());
+        rig.settle(std::time::Duration::from_millis(300));
+    }
+    std::fs::remove_file(p.join("sub/two.txt")).unwrap();
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let said = |cx: &gpui_kit::VisualTestContext, what: &str| {
+        overlay.read_with(cx, |o, _| o.log().iter().filter(|e| e.text.contains(what)).count())
+    };
+    undo_in_tree(&mut rig);
+    rig.until("the refusal", |cx| said(cx, "does not exist") > 0);
+    rig.settle(std::time::Duration::from_millis(300));
+    undo_in_tree(&mut rig);
+    rig.until("what comes next", |cx| said(cx, "The next Undo in the Project tree takes back the move of") > 0);
+    assert!(p.join("sub/one.txt").is_file(), "the earlier move stays until then");
+    rig.settle(std::time::Duration::from_millis(300));
+    undo_in_tree(&mut rig);
+    rig.until("the earlier move to be undone", |_| p.join("one.txt").is_file());
+}
+
+/// Chosen right after the rename starts, and while the references are written: no earlier move goes back instead.
+#[gpui_kit::test]
+fn undo_in_the_tree_while_a_rename_runs_is_for_that_rename(cx: &mut TestAppContext) {
+    for at_once in [true, false] {
+        let (mut rig, view) = referenced_rig(cx);
+        let p = rig.project();
+        std::fs::write(p.join("other.txt"), "other\n").unwrap();
+        move_file(&mut rig, "other.txt", false, "sub");
+        rig.until("the move", |_| p.join("sub/other.txt").is_file());
+        rig.settle(std::time::Duration::from_millis(300));
+        let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+        let (release, held) = std::sync::mpsc::channel();
+        backend.host.project(&backend.window).unwrap().documents.test_hold_report_until(held);
+        move_referenced(&mut rig, true, "price.fk");
+        if !at_once {
+            rig.until("the reference", |cx| text_of(cx, &view) == "use price\n");
+        }
+        undo_in_tree(&mut rig);
+        release.send(()).unwrap();
+        rig.settle(std::time::Duration::from_millis(1000));
+        rig.until("the old name", |cx| {
+            p.join("rename-retry.fk").is_file()
+                && !p.join("price.fk").exists()
+                && text_of(cx, &view) == "use rename-retry\n"
+        });
+        assert!(p.join("sub/other.txt").is_file(), "the earlier move stays");
+    }
+}
+
 #[gpui_kit::test]
 fn undo_in_the_tree_takes_back_one_move_after_the_other(cx: &mut TestAppContext) {
     let (mut rig, view) = referenced_rig(cx);

@@ -616,6 +616,8 @@ pub struct Tree {
     renamed: Vec<Renamed>,
     /// The host takes one of them back.
     undoing: bool,
+    /// A rename or move is on its way, and whether Undo was chosen in the tree meanwhile.
+    moving: Option<bool>,
     _plugin_marks: Subscription,
     _subscription: Subscription,
     _area: Subscription,
@@ -630,6 +632,8 @@ struct Renamed {
     restored: PathBuf,
     /// The files whose tabs closed for a move that is taken back at once: Undo opens them again.
     closed: Vec<PathBuf>,
+    /// It could not be undone. When that happens again it makes room for the move before it.
+    stuck: bool,
 }
 
 impl Tree {
@@ -807,6 +811,7 @@ impl Tree {
             sticky: sticky_setting(cx),
             renamed: Vec::new(),
             undoing: false,
+            moving: None,
             _subscription: subscription,
             _plugin_marks: crate::plugins::editor::decorations::observe(cx, |_, cx| cx.notify()),
             _area: area,
@@ -986,6 +991,15 @@ impl Tree {
 
     fn load(&mut self, dir: PathBuf, _: &mut Window, cx: &mut Context<Self>) {
         self.load_all(vec![dir], cx);
+    }
+
+    /// The project's machine is back. A server that was started again knows none of the moves, and gives their ids to
+    /// others.
+    pub fn reconnected(&mut self, restarted: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if restarted {
+            self.renamed.clear();
+        }
+        self.reload(window, cx);
     }
 
     /// Reads every folder shown again: the changes made while the connection was down were not reported.
