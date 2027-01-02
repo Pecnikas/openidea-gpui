@@ -284,6 +284,7 @@ pub struct Workspace {
     publish_order: Option<Entity<crate::lang::rust::packages::publishorder::PublishOrder>>,
     publish_restore: Option<FocusHandle>,
     /// Deployment Configuration, Sync with Deployed or a password question.
+    pub(super) main_menu: crate::shell::mainmenu::MainMenu,
     deploy_dialog: Option<AnyView>,
     /// Questions for passwords; the first is the dialog's or waits for it.
     passwords: Vec<deployment::PasswordRequest>,
@@ -1281,6 +1282,7 @@ impl Workspace {
             trust_dialog: None,
             publish_order: None,
             publish_restore: None,
+            main_menu: Default::default(),
             deploy_dialog: None,
             passwords: Vec::new(),
             storing_servers: 0,

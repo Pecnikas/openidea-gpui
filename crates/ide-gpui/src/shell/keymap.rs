@@ -81,6 +81,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-k", GitCommit, ws),
         KeyBinding::new("ctrl-shift-k", GitPush, ws),
         KeyBinding::new("ctrl-alt-k", GitCommitAndPush, ws),
+        KeyBinding::new("alt-\\", crate::shell::mainmenu::ShowMainMenu, ws),
         KeyBinding::new("alt-1", ViewProject, ws),
         KeyBinding::new("alt-2", ViewBookmarks, ws),
         KeyBinding::new("alt-3", ViewFind, ws),
