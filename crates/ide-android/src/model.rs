@@ -2,10 +2,9 @@
 //! `adb logcat` prints, parsed from its `threadtime` format.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// One entry of `adb devices -l`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidDevice {
     /// `adb -s` value: a USB serial number, `emulator-5554`, or `host:port`.
@@ -32,7 +31,7 @@ impl AndroidDevice {
 }
 
 /// The single-letter logcat priority, in increasing severity.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LogcatLevel {
     Verbose,
@@ -72,7 +71,7 @@ impl LogcatLevel {
 }
 
 /// One [`LogcatLevel`]-tagged line of `adb logcat -v threadtime`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LogcatLine {
     /// `MM-DD HH:MM:SS.mmm`, as logcat prints it (no year, device time zone).

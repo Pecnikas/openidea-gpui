@@ -11,4 +11,5 @@ pub mod pomcomplete;
 pub mod pomdup;
 pub mod pommodel;
 pub mod sbt;
+mod sync;
 pub mod syncoutput;

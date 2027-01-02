@@ -311,7 +311,7 @@ pub async fn fs_read_dir(host: &Host, window: &str, path: PathBuf) -> IdeResult<
 pub(in crate::ops) fn notify_vcs_of_created_file(project: &Project, path: &Path) {
     let paths = &[path.to_path_buf()];
     let result = project.with_backend_of(path, |backend| match crate::ops::svn::as_svn(backend) {
-        // New SVN paths go through the same frontend confirmation as Git's.
+        // New SVN paths go through the same confirmation in the window as Git's.
         Some(wc) => wc.restore_recreated_files(paths),
         None => backend.files_added(paths),
     });
@@ -573,7 +573,7 @@ pub async fn fs_copy(host: &Host, window: &str, from: PathBuf, to: PathBuf) -> I
 }
 
 /// How far a copy is: `path` is the item being copied, below the folder it is copied from.
-#[derive(Clone, Debug, serde::Serialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct CopyProgress {
     pub done: u32,
     pub total: u32,

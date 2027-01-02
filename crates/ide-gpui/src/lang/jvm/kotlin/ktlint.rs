@@ -4,22 +4,19 @@
 //! after a save and after a reformat, in a trusted project. Without `ktlint` on the `PATH` (`brew install ktlint`)
 //! nothing changes.
 
+use super::detekt::kotlin;
+use super::newest::Newest;
 use crate::edit::editor::DocView;
 use gpui_kit::*;
 use ide_core::cli_process::{CliTool, Decoding, Input, Output};
 use ide_core::{CancellationToken, Diagnostic, IdeError, IdeResult, Pos, Range, Severity, TextEdit};
-use parking_lot::Mutex;
-use std::collections::HashMap;
+use ide_text::pos_of;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::LazyLock;
 
 /// The producer of the problems in the Problems view.
 pub const SOURCE: &str = "ktlint";
-
-fn kotlin(file: &Path) -> bool {
-    file.extension().is_some_and(|e| e == "kt" || e == "kts")
-}
 
 /// `ktlint` on the `PATH` (on Windows `ktlint.exe`, `ktlint.bat`… by `PATHEXT`).
 pub fn binary() -> Option<PathBuf> {
@@ -55,29 +52,7 @@ pub fn applies(file: &Path) -> bool {
     kotlin(file) && configured(file) && binary().is_some()
 }
 
-/// The newest check of each file, by number: a newer one stops the one running, whose answer is dropped.
-static CHECKS: LazyLock<Mutex<HashMap<PathBuf, (u64, CancellationToken)>>> = LazyLock::new(Default::default);
-
-/// Starts a check of `file`, stopping the one still running: its number and its token.
-fn begin_check(file: &Path) -> (u64, CancellationToken) {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let token = CancellationToken::new();
-    if let Some((_, older)) = CHECKS.lock().insert(file.to_path_buf(), (number, token.clone())) {
-        older.cancel();
-    }
-    (number, token)
-}
-
-/// Whether check `number` of `file` is still the newest; it is over either way.
-fn end_check(file: &Path, number: u64) -> bool {
-    let mut checks = CHECKS.lock();
-    let newest = checks.get(file).is_some_and(|(n, _)| *n == number);
-    if newest {
-        checks.remove(file);
-    }
-    newest
-}
+static CHECKS: LazyLock<Newest> = LazyLock::new(Newest::default);
 
 /// The JVM starts within seconds; a check is over long before this.
 const LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
@@ -166,13 +141,6 @@ pub fn format(bin: &Path, file: &Path, text: &str) -> IdeResult<String> {
     Ok(out.stdout)
 }
 
-pub(crate) fn pos_of(text: &str, at: usize) -> Pos {
-    let before = &text[..at];
-    let line = before.matches('\n').count() as u32;
-    let start = before.rfind('\n').map_or(0, |i| i + 1);
-    Pos::new(line, before[start..].encode_utf16().count() as u32)
-}
-
 /// The one edit that turns `before` into `after`: the changed middle between the equal ends.
 pub fn edits(before: &str, after: &str) -> Vec<TextEdit> {
     if before == after {
@@ -205,7 +173,7 @@ impl DocView {
         let text = self.state.read(cx).text().to_string();
         let intel = self.intel.clone();
         // One ktlint per file: a check of an older text stops, and only the newest one's problems are shown.
-        let (number, cancel) = begin_check(&path);
+        let (number, cancel) = CHECKS.begin(&path);
         // ktlint runs only in a trusted project, as every tool the project configures.
         let task = self.backend.call_trusted(cx, move |host, _| async move {
             host.blocking(move || check_until(&bin, &path, &text, &cancel).map(|found| (path, found))).await
@@ -213,7 +181,7 @@ impl DocView {
         let file = self.path.clone();
         cx.spawn(async move |_, cx| {
             let result = task.await;
-            if end_check(&file, number)
+            if CHECKS.end(&file, number)
                 && let Ok((path, found)) = result
             {
                 intel.update(cx, |intel, cx| intel.publish(path, SOURCE, found, cx));
@@ -319,19 +287,19 @@ mod tests {
     fn a_newer_check_of_a_file_stops_the_older_one() {
         let (dir, bin) = shim("sleep 30");
         let file = dir.path().join("A.kt");
-        let (first, cancel) = begin_check(&file);
+        let (first, cancel) = CHECKS.begin(&file);
         let running = std::thread::spawn({
             let (bin, file) = (bin.clone(), file.clone());
             move || check_until(&bin, &file, "x\n", &cancel)
         });
-        let (second, _) = begin_check(&file);
+        let (second, _) = CHECKS.begin(&file);
         let started = std::time::Instant::now();
         let err = running.join().unwrap().unwrap_err();
         assert_eq!(err.kind, ide_core::error::ErrorKind::Cancelled);
         assert!(started.elapsed() < std::time::Duration::from_secs(10), "the older ktlint is killed");
-        assert!(!end_check(&file, first), "the older answer is dropped");
-        assert!(end_check(&file, second));
-        assert!(!end_check(&file, second), "once");
+        assert!(!CHECKS.end(&file, first), "the older answer is dropped");
+        assert!(CHECKS.end(&file, second));
+        assert!(!CHECKS.end(&file, second), "once");
     }
 
     #[test]

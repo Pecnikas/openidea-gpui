@@ -1,5 +1,4 @@
-//! Navigate › Switch Header/Source (F10) and the header/source pairs of Related Symbol, as the web editor
-//! (`src/editor/navigation/headerSource.ts`): clangd's `textDocument/switchSourceHeader` first, else the
+//! Navigate › Switch Header/Source (F10) and the header/source pairs of Related Symbol: clangd's `textDocument/switchSourceHeader` first, else the
 //! nearest file of the same name with the other kind of extension.
 
 use std::path::{Path, PathBuf};

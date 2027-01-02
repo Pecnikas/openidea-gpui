@@ -73,10 +73,13 @@ pub fn launch(p: &AttachableProcess, cwd: Option<&Path>) -> LaunchConfig {
     }
 }
 
+/// How long an adapter tries to attach.
+const ATTACH_TIMEOUT_MS: u32 = 30_000;
+
 /// `launch` for a JVM, with the port of the java-debug adapter that talks to it, the project it belongs to and the
 /// time the attach may take.
 pub fn with_debug_server(launch: LaunchConfig, server: u16, project: Option<String>) -> LaunchConfig {
-    let mut extra = json!({"debugServer": server, "timeout": 30_000});
+    let mut extra = json!({"debugServer": server, "timeout": ATTACH_TIMEOUT_MS});
     if let Some(project) = project {
         extra["projectName"] = json!(project);
     }
@@ -86,7 +89,7 @@ pub fn with_debug_server(launch: LaunchConfig, server: u16, project: Option<Stri
 /// `launch` for a JVM through the Java analyzer's adapter, which finds its project by the root.
 pub fn with_analyzer(mut launch: LaunchConfig, root: &Path) -> LaunchConfig {
     launch.adapter = crate::lang::jvm::java::javadebug::JAVA_ANALYZER.into();
-    with_extra(launch, json!({"projectRoot": root, "timeout": 30_000}))
+    with_extra(launch, json!({"projectRoot": root, "timeout": ATTACH_TIMEOUT_MS}))
 }
 
 fn with_extra(mut launch: LaunchConfig, more: serde_json::Value) -> LaunchConfig {

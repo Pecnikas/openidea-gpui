@@ -9,12 +9,11 @@ pub use crate::gradle::android_plugin::build_names_android_plugin;
 pub use crate::gradle::reported_android::{AndroidSourceSet, BuildType, Flavor, ReportedAndroid};
 use crate::gradle::{GradleModel, GradleTestTask, ReportedProject, ReportedRoot, rel};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// A build variant: `freeDebug` is the `free` flavor built with the `debug` build type.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidVariant {
     pub name: String,
@@ -24,7 +23,7 @@ pub struct AndroidVariant {
 }
 
 /// An Android module of the last Gradle sync, with its selected variant.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AndroidModule {
     /// Gradle path (`:app`); the key of `languages.android.buildVariants`.

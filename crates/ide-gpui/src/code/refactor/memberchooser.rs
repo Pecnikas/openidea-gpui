@@ -1,4 +1,4 @@
-//! The member chooser of Generate and Override / Implement Methods (`MemberChooserDialog.tsx`): the Java server lists
+//! The member chooser of Generate and Override / Implement Methods: the Java server lists
 //! the fields or methods of the class at the caret, a card over the editor picks them (Select All, Space, Enter), the
 //! server computes the code and the edit is applied as one change.
 

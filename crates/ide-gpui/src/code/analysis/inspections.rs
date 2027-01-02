@@ -1,4 +1,4 @@
-//! Inspection profiles (web: `platform/inspections.ts`). Every diagnostic producer is an inspection:
+//! Inspection profiles. Every diagnostic producer is an inspection:
 //! a language server (`lsp:<server>`), refined per diagnostic code (`lsp:<server>:<code>`), or a
 //! check the IDE runs itself. The profile in effect drops disabled inspections and remaps severities
 //! before the editor and the Problems view show them.
@@ -935,14 +935,14 @@ pub fn profile_of(settings: &Settings) -> Profile {
     settings.inspections.active().clone()
 }
 
-/// `items` of `producer` under `profile`: disabled inspections dropped, severity overrides applied
-/// (a code's own override wins over its producer's, which wins over a built-in check's level).
 /// Whether `profile` shows what `producer` reports: a check whose problems nobody sees need not run.
 pub fn is_on(profile: &Profile, producer: &str) -> bool {
     let base = producer_id(producer);
     profile.get(&base).and_then(|o| o.enabled).unwrap_or_else(|| enabled_by_default(&base))
 }
 
+/// `items` of `producer` under `profile`: disabled inspections dropped, severity overrides applied
+/// (a code's own override wins over its producer's, which wins over a built-in check's level).
 pub fn apply(profile: &Profile, producer: &str, items: &[Diagnostic]) -> Vec<Diagnostic> {
     if !is_on(profile, producer) {
         return Vec::new();
