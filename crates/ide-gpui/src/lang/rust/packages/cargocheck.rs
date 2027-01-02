@@ -7,6 +7,7 @@ use crate::shell::workspace::{ToolId, Workspace};
 use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeError, IdeEvent, IdeResult, Pos, Range, Severity};
+use ide_text::pos_of;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -173,11 +174,7 @@ impl Places {
 }
 
 fn range(text: &str, span: &std::ops::Range<usize>) -> Range {
-    let pos = |at: usize| {
-        let before = &text[..text.floor_char_boundary(at)];
-        let line = before.rfind('\n').map_or(0, |i| i + 1);
-        Pos::new(before.matches('\n').count() as u32, before[line..].encode_utf16().count() as u32)
-    };
+    let pos = |at: usize| pos_of(text, text.floor_char_boundary(at));
     Range::new(pos(span.start), pos(span.end))
 }
 

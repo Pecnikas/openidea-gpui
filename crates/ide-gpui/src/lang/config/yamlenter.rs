@@ -1,7 +1,8 @@
-//! Enter in YAML where the end of the line says more than `key:` or `-` (`yamlIndent` of the web's `languages.ts`):
+//! Enter in YAML where the end of the line says more than `key:` or `-`:
 //! a list item's key, a comment after the key, a block scalar's header, and a key whose children are already below.
 
 use crate::edit::typing::doccomment::Enter;
+use ide_text::{line_end, line_start};
 
 /// The end of the code of `line`: where a comment starts, else its trimmed end. And whether a comment was found.
 fn code_end(line: &str) -> (usize, bool) {
@@ -58,8 +59,8 @@ fn is_block_header(code: &str) -> bool {
 
 /// The line break for Enter at `caret`, or `None` where the editor's own rule already does it.
 pub fn enter(text: &str, caret: usize, unit: &str) -> Option<Enter> {
-    let start = text[..caret].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[caret..].find('\n').map_or(text.len(), |i| caret + i);
+    let start = line_start(text, caret);
+    let end = line_end(text, caret);
     if !text[caret..end].trim().is_empty() {
         return None;
     }

@@ -1,4 +1,4 @@
-//! Create Virtual Environment (the "Generate new" side of `AddInterpreterDialog.tsx` of the web version): a
+//! Create Virtual Environment: a
 //! tool among the installed ones (venv, uv, Poetry, Pipenv, conda), the base interpreter, the location and
 //! whether the base's packages are inherited. The host creates the environment through
 //! `sdk_python_create_venv` as a background task after the dialog has closed, and the new interpreter becomes the
@@ -6,6 +6,7 @@
 
 use crate::backend::Backend;
 use crate::lang::py::python::{Interpreters, InterpretersEvent};
+use crate::project::homepath::expand_home;
 use crate::ui::theme;
 use gpui_kit::component::checkbox::Checkbox;
 use gpui_kit::component::input::{Input, InputState};
@@ -21,7 +22,7 @@ use std::sync::{Arc, Mutex};
 
 actions!(python, [CreateVirtualEnvironment]);
 
-/// The tools in the web version's order, with the command each needs on PATH.
+/// The tools in the order of the dialog, with the command each needs on PATH.
 const TOOLS: [(VenvTool, &str, &str); 5] = [
     (VenvTool::Venv, "Virtualenv", ""),
     (VenvTool::Uv, "uv", "uv"),
@@ -178,10 +179,7 @@ impl VenvDialog {
     fn location(&self, cx: &App) -> PathBuf {
         let text = self.location.read(cx).value().trim().to_owned();
         let text = if text.is_empty() { ".venv".to_owned() } else { text };
-        match text.strip_prefix("~/").and_then(|rest| dirs::home_dir().map(|h| h.join(rest))) {
-            Some(home) => home,
-            None => self.root.join(text),
-        }
+        expand_home(&text).unwrap_or_else(|| self.root.join(text))
     }
 
     /// Starts creating the environment and emits [`VenvEvent::Started`]; the rest is up to [`create`].

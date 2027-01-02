@@ -6,7 +6,6 @@ use crate::encoding::looks_binary;
 use crate::{READ_ONLY_THRESHOLD, SNIFF_LEN};
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::fs::{self, File};
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
@@ -17,7 +16,7 @@ pub const MAX_RANGE_LEN: u32 = 1024 * 1024;
 pub const MAX_IMAGE_SIZE: u64 = 64 * 1024 * 1024;
 
 /// What the editor needs to know before choosing a viewer for a file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileProbe {
     pub size: u64,
@@ -28,7 +27,7 @@ pub struct FileProbe {
 }
 
 /// A slice of a file: `data` is base64; `total` is the file size.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ByteRange {
     pub offset: u64,

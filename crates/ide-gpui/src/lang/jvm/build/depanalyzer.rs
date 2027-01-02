@@ -1,4 +1,4 @@
-//! The Dependency Analyzer editor tab of a Gradle project, as the web's `DependencyAnalyzer.tsx`: the dependency tree Gradle
+//! The Dependency Analyzer editor tab of a Gradle project: the dependency tree Gradle
 //! resolves for one configuration, the artifacts that come in different versions marked as conflicts, a search box and a
 //! conflicts-only filter, and a jump to where the build script (or the version catalog) declares a dependency.
 
@@ -56,7 +56,7 @@ pub fn version(d: &GradleDependency) -> Option<&str> {
 }
 
 /// Artifacts asked for in more than one version, or whose request conflict resolution replaced, with the versions asked
-/// for (`analyzeArtifacts`).
+/// for.
 pub fn conflicts(roots: &[GradleDependency]) -> BTreeMap<String, BTreeSet<String>> {
     fn walk(d: &GradleDependency, requested: &mut BTreeMap<String, BTreeSet<String>>, replaced: &mut HashSet<String>) {
         if !d.project && !d.constraint {

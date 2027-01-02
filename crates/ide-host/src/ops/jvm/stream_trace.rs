@@ -16,10 +16,9 @@ use ide_streams::{
 pub use ide_streams::{Link, TraceBanner};
 use ide_syntax::{Snapshot, StructureService};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::Path;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamChainInfo {
     /// The `chain_index` [`debug_stream_trace`] takes for the same frame.
@@ -33,11 +32,10 @@ pub struct StreamChainInfo {
     pub available: bool,
     /// Set exactly when `available` is false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub reason: Option<ChainUnavailable>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ChainUnavailable {
     NotTopFrame,
@@ -58,7 +56,7 @@ pub enum ChainUnavailable {
     NoBackend,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum StreamTraceResult {
     Ready {
@@ -87,14 +85,14 @@ pub enum StreamTraceResult {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TraceRecordView {
     pub step: u16,
     pub value: JvmValue,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TerminalView {
     Value { value: JvmValue },

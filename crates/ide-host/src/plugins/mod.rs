@@ -1,8 +1,8 @@
 //! The plugin host: assembles the extension
 //! registry (`ide-extension`), the grant ledger and the Wasm runtime
 //! (`ide-plugin`). It runs where the project is — in the desktop app for local
-//! projects, in `openidea-server` for remote ones; the desktop shell only adapts
-//! it to Tauri commands.
+//! projects, in `openidea-server` for remote ones; the desktop app calls
+//! it directly.
 //!
 //! Lifecycle of a package: its manifest is parsed and every declaration
 //! validated by its extension point (no side effects); the grant ledger decides
@@ -350,7 +350,7 @@ impl LoadedPlugin {
 }
 
 /// The user's answer on an install or consent page.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Consent {
     /// Optional capabilities the user accepted (`net:crates.io`, …). Required
@@ -378,7 +378,7 @@ impl Consent {
 }
 
 /// What the install page shows before anything is copied.
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallPreview {
     pub id: String,
@@ -2981,7 +2981,7 @@ impl PluginHost {
                 }
             }
         }
-        // Older frontends only know the payload-less event. Keep advertising it
+        // Older clients only know the payload-less event. Keep advertising it
         // when a plugin opted into paths: the host turns their legacy event into
         // a `full` refresh for path subscribers.
         if out.contains(&EventKind::ProblemsChangedPaths) {
@@ -3144,7 +3144,7 @@ impl PluginHost {
                 .filter(|event| !matches!(event, WorkbenchEvent::WebsocketReady(ready) if ready.plugin_id != p.id()))
                 .filter(|e| match e.kind() {
                     // A path subscriber also accepts the old payload-less event: older
-                    // frontends (and remote desktops) only send that one, and the host
+                    // clients (and remote desktops) only send that one, and the host
                     // turns it into a `full` refresh below.
                     EventKind::ProblemsChanged => wants_legacy_problems || (wants_problem_paths && !has_problem_paths),
                     EventKind::ProblemsChangedPaths => wants_problem_paths,

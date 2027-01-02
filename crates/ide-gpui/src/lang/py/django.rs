@@ -3,6 +3,7 @@
 //! templates.
 
 use crate::backend::BackendEvent;
+use crate::code::analysis::CHECK_DELAY;
 use crate::code::analysis::inspections;
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
@@ -15,14 +16,13 @@ use ide_language::django::{
     Completion, Named, OptionKind, Place, empty_block, endpoint_at, load_edit, meta_options, setting_at,
     structure_problems, wrap_for_translation,
 };
+use ide_text::line_start;
 use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
 
-/// How long the text rests before it is checked, and the length from which it is not.
-const DELAY: Duration = Duration::from_millis(300);
+/// The length from which a text is not checked.
 const MAX_LENGTH: usize = 200_000;
 /// What the Create template action carries: the file.
 const CREATE: &str = "createTemplate";
@@ -188,7 +188,7 @@ pub fn kind(kind: OptionKind) -> ide_lsp::types::CompletionKind {
 /// Enter between a block's tags: a line of its own for the caret, one step in, and the end tag below it.
 pub fn enter(text: &str, caret: usize, unit: &str) -> Option<ide_language::Change> {
     let open = empty_block(text, caret)?;
-    let line = &text[text[..open].rfind('\n').map_or(0, |n| n + 1)..];
+    let line = &text[line_start(text, open)..];
     let indent = &line[..line.find(|c| c != ' ' && c != '\t').unwrap_or(line.len())];
     let inner = format!("\n{indent}{unit}");
     let after = caret + inner.len();
@@ -244,7 +244,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.django.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let Ok((of, task)) = this.update(cx, |v, cx| problems(v, cx)) else { return };
         let found = task.await;

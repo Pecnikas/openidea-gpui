@@ -1,5 +1,5 @@
 #!/bin/bash
-# Usage: packaging/macos/bundle.sh [--dmg]   (VERSION=x.y.z overrides the ide-gpui crate version)
+# Usage: packaging/macos/bundle.sh [--dmg]   (VERSION=x.y.z overrides the version of Cargo.toml)
 #
 # Signing: ad-hoc by default. With DEVELOPER_ID set to a "Developer ID Application: Name (TEAMID)" identity in
 # the keychain, the app (and the .dmg) are signed with it and the hardened runtime. With NOTARY_PROFILE also set
@@ -17,9 +17,9 @@ for bin in openidea-gpui openidea-server; do
   fi
 done
 
-# ide-gpui has its own version in its Cargo.toml
-version="${VERSION:-$(awk '/^version *=/{gsub(/[" ]/,"",$3);print $3;exit}' "$root/crates/ide-gpui/Cargo.toml")}"
-[ -n "$version" ] || { echo "cannot read version from $root/crates/ide-gpui/Cargo.toml" >&2; exit 1; }
+# The version of the workspace
+version="${VERSION:-$(awk '/^version *=/{gsub(/[" ]/,"",$3);print $3;exit}' "$root/Cargo.toml")}"
+[ -n "$version" ] || { echo "cannot read version from $root/Cargo.toml" >&2; exit 1; }
 
 # Keep the previous package intact until its replacement has passed signing and verification.
 mkdir -p "$dist"

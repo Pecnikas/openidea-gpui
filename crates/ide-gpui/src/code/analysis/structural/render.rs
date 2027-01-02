@@ -103,7 +103,7 @@ impl Panel {
                     .border_color(p.border)
                     .px_2()
                     .child(div().text_color(p.fg_muted).child(title))
-                    .child(div().font_family(theme::CODE_FONT).child(body))
+                    .child(div().font_family(theme::code_family()).child(body))
             };
             if let Some(replace) = &hit.replacement {
                 content = content.child(pane("analysis-before", "Before".into(), hit.content.clone())).child(pane(

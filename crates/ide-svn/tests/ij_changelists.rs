@@ -2,8 +2,8 @@
 //! tests `SvnNativeListsTest` (files written into an svn changelist),
 //! `SvnChangesCorrectlyRefreshedTest` (the changes after an operation, then after rolling it
 //! back) and the switched-status case of `SvnConcurrentChangeListManagerTest`. The rest of
-//! `SvnConcurrentChangeListManagerTest` is the IDE's reconciliation, tested in
-//! `src/features/vcs/__tests__/ijChangelists.test.ts`.
+//! `SvnConcurrentChangeListManagerTest` is the IDE's reconciliation, which is not
+//! part of this crate.
 //!
 //! OpenIDEA's default list is "in no svn list"; IntelliJ's tests make a list of their own the
 //! default one, so here the files are moved to a named list, as the Commit window does for a

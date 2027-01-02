@@ -2,7 +2,7 @@
 //! and `curl`-based downloads with progress.
 
 use crate::InstallEvent;
-use ide_core::error::ErrorKind;
+use ide_core::error::{ErrorData, ErrorKind};
 use ide_core::output_encoding::{decode_console_tool_output, decode_tool_output};
 use ide_core::process::{kill_tree, own_group};
 use ide_core::{CancellationToken, IdeError, IdeResult};
@@ -613,9 +613,13 @@ fn pause(pause: Duration, cancel: &CancellationToken) {
     }
 }
 
-/// Whether curl's `-f` message reports an HTTP 404 ("The requested URL returned error: 404").
+/// The status curl's `-f` message reports ("The requested URL returned error: 404").
+fn http_status(stderr: &str) -> Option<u16> {
+    stderr.lines().find_map(|line| line.trim_end().rsplit_once("returned error: ")?.1.parse().ok())
+}
+
 fn is_http_404(stderr: &str) -> bool {
-    stderr.lines().any(|line| line.trim_end().ends_with("returned error: 404"))
+    http_status(stderr) == Some(404)
 }
 
 /// Where a `curl --head --location` run for `url` ended: the last `Location` header, resolved
@@ -899,14 +903,16 @@ impl Http {
         }
         if !status.success() {
             let message = format!("GET {url} failed: {}", redact_auth(err.trim(), token.as_deref()));
-            return Err(IdeError::new(
+            let mut error = IdeError::new(
                 ErrorKind::Io,
                 if status.code() == Some(CURL_BAD_ARGUMENT) {
                     explain_curl_bad_argument(&message, curl_proxy(url, || system_proxy(url)).as_deref())
                 } else {
                     message
                 },
-            ));
+            );
+            error.data = http_status(&err).map(|status| ErrorData::HttpStatus { status });
+            return Err(error);
         }
         String::from_utf8(body).map_err(|_| IdeError::new(ErrorKind::Protocol, format!("{url}: response is not UTF-8")))
     }
