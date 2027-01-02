@@ -115,7 +115,7 @@ fn capping_cells_bounds_a_page_and_reports_the_whole_length() {
 
 #[test]
 fn a_cut_cell_is_hashed_by_its_utf16_units() {
-    // Fixed values: the client (`cutCells.ts`) computes the same hash to recognise a value it reads again.
+    // Fixed values: a client computes the same hash to recognise a value it reads again.
     assert_eq!(fnv1a_utf16(""), 2_166_136_261);
     assert_eq!(fnv1a_utf16("a"), 3_826_002_220);
     assert_eq!(fnv1a_utf16("a😀b"), 2_412_414_209);

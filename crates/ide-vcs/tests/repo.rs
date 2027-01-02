@@ -1590,7 +1590,10 @@ fn a_commit_hands_on_what_its_hooks_print() {
     let printed = |options: CommitOptions| {
         let lines = std::cell::RefCell::new(Vec::new());
         let cancel = CancellationToken::new();
-        let output = |text: String| lines.borrow_mut().push(text);
+        let output = |note| match note {
+            ide_vcs::CommitNote::Hooks(text) => lines.borrow_mut().push(text),
+            other => panic!("{other:?}"),
+        };
         repo.commit_with_cancel("change", &options, &|_| Ok(encoding_rs::UTF_8), &cancel, &output).unwrap();
         lines.into_inner().join("|").replace('\r', "")
     };
@@ -3966,4 +3969,46 @@ fn a_worktree_diff_refreshing_the_index_is_not_reported_as_a_repository_change()
     fx.write("b.txt", "changed\n");
     fx.git(&["add", "b.txt"]);
     assert!(!is_own_index_write(&index));
+}
+
+/// Smart Merge puts local changes aside; the commit that ends the merge brings them back, or says that it could not.
+#[test]
+fn the_commit_of_a_merge_says_when_local_changes_did_not_come_back() {
+    use ide_vcs::{CommitNote, MergeOptions, MergeOutcome};
+    for clash in [true, false] {
+        let fx = Fixture::new();
+        fx.write("both", "base\n");
+        fx.write("mine", "1\n");
+        fx.commit_all("base");
+        fx.git(&["checkout", "-q", "-b", "topic"]);
+        fx.write("both", "topic\n");
+        fx.write("mine", "topic\n");
+        fx.commit_all("topic");
+        fx.git(&["checkout", "-q", "main"]);
+        fx.write("both", "main\n");
+        fx.commit_all("main");
+        fx.write("mine", "local\n");
+        let repo = fx.repo();
+        let merged = repo.merge_attempt(&["topic".into()], &MergeOptions::default(), true).unwrap();
+        assert_eq!(merged, MergeOutcome::Conflicts);
+        fx.write("both", "solved\n");
+        // Without the other side's change of the file the local one fits again.
+        if !clash {
+            fx.write("mine", "1\n");
+        }
+        fx.git(&["add", "-A"]);
+        let notes = std::cell::RefCell::new(Vec::new());
+        let note = |note| notes.borrow_mut().push(note);
+        let cancel = CancellationToken::new();
+        let options = CommitOptions::default();
+        repo.commit_with_cancel("merge", &options, &|_| Ok(encoding_rs::UTF_8), &cancel, &note).unwrap();
+        assert!(repo.branch_info().unwrap().operation.is_none(), "committed");
+        let notes = notes.into_inner();
+        if clash {
+            assert!(matches!(&notes[..], [CommitNote::ChangesNotBack(why)] if !why.is_empty()), "{notes:?}");
+        } else {
+            assert!(notes.is_empty(), "{notes:?}");
+            assert_eq!(std::fs::read_to_string(fx.path("mine")).unwrap(), "local\n");
+        }
+    }
 }

@@ -35,7 +35,8 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::Button;
 use gpui_kit::component::input::{
     CodeActionItem, Editor, EditorState, GoToDefinition, GutterColumn, IndentInline, InlayHint, InputEditsEvent,
-    InputEvent, InputHitArea, OutdentInline, Position, RopeExt as _, TabSize, ToggleCodeActions, order_code_actions,
+    InputEvent, InputHitArea, OutdentInline, Position, RopeExt as _, TabSize, ToggleCodeActions, is_quick_fix,
+    order_code_actions,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -383,7 +384,8 @@ pub struct DocView {
     ),
     pub find: crate::edit::find::Find,
     refactor: Option<Refactor>,
-    host_undo: bool,
+    /// The refactoring that the host undoes or redoes right now: its id, and whether it is a file move.
+    host_undo: Option<(u32, bool)>,
     /// The file move of the Project tree that is updating the references in this file.
     file_move: Option<Stage>,
     /// F1 or ctrl-J asked for the hover: the diagnostic goes into it (the pointer gets the kit's popover instead).
@@ -751,7 +753,7 @@ impl DocView {
                 });
             }
         }
-        if let Some(provider) = provider.as_ref().filter(|_| crate::lang::jvm::build::pomcomplete::is_pom(&info.path)) {
+        if let Some(provider) = provider.as_ref().filter(|_| ide_buildfiles::pomcomplete::is_pom(&info.path)) {
             provider.pom.set(!info.read_only);
         }
         if let Some(provider) = &provider {
@@ -1122,7 +1124,7 @@ impl DocView {
             format_inputs: (known, info.editorconfig.clone(), detected),
             find,
             refactor: None,
-            host_undo: false,
+            host_undo: None,
             file_move: None,
             key_hover: false,
             plain_tab: false,

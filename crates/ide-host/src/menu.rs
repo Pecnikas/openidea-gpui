@@ -124,8 +124,7 @@ pub enum Entry {
     Action {
         id: &'static str,
         label: &'static str,
-        /// Native accelerator (`CmdOrCtrl+Shift+Z`) that fires natively ([`fires_natively`]) and wins
-        /// over the keymap's. Only for keys the page never handles.
+        /// Native accelerator (`CmdOrCtrl+Shift+Z`) that fires natively and wins over the keymap's. Only for keys the page never handles.
         accel: Option<&'static str>,
         /// Shortcut text after the label, for the Windows/Linux edit items without a keymap binding.
         hint: Option<&'static str>,
