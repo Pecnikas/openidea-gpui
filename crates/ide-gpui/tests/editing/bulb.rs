@@ -1,4 +1,4 @@
-//! The quick-fix lightbulb sits where the web puts it and a click on it opens the list of fixes.
+//! The quick-fix lightbulb floats left of the text, and a click on it opens the list of fixes.
 
 use crate::common;
 
