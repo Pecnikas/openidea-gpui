@@ -122,6 +122,122 @@ async fn stop_kills_a_program_suspended_at_a_breakpoint_at_once() {
     }
 }
 
+/// A process somebody else started: its parent is gone, so nothing ties it to this one.
+#[cfg(unix)]
+struct Stranger(u32);
+
+#[cfg(unix)]
+impl Stranger {
+    fn start() -> Self {
+        let out = std::process::Command::new("sh").args(["-c", "sleep 30 >/dev/null 2>&1 & echo $!"]).output().unwrap();
+        Self(String::from_utf8(out.stdout).unwrap().trim().parse().unwrap())
+    }
+
+    fn runs(&self) -> bool {
+        // SAFETY: signal 0 only asks whether the test's own process exists.
+        unsafe { libc::kill(self.0 as i32, 0) == 0 }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Stranger {
+    fn drop(&mut self) {
+        // SAFETY: ends the `sleep` this test started.
+        unsafe { libc::kill(self.0 as i32, libc::SIGKILL) };
+    }
+}
+
+/// What a session made of the program its adapter named, and what the adapter was asked until the stop was over.
+#[cfg(unix)]
+struct Stopped {
+    programs: Vec<u32>,
+    asked: Vec<(String, serde_json::Value)>,
+}
+
+#[cfg(unix)]
+async fn start_and_stop(script: Script, config: LaunchConfig) -> Stopped {
+    // The fake adapter ends its program on `disconnect`, which here runs somewhere else.
+    let h = harness(Script { program_out_of_reach: true, ..script });
+    let id = h.start(config).await.unwrap();
+    // The stop is reported after the program.
+    h.wait_event(|e| matches!(e, DebugEvent::Stopped { .. })).await;
+    let mut programs = h.manager.debuggee_pids();
+    programs.extend(h.manager.debuggee_pid(id).unwrap());
+    tokio::time::timeout(Duration::from_secs(5), h.manager.stop(id)).await.expect("nothing to wait for").unwrap();
+    programs.extend(h.manager.ending_debuggees());
+    let requests = h.log.lock().iter().filter(|m| m["type"] == "request").cloned().collect::<Vec<_>>();
+    let asked = requests.iter().map(|m| (m["command"].as_str().unwrap().to_owned(), m["arguments"].clone())).collect();
+    Stopped { programs, asked }
+}
+
+/// The program of an adapter on another computer, or in a container, has a process id of its own there. Here the id
+/// belongs to somebody else's process, which Stop must leave alone: the adapter ends its program.
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_leaves_the_process_with_the_id_of_a_program_elsewhere_alone() {
+    let remote = || LaunchConfig { extra_json: Some(r#"{"debugServer": "10.0.0.5:4711"}"#.into()), ..config() };
+    for (what, script, config) in [
+        ("an adapter on another computer", Script::default(), remote()),
+        ("a program the adapter calls remote", Script { debuggee_elsewhere: true, ..Script::default() }, config()),
+    ] {
+        for (supports_terminate, continued_after_stop) in [(false, false), (false, true), (true, true)] {
+            // Even the id of a process this one started.
+            let mut other = std::process::Command::new("sleep").arg("30").spawn().unwrap();
+            let script =
+                Script { debuggee_pid: Some(other.id()), supports_terminate, continued_after_stop, ..script.clone() };
+            let Stopped { programs, asked } = start_and_stop(script, config.clone()).await;
+            let alive = other.try_wait().unwrap().is_none();
+            other.kill().unwrap();
+            other.wait().unwrap();
+            assert!(alive, "{what}: Stop ended a process of this computer");
+            assert!(programs.is_empty(), "{what}: {programs:?}");
+            if !supports_terminate {
+                let disconnect = asked.iter().find(|(c, _)| c == "disconnect").expect("the adapter ends the program");
+                assert_eq!(disconnect.1["terminateDebuggee"], true, "{what}");
+            } else {
+                assert!(asked.iter().any(|(c, _)| c == "terminate"), "{what}");
+            }
+        }
+    }
+}
+
+/// An adapter in a container (`docker exec … adapter`) does not know that its ids mean nothing outside.
+#[cfg(unix)]
+#[tokio::test]
+async fn stop_leaves_a_process_the_ide_did_not_start_alone() {
+    for java_process_id in [false, true] {
+        for supports_terminate in [false, true] {
+            let stranger = Stranger::start();
+            assert!(stranger.runs());
+            let script =
+                Script { debuggee_pid: Some(stranger.0), java_process_id, supports_terminate, ..Script::default() };
+            let stopped = start_and_stop(script, config()).await;
+            assert!(stranger.runs(), "Stop ended a process the IDE did not start");
+            assert!(stopped.programs.is_empty(), "{:?}", stopped.programs);
+        }
+    }
+}
+
+/// The user picks the process to attach to, which somebody else started; any other id an adapter names is not it.
+#[cfg(unix)]
+#[tokio::test]
+async fn an_attached_program_is_the_one_that_was_asked_for() {
+    let (asked, other) = (Stranger::start(), Stranger::start());
+    for (named, expected) in [(asked.0, vec![asked.0]), (other.0, Vec::new())] {
+        for extra in
+            [json!({ "processId": asked.0 }), json!({ "pid": asked.0 }), json!({ "processId": asked.0.to_string() })]
+        {
+            let h = harness(Script { debuggee_pid: Some(named), program_out_of_reach: true, ..Script::default() });
+            let attach = LaunchConfig { request: "attach".into(), extra_json: Some(extra.to_string()), ..config() };
+            let id = h.start(attach).await.unwrap();
+            h.wait_event(|e| matches!(e, DebugEvent::Stopped { .. })).await;
+            assert_eq!(h.manager.debuggee_pids(), expected, "{extra}");
+            h.manager.stop(id).await.unwrap();
+        }
+    }
+    assert!(asked.runs() && other.runs());
+}
+
 fn core_dump_config() -> LaunchConfig {
     LaunchConfig {
         adapter: "delve".into(),
