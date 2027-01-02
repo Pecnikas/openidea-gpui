@@ -12,6 +12,7 @@ use ide_gpui::backend::{Backend, Dirs};
 use ide_gpui::edit::editor::DocView;
 use ide_gpui::infra::remote::{Port, State};
 use ide_gpui::shell::workspace::{ToolId, Workspace};
+use ide_gpui::vcs::git::CommitRequest;
 use ide_host::{Host, HostConfig, rpc};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -700,6 +701,52 @@ fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_cancelled_commit_and_push_stops_on_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp();
+    let (bare, started) = (dir.path().join("origin.git"), dir.path().join("started"));
+    let folder = project(dir.path());
+    common::git_cli(dir.path(), &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.name", "Tester"],
+        &["config", "user.email", "t@example.com"],
+        &["config", "commit.gpgsign", "false"],
+        &["add", "-A"],
+        &["commit", "-q", "-m", "first"],
+        &["remote", "add", "origin", bare.to_str().unwrap()],
+        &["push", "-q", "-u", "origin", "main"],
+    ] {
+        common::git_cli(&folder, args);
+    }
+    // The hook would let the commit through: what stops it is the cancel.
+    let hook = folder.join(".git/hooks/pre-commit");
+    std::fs::write(&hook, format!("#!/bin/sh\necho > '{}'\nsleep 3\n", started.display())).unwrap();
+    common::make_executable(&hook);
+    std::fs::write(folder.join("note.txt"), "changed\n").unwrap();
+    let machine = Machine::start(dir.path());
+    let host = format!("dev@127.0.0.1:{}", machine.port);
+    let mut rig = connect(cx, dir, &host, Some("secret"), &folder);
+
+    let git = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
+    rig.until("the change", |cx| git.read_with(cx, |g, _| !g.changes.is_empty()));
+    let request = CommitRequest {
+        message: "second".into(),
+        include: Some(vec![folder.join("note.txt")]),
+        push: true,
+        ..Default::default()
+    };
+    git.update(&mut rig.cx, |g, cx| g.commit_with(request, cx));
+    rig.until("the hook to start", |_| started.exists());
+    git.update(&mut rig.cx, |g, cx| g.cancel_commit(cx));
+    // Longer than the hook takes: a commit that goes on would be made, and pushed, by then.
+    rig.settle(Duration::from_secs(5));
+    assert_eq!(common::git_cli(&folder, &["log", "--format=%s"]).trim(), "first", "nothing is committed");
+    assert_eq!(common::git_cli(&bare, &["log", "--format=%s", "main"]).trim(), "first", "nor pushed");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
 #[ignore = "needs python3"]
 fn the_python_console_runs_on_the_other_machine(cx: &mut TestAppContext) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -714,6 +761,49 @@ fn the_python_console_runs_on_the_other_machine(cx: &mut TestAppContext) {
     rig.until("the driver", |cx| {
         console.read_with(cx, |c, _| c.status == ide_gpui::lang::py::pyconsole::Status::Idle && c.header.is_some())
     });
+    machine.runtime.shutdown_background();
+}
+
+/// Saves the pattern `$e$.unwrap()` as the inspection `name` in a window on a project with the settings `settings`; what
+/// the panel says then.
+fn save_inspection(cx: &mut TestAppContext, settings: &str, name: &'static str) -> (Machine, PathBuf, Rig, String) {
+    let files = [("a.rs", "fn f() { g().unwrap(); }\n"), (".openidea/settings.toml", settings)];
+    let (machine, folder, mut rig) = remote(cx, &files);
+    open_at(&mut rig, &folder, "a.rs", "g()");
+    rig.cx.dispatch_action(ide_gpui::code::analysis::structural::ReplaceStructurally);
+    rig.cx.run_until_parked();
+    let panel = rig.ws.read_with(&rig.cx, |w, cx| w.inspection().read(cx).analysis.clone().expect("the panel"));
+    panel.update_in(&mut rig.cx, |p, window, cx| {
+        p.pattern.update(cx, |s, cx| s.set_value("$e$.unwrap()", window, cx));
+        p.rule.update(cx, |s, cx| s.set_value(name, window, cx));
+    });
+    rig.cx.run_until_parked();
+    panel.update(&mut rig.cx, |p, cx| p.save(cx));
+    let mut said = String::new();
+    rig.until("the answer", |cx| {
+        said = panel.read_with(cx, |p, _| p.error.clone().unwrap_or_else(|| p.summary().to_owned()));
+        said.starts_with("Saved") || said.contains("profile")
+    });
+    (machine, folder, rig, said)
+}
+
+#[gpui_kit::test]
+fn an_inspection_is_saved_where_the_other_machine_looks_for_it(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, rig, said) = save_inspection(cx, "[inspections]\nprofile = \"project\"\n", "No unwrap");
+    assert!(said.starts_with("Saved No unwrap"), "{said}");
+    assert!(std::fs::read_to_string(folder.join(".openidea/settings.toml")).unwrap().contains("structural:No unwrap"));
+    drop(rig);
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn an_inspection_is_not_saved_to_the_user_settings_of_this_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, _, rig, said) = save_inspection(cx, "", "No unwrap");
+    assert!(said.contains("profile of this project"), "{said}");
+    let here = std::fs::read_to_string(rig.dir.path().join("local/config/settings.toml")).unwrap_or_default();
+    assert!(!here.contains("No unwrap"), "{here}");
     machine.runtime.shutdown_background();
 }
 
@@ -801,6 +891,78 @@ fn a_real_server_in_a_wsl_distribution(cx: &mut TestAppContext) {
         }
     };
     walk(&mut rig, &folder, &folder, cut, true);
+}
+
+/// A real server that sees the project and its home at paths this machine does not have: what a window takes from its own
+/// disk instead of asking is missing here, where the other tests of this file share one disk with their server.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+#[ignore = "needs OPENIDEA_SERVER_BINARY and user namespaces"]
+fn a_project_at_a_path_that_only_the_other_machine_has(cx: &mut TestAppContext) {
+    assert!(std::env::var_os("OPENIDEA_SERVER_BINARY").is_some(), "OPENIDEA_SERVER_BINARY is not set");
+    if !ide_core::needs::works("user-namespaces", "unshare", &["-rm", "mount", "-t", "tmpfs", "none", "/mnt"]) {
+        return;
+    }
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp();
+    let (here, server_home) = (project(dir.path()), dir.path().join("server-home"));
+    std::fs::create_dir(&server_home).unwrap();
+    std::fs::create_dir(here.join("acme")).unwrap();
+    std::fs::write(here.join("main.py"), "import acme.gone\nimport requests\n").unwrap();
+    let (folder, home) = (Path::new("/mnt/there"), Path::new("/mnt/home"));
+    // Every command of the "distribution" gets a `/mnt` of its own; the folders behind it are the test's.
+    let special = format!(
+        r#"export HOME='{}' OPENIDEA_SERVER_IDLE_TIMEOUT_SECONDS=5
+exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home && mount --bind "$0" /mnt/there \
+  && mount --bind "$1" /mnt/home && shift && exec "$@"' '{}' '{}' "$@""#,
+        home.display(),
+        here.display(),
+        server_home.display(),
+    );
+    stand_in_for_wsl(dir.path(), &special);
+    let mut rig = open_in_wsl(cx, dir, folder);
+    let _server = Daemon(home.to_owned());
+    assert!(!folder.exists() && !home.exists(), "the paths exist on this machine, too");
+
+    let view = open(&mut rig, &folder.join("note.txt"));
+    type_at_start(&mut rig, &view, "one ");
+    save(&mut rig, &view, &here.join("note.txt"), "one text\n");
+
+    // The project's own package is not offered from PyPI, another one is.
+    let view = open_at(&mut rig, folder, "main.py", "import acme");
+    let unresolved = |module: &str| ide_core::Diagnostic {
+        range: ide_core::Range::default(),
+        severity: ide_core::Severity::Warning,
+        message: format!("Import \"{module}\" could not be resolved"),
+        source: Some("basedpyright".into()),
+        code: Some("reportMissingImports".into()),
+        unnecessary: false,
+        deprecated: false,
+        server: None,
+    };
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let problems = vec![unresolved("acme.gone"), unresolved("requests")];
+    intel.update(&mut rig.cx, |i, cx| i.publish(folder.join("main.py"), "test", problems, cx));
+    rig.cx.simulate_keystrokes("alt-enter");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let offered = |cx: &VisualTestContext| -> Vec<String> {
+        state.read_with(cx, |s, _| {
+            let items = s.code_action_menu_state().items.iter().map(|i| i.action.title.clone());
+            items.filter(|title| title.starts_with("Install package")).collect()
+        })
+    };
+    rig.until_clocked("the offer", |cx| !offered(cx).is_empty());
+    assert_eq!(offered(&rig.cx), ["Install package requests"]);
+    rig.cx.simulate_keystrokes("escape");
+
+    // A generated request goes to the scratch files over there.
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.generate_url_request("http://host.test/a", window, cx)));
+    rig.until("the request", |cx| {
+        let view = ws.read_with(cx, |w, cx| w.active_editor(cx));
+        view.is_some_and(|v| v.read_with(cx, |v, cx| v.path.starts_with(home) && v.text(cx).contains("host.test/a")))
+    });
+    assert!(!home.exists(), "nothing was written here");
 }
 
 /// The same against the system's sshd and a built `openidea-server`, which it installs on the host.

@@ -157,7 +157,7 @@ pub fn record_menu_build(
         return;
     }
     let current = match super::fingerprint::menu_fingerprint_for_plan(root, model, file, &plan, cancel) {
-        Ok(Some(current)) if !current.edited_since(started) => current,
+        Ok(Some(current)) if !current.edited_since(root, started) => current,
         _ => return,
     };
     // A torn write fails to parse later and is treated as "no record", so a
