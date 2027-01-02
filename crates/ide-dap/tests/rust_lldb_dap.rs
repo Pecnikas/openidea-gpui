@@ -435,6 +435,12 @@ mod tests {
     fn parse_a() {
         println!("parse_a ran");
     }
+
+    #[test]
+    #[ignore]
+    fn slow() {
+        println!("slow ran");
+    }
 }
 "#;
 
@@ -465,6 +471,21 @@ async fn a_nextest_filterset_selects_the_tests_that_are_debugged() {
     let seen = events.0.lock().len();
     manager.resume(s, thread).await.unwrap();
     assert_eq!(events.stopped_after(seen).await, None, "the other test does not run");
+
+    // All ignored tests, and with them not the ordinary ones.
+    let only: Vec<String> = list("all()").into_iter().chain(["--run-ignored", "only"].map(str::to_owned)).collect();
+    let cargo = serde_json::json!({ "cargo": { "args": ["test", "--no-run"], "nextestList": only }, "env": [] });
+    let config_only = LaunchConfig { extra_json: Some(cargo.to_string()), ..launch(&dir) };
+    manager.set_breakpoints("test", dir.join("src/lib.rs"), vec![at(4), at(9), at(15)]).await.unwrap();
+    let seen = events.0.lock().len();
+    let id = manager.start(config_only, owner.clone()).await.expect("lldb-dap session starts");
+    let (s, thread) = events.stopped_after(seen).await.expect("stops in the ignored test");
+    assert_eq!(s, id);
+    let frames = manager.stack_trace(s, thread).await.unwrap();
+    assert_eq!(frames[0].line, 15, "{frames:?}");
+    let seen = events.0.lock().len();
+    manager.resume(s, thread).await.unwrap();
+    assert_eq!(events.stopped_after(seen).await, None, "the ordinary tests do not run");
 
     let error = manager.start(config("test(nope)"), owner.clone()).await.unwrap_err();
     assert!(error.message.contains("No test matches"), "{}", error.message);
