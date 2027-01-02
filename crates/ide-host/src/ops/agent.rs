@@ -568,7 +568,8 @@ pub async fn agent_registry_remove(host: &Host, id: String) -> IdeResult<()> {
 }
 
 /// Slash commands to complete for `provider` in `task`'s directory, or in the project
-/// before a task exists (skills and custom commands on disk included).
+/// before a task exists (skills and custom commands on disk included). In Restricted Mode only those known
+/// already: the agent is not started to ask it.
 #[command(trust = always)]
 pub async fn agent_commands(
     host: &Host,
@@ -576,7 +577,12 @@ pub async fn agent_commands(
     provider: String,
     task: Option<String>,
 ) -> IdeResult<Vec<AgentCommand>> {
-    host.project(window)?.agents.commands(&provider, task.as_deref()).await
+    let project = host.project(window)?;
+    if project.is_trusted() {
+        project.agents.commands(&provider, task.as_deref()).await
+    } else {
+        project.agents.known_commands(&provider, task.as_deref()).await
+    }
 }
 
 /// Entries of `task`'s conversation, or of its subagent `subagent`'s. On the blocking pool:
