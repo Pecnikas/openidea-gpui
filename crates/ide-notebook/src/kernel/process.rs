@@ -446,12 +446,11 @@ finally:
     }
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests {
     use super::*;
 
     /// The connection file has the key that lets a program run code in the kernel.
-    #[cfg(unix)]
     #[test]
     fn the_connection_file_is_for_the_user_alone_and_never_one_that_was_there() {
         use std::os::unix::fs::{MetadataExt, symlink};

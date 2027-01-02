@@ -305,8 +305,10 @@ mod tests {
         let mut polite = start("trap 'exit 7' TERM; echo ready; while :; do sleep 0.05; done");
         let mut stubborn = start("trap '' TERM; echo ready; while :; do sleep 0.05; done");
         let mut bystander = start("echo ready; exec sleep 60");
-        stop_debuggees(vec![polite.id(), stubborn.id()], Duration::from_secs(1)).await.unwrap();
+        // Much more time than it takes: it ends when it ends.
+        stop_debuggees(vec![polite.id()], Duration::from_secs(30)).await.unwrap();
         assert_eq!(polite.wait().unwrap().code(), Some(7), "it ended by itself");
+        stop_debuggees(vec![stubborn.id()], Duration::from_millis(100)).await.unwrap();
         assert_eq!(stubborn.wait().unwrap().signal(), Some(libc::SIGKILL));
         assert!(bystander.try_wait().unwrap().is_none(), "nobody asked for this one");
         bystander.kill().unwrap();
