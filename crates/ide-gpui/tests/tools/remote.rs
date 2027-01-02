@@ -1034,6 +1034,86 @@ fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestApp
     machine.runtime.shutdown_background();
 }
 
+/// The settings of a project with the deployment servers `one` and `two`, which are folders beside it.
+fn two_servers(default: &str) -> String {
+    let server = |id: &str| {
+        format!(
+            "[[deployment.servers]]\nid = \"{id}\"\nname = \"{id}\"\nkind = \"local\"\nrootPath = \"{{base}}/{id}\"\n\
+             mappings = [{{ local = \"\", deployment = \"/\", web = \"\" }}]\n"
+        )
+    };
+    format!("[deployment]\ndefaultServer = \"{default}\"\n{}{}", server("one"), server("two"))
+}
+
+/// A project whose server was told of `one` as the default, which the window shows; and what changes that over there,
+/// with a word to nobody.
+fn deploying(cx: &mut TestAppContext) -> (Machine, PathBuf, Rig, impl Fn(&str) + use<>) {
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let base = folder.parent().unwrap().to_owned();
+    for server in ["one", "two"] {
+        std::fs::create_dir(base.join(server)).unwrap();
+    }
+    let settings = folder.join(".openidea/settings.toml");
+    std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
+    let choose = move |default: &str| {
+        std::fs::write(&settings, two_servers(default).replace("{base}", base.to_str().unwrap())).unwrap();
+    };
+    choose("one");
+    reload(&machine);
+    rig.ws.read_with(&rig.cx, |w, _| w.backend().refresh_project_values("deployment"));
+    until_default(&mut rig, "one");
+    (machine, folder, rig, choose)
+}
+
+/// The server takes over what its settings files hold.
+fn reload(machine: &Machine) {
+    let host = machine.host.lock().unwrap().clone().unwrap();
+    host.project("main").unwrap().settings.reload();
+}
+
+fn until_default(rig: &mut Rig, server: &str) {
+    let ws = rig.ws.clone();
+    let shown = |cx: &VisualTestContext| ws.read_with(cx, |w, _| w.deployment_settings().default_server);
+    let end = Instant::now() + Duration::from_secs(10);
+    while shown(&rig.cx) != server && Instant::now() < end {
+        rig.settle(Duration::from_millis(50));
+    }
+    assert_eq!(shown(&rig.cx), server);
+}
+
+/// A server that was started again has read a file changed meanwhile, and raises no event for it.
+#[gpui_kit::test]
+fn the_settings_of_the_other_machine_are_asked_for_again_after_a_reconnect(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, _, mut rig, choose) = deploying(cx);
+    let ws = rig.ws.clone();
+    choose("two");
+    machine.restart.store(true, Ordering::SeqCst);
+    machine.drop_connections();
+    rig.until("the notice", |cx| {
+        ws.read_with(cx, |w, cx| matches!(w.remote().unwrap().read(cx).state(), State::Waiting(_)))
+    });
+    click(&mut rig.cx, "remote-reconnect");
+    rig.until("the reconnect", |cx| ws.read_with(cx, |w, cx| w.remote().unwrap().read(cx).is_connected()));
+    until_default(&mut rig, "two");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn an_upload_goes_to_the_default_server_the_other_machine_has_now(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig, choose) = deploying(cx);
+    open(&mut rig, &folder.join("note.txt"));
+    choose("two");
+    reload(&machine);
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.upload_to_default_server(window, cx)));
+    let uploaded = |server: &str| folder.parent().unwrap().join(server).join("note.txt").is_file();
+    rig.until("the upload", |_| uploaded("one") || uploaded("two"));
+    assert_eq!((uploaded("one"), uploaded("two")), (false, true));
+    machine.runtime.shutdown_background();
+}
+
 #[gpui_kit::test]
 fn a_cancelled_commit_and_push_stops_on_the_other_machine(cx: &mut TestAppContext) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());

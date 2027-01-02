@@ -111,6 +111,8 @@ impl Workspace {
 
     /// The remote project's machine is back: everything the window shows of it is brought up to date.
     fn reconnected(&mut self, restarted: bool, window: &mut Window, cx: &mut Context<Self>) {
+        // Nobody told this window what changed meanwhile, and a server started again has read its files anew.
+        self.backend.refresh_project_values(crate::backend::SETTINGS_FILE);
         self.editors.update(cx, |a, cx| a.reconnected(restarted, window, cx));
         self.term.update(cx, |t, cx| t.reconnected(restarted, cx));
         self.run_bar.read(cx).run().clone().update(cx, |r, cx| r.reconnected(restarted, cx));

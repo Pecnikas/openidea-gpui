@@ -1597,8 +1597,9 @@ impl Workspace {
             return self.notify(Level::Info, text, cx);
         }
         if !choose {
-            let Some(server) = self.deploy_server(cx) else { return };
-            return self.compare_on(server, path, window, cx);
+            return self.with_deploy_server(window, cx, move |this, server, window, cx| {
+                this.compare_on(server, path, window, cx)
+            });
         }
         let servers = self.deployment_settings().servers;
         let items = servers.iter().map(|s| crate::ui::chooser::Item::new(s.name.clone())).collect();
