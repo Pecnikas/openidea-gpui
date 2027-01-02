@@ -329,6 +329,16 @@ fn env_is_applied() {
     assert!(out.contains("xterm-256color|OpenIDEA|42"), "{out:?}");
 }
 
+/// Gives `opts` the home folder `home`, for zsh too. Ubuntu's `/etc/zsh/zshrc` sets up completion, which asks a question
+/// before the first prompt where others may write to one of its folders, as on GitHub's runners; not with this variable.
+#[cfg(unix)]
+fn set_home(opts: &mut TerminalOptions, home: &Path) {
+    for key in ["HOME", "ZDOTDIR"] {
+        opts.env.insert(key.into(), home.to_string_lossy().into_owned());
+    }
+    opts.env.insert("skip_global_compinit".into(), "1".into());
+}
+
 /// Whether `shell`, such as `/bin/zsh`, is there; says so where the test has to skip itself.
 #[cfg(unix)]
 fn has_shell(shell: &str) -> bool {
@@ -355,9 +365,7 @@ fn check_activation(shell: &str) {
     opts.args = vec!["-i".into()];
     opts.cwd = home.clone().into();
     opts.shell_integration = true;
-    for key in ["HOME", "ZDOTDIR"] {
-        opts.env.insert(key.into(), home.to_string_lossy().into_owned());
-    }
+    set_home(&mut opts, &home);
     let (tx, rx) = mpsc::channel();
     let info = h
         .manager
@@ -443,8 +451,7 @@ fn check_folders_named_with_url_characters(shell: &str) {
     opts.shell = Some(shell.into());
     opts.args = Vec::new();
     opts.shell_integration = true;
-    opts.env.insert("HOME".into(), home.to_string_lossy().into_owned());
-    opts.env.insert("ZDOTDIR".into(), home.to_string_lossy().into_owned());
+    set_home(&mut opts, &home);
     let (info, rx) = spawn_collect(&h, opts);
     read_until(&rx, "\x1b]133;B\x07");
     for (name, encoded) in folders {
@@ -491,8 +498,7 @@ fn check_prompt_integration(shell: &str, vi: &str) {
         opts.shell = Some(shell.into());
         opts.args = Vec::new();
         opts.shell_integration = true;
-        opts.env.insert("HOME".into(), home.to_string_lossy().into_owned());
-        opts.env.insert("ZDOTDIR".into(), home.to_string_lossy().into_owned());
+        set_home(&mut opts, &home);
         opts.env.insert("VIRTUAL_ENV".into(), "/tmp/openidea-venv".into());
         let (info, rx) = spawn_collect(&h, opts);
         let mut out = read_until(&rx, "\x1b]133;B\x07");
