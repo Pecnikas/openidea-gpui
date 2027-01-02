@@ -344,7 +344,7 @@ pub struct DownloadedPluginUpdate {
     pub dir: std::path::PathBuf,
 }
 
-/// Backend → UI notifications (Tauri event `ide://plugin`).
+/// Backend → UI notifications.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PluginEvent {

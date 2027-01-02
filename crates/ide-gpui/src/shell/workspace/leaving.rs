@@ -219,7 +219,7 @@ impl Workspace {
             })
             .ok();
         }
-        Backend::store(cx).sync(Duration::from_millis(100));
+        Backend::store(cx).sync(RECOVERY_LIMIT);
     }
 
     /// Replaces what the end of a quit does; the headless test platform ignores `App::quit`.

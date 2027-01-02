@@ -107,8 +107,6 @@ fn sides((left, right): Values) -> Option<Comparison> {
     (left != right).then(|| Comparison::new(left, right).labelled("Left", "Right"))
 }
 
-// --- GoogleTest ---
-
 /// Ends the line of a failure's location; MSVC's has the message's first line after it.
 static GTEST_FAILURE: Pattern = pattern(|| re(r"^(?:\S.*:\d+|unknown file): Failure$|^\S.*\(\d+\): error: "));
 static GTEST_EQUALITY: Pattern = pattern(|| re(r"(?:^|: error: )Expected equality of these values:$"));
@@ -213,8 +211,6 @@ fn gtest(lines: &[&str], at: usize) -> Option<Comparison> {
     sides(readable(gtest_values(&after[..next])?, unescape))
 }
 
-// --- Catch2 ---
-
 /// The values in the `message` its TeamCity reporter gives a failure: `a == b` under `with expansion:`, or with `==` on
 /// a line of its own when they are long.
 pub(crate) fn catch2(message: &str) -> Option<Comparison> {
@@ -232,8 +228,6 @@ pub(crate) fn catch2(message: &str) -> Option<Comparison> {
     let values = split_at(expansion, separator, is_value)?;
     sides(readable(values, |s| Some(s[1..s.len() - 1].to_owned())))
 }
-
-// --- doctest ---
 
 static DOCTEST_ERROR: Pattern = pattern(|| re(r"^\S.*(?::\d+|\(\d+\)): (?:FATAL )?ERROR: "));
 static DOCTEST_VALUES: Pattern = pattern(|| re(r"^ {2}values: \w+\( "));

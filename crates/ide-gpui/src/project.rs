@@ -6,6 +6,7 @@ pub mod depupdates;
 pub mod exporthtml;
 pub mod exportpages;
 pub mod filetypes;
+pub(crate) mod homepath;
 pub mod installdeps;
 pub mod librarypath;
 pub mod modules;

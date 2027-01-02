@@ -14,6 +14,7 @@ mod processes;
 mod project;
 mod toolchains;
 
+pub mod addresses;
 pub mod error;
 pub mod event;
 #[cfg(any(test, feature = "fuzzing"))]
@@ -24,6 +25,7 @@ pub mod memory;
 #[doc(hidden)]
 pub mod needs;
 pub mod platform;
+pub mod redact;
 pub mod task;
 pub mod updates;
 

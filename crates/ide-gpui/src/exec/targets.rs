@@ -1,4 +1,4 @@
-//! Run targets of a file for the gutter play icons, found with line patterns as the web version does (`features/run/targets.ts`).
+//! Run targets of a file for the gutter play icons, found with line patterns.
 
 mod js;
 mod kotlin;
@@ -70,7 +70,7 @@ pub struct Target {
 /// Files above this size are not scanned (generated or minified).
 pub const MAX_SCAN: usize = 400_000;
 
-fn ident(rest: &str) -> Option<&str> {
+pub(crate) fn ident(rest: &str) -> Option<&str> {
     let end = rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len());
     (end > 0).then(|| &rest[..end])
 }
@@ -373,7 +373,7 @@ pub fn config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> {
     config_in(target, file, rel, None)
 }
 
-/// A run point of a file as an MCP client sees it (`contextRun.ts`): its 0-based row and what it starts.
+/// A run point of a file as an MCP client sees it: its 0-based row and what it starts.
 pub struct RunPoint {
     pub row: u32,
     pub name: String,

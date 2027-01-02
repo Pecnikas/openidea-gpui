@@ -1,4 +1,4 @@
-//! Export Test Results as run/testing/export.ts does: a self-contained HTML report or IDEA's `<testrun>` XML.
+//! Export Test Results: a self-contained HTML report or IDEA's `<testrun>` XML.
 
 use crate::testing::testcompare;
 use crate::testing::testtree::{Results, Status, format_duration};

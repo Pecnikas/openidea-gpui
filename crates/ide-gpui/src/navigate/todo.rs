@@ -686,7 +686,7 @@ impl TodoPanel {
         }
     }
 
-    /// Files changed on disk are scanned again once the changes settle, as the web's TODO index does.
+    /// Files changed on disk are scanned again once the changes settle.
     fn queue_rescan(&mut self, changed: Vec<PathBuf>, removed: Vec<PathBuf>, delay: Duration, cx: &mut Context<Self>) {
         if !self.started || (changed.is_empty() && removed.is_empty()) {
             return;

@@ -2,8 +2,7 @@
 //!
 //! A `Ui` extension point validates a declaration completely in Rust and
 //! commits it as JSON into the [`UiStore`]; the client receives the store's
-//! snapshot and projects each item onto an existing `register*` function
-//! (`defineUiPoint` in `src/features/plugins/projection.ts`). Large payloads
+//! snapshot and projects each item onto its place in the window. Large payloads
 //! (icon SVGs) go into the store's assets and are fetched on demand.
 
 use crate::capability::Capability;

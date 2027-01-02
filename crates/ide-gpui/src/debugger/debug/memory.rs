@@ -807,8 +807,6 @@ impl Debugger {
     }
 }
 
-// --- the tabs ------------------------------------------------------------------------------------
-
 fn header_cell(text: &'static str, width: Option<f32>) -> Div {
     let d = div().truncate().child(text);
     match width {
@@ -1311,7 +1309,7 @@ impl DebugPanel {
                             .flex_1()
                             .min_w_0()
                             .overflow_scroll()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .children(stack),
                     ),
             )
