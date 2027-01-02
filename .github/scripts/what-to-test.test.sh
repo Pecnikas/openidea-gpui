@@ -15,6 +15,13 @@ nothing='run=nothing targets='
 expect "$nothing" 'modified\tdocs/en/index.mdx\nmodified\tREADME.md\n'
 expect "$nothing" 'modified\t.github/workflows/e2e.yml\n'
 expect "$everything" 'modified\t.github/workflows/ci.yml\n'
+# A test reads these, so they are no documentation (scripts/test-selection/inputs.toml).
+page='modified\tdocs/en/contribute/architecture/crates.mdx\n'
+expect 'run=targets targets=ide-core:crates_page' "${page}modified\tdocs/en/index.mdx\n"
+expect 'run=targets targets=ide-core:crates_page ide-sdk:nvmrc' "${page}modified\tcrates/ide-sdk/tests/nvmrc.rs\n"
+expect "$everything" "${page}modified\tnew.txt\n"
+expect "$everything" 'modified\t.github/screenshot.png\n'
+expect "$everything" 'modified\tlanguages/go.toml\n'
 expect "$everything" 'modified\t.github/workflows/release.yml\n'
 expect "$everything" 'modified\tcrates/ide-ai/README.md\n'
 expect "$everything" 'modified\tCargo.lock\n'
