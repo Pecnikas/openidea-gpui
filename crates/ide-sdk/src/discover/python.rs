@@ -281,20 +281,60 @@ impl Host {
     }
 }
 
-/// Where Poetry creates virtualenvs: `POETRY_VIRTUALENVS_PATH`, else `virtualenvs` in its
-/// cache dir — `POETRY_CACHE_DIR`, else `%LOCALAPPDATA%\pypoetry\Cache` (Windows),
-/// `~/Library/Caches/pypoetry` (macOS) or `$XDG_CACHE_HOME/pypoetry` / `~/.cache/pypoetry`.
-fn poetry_venv_dirs(host: Host, home: &Path, env: impl Fn(&str) -> Option<OsString>) -> Vec<PathBuf> {
+/// Poetry's settings for the project at `root`: its `poetry.toml`, then `config.toml` in `POETRY_CONFIG_DIR`, else in
+/// `%APPDATA%\pypoetry` (Windows), `~/Library/Application Support/pypoetry` (macOS) or `$XDG_CONFIG_HOME/pypoetry` /
+/// `~/.config/pypoetry`.
+fn poetry_configs(
+    host: Host,
+    home: &Path,
+    root: Option<&Path>,
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Vec<toml::Table> {
     let var = |key: &str| env(key).filter(|v| !v.is_empty()).map(PathBuf::from);
-    let cache = var("POETRY_CACHE_DIR").unwrap_or_else(|| match host {
-        Host::Windows => {
-            let local = var("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"));
-            local.join("pypoetry").join("Cache")
-        }
-        Host::Mac => home.join("Library/Caches/pypoetry"),
-        Host::Unix => var("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache")).join("pypoetry"),
+    let folder = var("POETRY_CONFIG_DIR").unwrap_or_else(|| match host {
+        Host::Windows => var("APPDATA").unwrap_or_else(|| home.join("AppData").join("Roaming")).join("pypoetry"),
+        Host::Mac => home.join("Library/Application Support/pypoetry"),
+        Host::Unix => var("XDG_CONFIG_HOME").unwrap_or_else(|| home.join(".config")).join("pypoetry"),
     });
-    var("POETRY_VIRTUALENVS_PATH").into_iter().chain([cache.join("virtualenvs")]).collect()
+    root.map(|r| r.join("poetry.toml"))
+        .into_iter()
+        .chain([folder.join("config.toml")])
+        .filter_map(|file| std::fs::read_to_string(file).ok()?.parse().ok())
+        .collect()
+}
+
+/// Where Poetry creates virtualenvs: `POETRY_VIRTUALENVS_PATH`, else `virtualenvs.path` of its `configs`, and
+/// `virtualenvs` in its cache dir — `POETRY_CACHE_DIR`, else `cache-dir` of the configs, else
+/// `%LOCALAPPDATA%\pypoetry\Cache` (Windows), `~/Library/Caches/pypoetry` (macOS) or `$XDG_CACHE_HOME/pypoetry` /
+/// `~/.cache/pypoetry`. A relative path starts at `root`.
+fn poetry_venv_dirs(
+    host: Host,
+    home: &Path,
+    root: Option<&Path>,
+    configs: &[toml::Table],
+    env: impl Fn(&str) -> Option<OsString>,
+) -> Vec<PathBuf> {
+    let var = |key: &str| env(key).filter(|v| !v.is_empty()).map(PathBuf::from);
+    let path = |text: &str| match text.strip_prefix("~/") {
+        Some(rest) => home.join(rest),
+        None => root.map_or_else(|| PathBuf::from(text), |r| r.join(text)),
+    };
+    let set = |get: &dyn Fn(&toml::Table) -> Option<String>| configs.iter().find_map(get);
+    let cache = var("POETRY_CACHE_DIR")
+        .or_else(|| Some(path(&set(&|c| Some(c.get("cache-dir")?.as_str()?.to_owned()))?)))
+        .unwrap_or_else(|| match host {
+            Host::Windows => {
+                let local = var("LOCALAPPDATA").unwrap_or_else(|| home.join("AppData").join("Local"));
+                local.join("pypoetry").join("Cache")
+            }
+            Host::Mac => home.join("Library/Caches/pypoetry"),
+            Host::Unix => var("XDG_CACHE_HOME").unwrap_or_else(|| home.join(".cache")).join("pypoetry"),
+        });
+    let own = var("POETRY_VIRTUALENVS_PATH").or_else(|| {
+        let text = set(&|c| Some(c.get("virtualenvs")?.get("path")?.as_str()?.to_owned()))?;
+        Some(path(&text.replace("{cache-dir}", &cache.to_string_lossy())))
+    });
+    own.into_iter().chain([cache.join("virtualenvs")]).collect()
 }
 
 /// The interpreter of the environment `poetry run` uses for the project at `root`, found without starting Poetry.
@@ -304,7 +344,9 @@ fn poetry_env_python(root: &Path) -> Option<PathBuf> {
         text.parse::<toml::Table>().is_ok_and(|t| t.get("tool").is_some_and(|tool| tool.get("poetry").is_some()))
     };
     let home = home_dir().filter(|_| uses_poetry)?;
-    poetry_env_in(root, &poetry_venv_dirs(Host::current(), &home, |key| host_var_os_in(root, key)))
+    let (host, var) = (Host::current(), |key: &str| host_var_os_in(root, key));
+    let configs = poetry_configs(host, &home, Some(root), var);
+    poetry_env_in(root, &poetry_venv_dirs(host, &home, Some(root), &configs, var))
 }
 
 /// Poetry names an environment `<project>-<hash>-py<version>`, the hash being of the project's folder
@@ -559,7 +601,9 @@ pub(crate) fn python(root: Option<&Path>, which_hatch: impl Fn(&str) -> Option<P
     if let Some(home) = home_dir() {
         // Virtualenvs managed by virtualenvwrapper / pipenv / poetry.
         let var = |key: &str| host_var_os(key);
-        for dir in workon_homes(&home, var).into_iter().chain(poetry_venv_dirs(Host::current(), &home, var)) {
+        let configs = poetry_configs(Host::current(), &home, None, var);
+        let poetry = poetry_venv_dirs(Host::current(), &home, None, &configs, var);
+        for dir in workon_homes(&home, var).into_iter().chain(poetry) {
             for env in subdirs(&dir) {
                 found.push((env.join(bin_dir()).join(exe("python")), "venv"));
             }
@@ -1251,25 +1295,48 @@ mod env_manager_dir_tests {
         let home = Path::new("/home/me");
         let local = Path::new("C:/Users/me/AppData/Local");
         assert_eq!(
-            poetry_venv_dirs(Host::Windows, home, env(&[("LOCALAPPDATA", "C:/Users/me/AppData/Local")])),
+            poetry_venv_dirs(Host::Windows, home, None, &[], env(&[("LOCALAPPDATA", "C:/Users/me/AppData/Local")])),
             vec![local.join("pypoetry").join("Cache").join("virtualenvs")]
         );
         assert_eq!(
-            poetry_venv_dirs(Host::Windows, home, env(&[])),
+            poetry_venv_dirs(Host::Windows, home, None, &[], env(&[])),
             vec![home.join("AppData").join("Local").join("pypoetry").join("Cache").join("virtualenvs")]
         );
         assert_eq!(
-            poetry_venv_dirs(Host::Mac, home, env(&[])),
+            poetry_venv_dirs(Host::Mac, home, None, &[], env(&[])),
             vec![home.join("Library").join("Caches").join("pypoetry").join("virtualenvs")]
         );
         assert_eq!(
-            poetry_venv_dirs(Host::Unix, home, env(&[])),
+            poetry_venv_dirs(Host::Unix, home, None, &[], env(&[])),
             vec![home.join(".cache").join("pypoetry").join("virtualenvs")]
         );
         assert_eq!(
-            poetry_venv_dirs(Host::Unix, home, env(&[("XDG_CACHE_HOME", "/xdg/cache")])),
+            poetry_venv_dirs(Host::Unix, home, None, &[], env(&[("XDG_CACHE_HOME", "/xdg/cache")])),
             vec![Path::new("/xdg/cache").join("pypoetry").join("virtualenvs")]
         );
+    }
+
+    /// `poetry config virtualenvs.path …`, for the user or with `--local` for the project.
+    #[test]
+    fn poetry_venvs_are_where_its_configuration_says() {
+        let tmp = tempfile::tempdir().unwrap();
+        let (home, root) = (tmp.path().join("home"), tmp.path().join("app"));
+        std::fs::create_dir_all(home.join(".config/pypoetry")).unwrap();
+        std::fs::create_dir_all(&root).unwrap();
+        let first = |vars: &[(&str, &str)]| {
+            let configs = poetry_configs(Host::Unix, &home, Some(&root), env(vars));
+            poetry_venv_dirs(Host::Unix, &home, Some(&root), &configs, env(vars)).remove(0)
+        };
+        let user = home.join(".config/pypoetry/config.toml");
+        std::fs::write(&user, "cache-dir = \"/big/poetry\"\n").unwrap();
+        assert_eq!(first(&[]), Path::new("/big/poetry/virtualenvs"));
+        std::fs::write(&user, "cache-dir = \"/big/poetry\"\n[virtualenvs]\npath = \"{cache-dir}/envs\"\n").unwrap();
+        assert_eq!(first(&[]), Path::new("/big/poetry/envs"));
+        std::fs::write(root.join("poetry.toml"), "[virtualenvs]\npath = \"~/venvs\"\n").unwrap();
+        assert_eq!(first(&[]), home.join("venvs"), "the project's own goes first");
+        std::fs::write(root.join("poetry.toml"), "[virtualenvs]\npath = \"../venvs\"\n").unwrap();
+        assert_eq!(first(&[]), root.join("../venvs"));
+        assert_eq!(first(&[("POETRY_VIRTUALENVS_PATH", "/env")]), Path::new("/env"));
     }
 
     #[test]
@@ -1319,12 +1386,20 @@ mod env_manager_dir_tests {
             poetry_venv_dirs(
                 Host::Unix,
                 home,
+                None,
+                &[],
                 env(&[("POETRY_VIRTUALENVS_PATH", "/envs"), ("POETRY_CACHE_DIR", "/cache")])
             ),
             vec![PathBuf::from("/envs"), Path::new("/cache").join("virtualenvs")]
         );
         assert_eq!(
-            poetry_venv_dirs(Host::Unix, home, env(&[("POETRY_VIRTUALENVS_PATH", ""), ("POETRY_CACHE_DIR", "")])),
+            poetry_venv_dirs(
+                Host::Unix,
+                home,
+                None,
+                &[],
+                env(&[("POETRY_VIRTUALENVS_PATH", ""), ("POETRY_CACHE_DIR", "")])
+            ),
             vec![home.join(".cache").join("pypoetry").join("virtualenvs")]
         );
     }

@@ -46,7 +46,7 @@ The project interpreter is chosen in this order:
 1. The interpreter set in **Settings › Languages & Frameworks › Python Interpreter**.
 2. A virtualenv in the project: `.venv`, `venv`, `env` or `.env` (a folder with `pyvenv.cfg`), or a pixi environment in `.pixi/envs/`.
 3. The Pipenv environment for the nearest `Pipfile`, including one selected by a `.venv` file or `PIPENV_CUSTOM_VENV_NAME`.
-4. The Poetry environment of a project with a `poetry.lock` or a `[tool.poetry]` table, once Poetry has created it in its cache folder.
+4. The Poetry environment of a project with a `poetry.lock` or a `[tool.poetry]` table, once Poetry has created it: in its cache folder or in `virtualenvs.path` of `poetry.toml` or Poetry's own configuration.
 5. The `default` environment of a project with Hatch configuration, once Hatch has created it.
 6. The Python version the project pins for mise or asdf (`mise.toml`, `.tool-versions` and the other mise config files).
 
