@@ -178,8 +178,9 @@ fn deep_and_random_text_neither_overflows_nor_hangs() {
         " = 1;",
         "import ",
     ];
+    // A few texts on every run; `mise run fuzz` looks for more.
     let mut seed = 7u64;
-    for _ in 0..3000 {
+    for _ in 0..300 {
         let mut text = String::new();
         for _ in 0..24 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
