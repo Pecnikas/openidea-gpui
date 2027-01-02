@@ -1,0 +1,20 @@
+{
+  "name": "com.openidea.ide",
+  "displayName": "OpenIDEA Editor",
+  "version": "1.2.0",
+  "unity": "2021.3",
+  "description": "Use OpenIDEA as Unity's external script editor. Lists OpenIDEA under External Script Editor, opens scripts in it, generates the C# solution and project files it reads, and lets it refresh, play, pause and step the running Editor.",
+  "documentationUrl": "https://github.com/Pecnikas/openidea-gpui/blob/main/docs/en/languages/unity.mdx",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "OpenIDEA contributors",
+    "url": "https://github.com/Pecnikas/openidea-gpui/tree/main/toolkits/unity/editor"
+  },
+  "keywords": [
+    "openidea",
+    "ide",
+    "editor",
+    "csproj"
+  ],
+  "dependencies": {}
+}

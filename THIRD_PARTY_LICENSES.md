@@ -31,6 +31,16 @@ Copyright (C) 2009-2021 The Project Lombok Authors. MIT license and bundled comp
 notices are retained in [toolkits/java/lombok/LICENSE](toolkits/java/lombok/LICENSE) and inside the jar.
 Source tag, patch commits and build instructions: [toolkits/java/lombok/README.md](toolkits/java/lombok/README.md).
 
+## OpenIDEA package for Unity
+
+`toolkits/unity/editor` is taken from version 1.1.2 of the Unity package of OpenIDEA,
+[openidea-unity](https://github.com/l0ng-ai/openidea-unity) at commit `69cd2cd`. Copyright OpenIDEA contributors,
+Apache-2.0, see [toolkits/unity/editor/LICENSE](toolkits/unity/editor/LICENSE). Changed here: the package finds and starts
+OpenIDEA GPUI (`Editor/Discovery.cs`, `Editor/OpenIdeaEditor.cs`, `Tests~/Program.cs`), and the addresses, version and
+instructions in `package.json` and `README.md`. It contains code adapted from Unity's Visual Studio Editor package (MIT,
+Copyright (c) Unity Technologies and Microsoft Corporation), see its
+[notices](<toolkits/unity/editor/Third Party Notices.md>). The IDE writes it into Unity projects on request.
+
 ## JetBrains IntelliJ Platform icons
 
 `crates/ide-gpui/assets/ui-icons/expui/**` contains SVG icons from the IntelliJ Platform "new UI" (expui)

@@ -1,0 +1,22 @@
+{
+    "name": "OpenIdea.Unity.Editor",
+    "rootNamespace": "OpenIdea.Unity.Editor",
+    "references": [],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "excludePlatforms": [],
+    "allowUnsafeCode": false,
+    "overrideReferences": false,
+    "precompiledReferences": [],
+    "autoReferenced": true,
+    "defineConstraints": [],
+    "versionDefines": [
+        {
+            "name": "Unity",
+            "expression": "7000.0.0a23",
+            "define": "UNITY_7000_0_A23_OR_NEWER"
+        }
+    ],
+    "noEngineReferences": false
+}

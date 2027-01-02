@@ -19,6 +19,7 @@ are the backend, one domain each.
 - `languages/<id>.toml` defines a language: detection, comments, language server, debugger.
 - `sdk/`, `wit/`, `plugins/`: plugin SDK, interfaces, plugins. Start at `plugins/README.md`.
 - `toolkits/<language>/<module>`: helpers checked in as built jars. The module's README or `build.py` rebuilds them.
+  `toolkits/unity/editor` is the source of the Unity package that the IDE puts into projects.
 - `fixtures/`: sample projects for tests. `testenv/`: containers for the tests that need real tools.
 - `docs/en/contribute/`: architecture, code style and testing in depth.
 - `vendor/`, `fixtures/`, `docs/zh/` and generated files: leave them alone unless they are the task.

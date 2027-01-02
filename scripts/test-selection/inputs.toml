@@ -45,8 +45,12 @@ crates = ["ide-host"]
 tests = ["ide-plugin", "ide-gpui"]
 
 [[input]]
-paths = ["toolkits/**"]
+paths = ["toolkits/java/**", "toolkits/kotlin/**"]
 crates = ["ide-sdk", "ide-build", "ide-tools"]
+
+[[input]]
+paths = ["toolkits/unity/**"]
+crates = ["ide-workspace"]
 
 [[input]]
 paths = ["fixtures/**"]
