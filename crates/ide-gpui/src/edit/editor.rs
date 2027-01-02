@@ -382,7 +382,8 @@ pub struct DocView {
     ),
     pub find: crate::edit::find::Find,
     refactor: Option<Refactor>,
-    host_undo: bool,
+    /// The refactoring that the host undoes or redoes right now: its id, and whether it is a file move.
+    host_undo: Option<(u32, bool)>,
     /// F1 or ctrl-J asked for the hover: the diagnostic goes into it (the pointer gets the kit's popover instead).
     pub(crate) key_hover: bool,
     plain_tab: bool,
@@ -1119,7 +1120,7 @@ impl DocView {
             format_inputs: (known, info.editorconfig.clone(), detected),
             find,
             refactor: None,
-            host_undo: false,
+            host_undo: None,
             key_hover: false,
             plain_tab: false,
             away: 0,

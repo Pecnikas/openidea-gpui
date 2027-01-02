@@ -128,8 +128,9 @@ impl DocView {
             BackendEvent::Ide(IdeEvent::WorkspaceEditApplied { id, paths, changed, .. })
                 if paths.iter().any(|p| p.0 == self.path) =>
             {
-                let touched = changed.as_ref().is_none_or(|c| c.contains(&self.doc));
-                let stage = self.refactor.filter(|r| r.id == *id && !r.file_move).map(|r| r.stage);
+                let begun = self.refactor.filter(|r| r.id == *id && !r.file_move);
+                let stage = begun.map(|r| r.stage);
+                let touched = changed.as_ref().is_none_or(|c| c.contains(&self.doc)) && begun.is_none_or(|r| r.touched);
                 self.refactor = (stage != Some(Stage::Typed)).then(|| Refactor {
                     id: *id,
                     hash: recovery::hash(&self.text(cx)),
@@ -142,11 +143,23 @@ impl DocView {
                     cx.emit(DocEvent::Refactoring { id: *id, redo: false, file_move: false });
                 }
             }
-            BackendEvent::Refactored { id, redo, file_move, result }
-                if self.refactor.is_some_and(|r| r.id == *id && r.file_move == *file_move) =>
-            {
-                self.host_undo = false;
-                self.state.update(cx, |s, _| s.set_history_paused(false));
+            BackendEvent::Refactored { id, redo, file_move, result } => {
+                let waited = self.host_undo == Some((*id, *file_move));
+                if waited {
+                    self.host_undo = None;
+                    self.state.update(cx, |s, _| s.set_history_paused(false));
+                }
+                if !self.refactor.is_some_and(|r| r.id == *id && r.file_move == *file_move) {
+                    // Another refactoring changed the text meanwhile. Nothing of that was recorded, so the steps before
+                    // it do not fit the text any more.
+                    if waited {
+                        self.state.update(cx, |s, _| s.clear_history());
+                        if let Err(e) = result {
+                            self.say(Level::Error, e.to_string(), cx);
+                        }
+                    }
+                    return;
+                }
                 match result {
                     Ok(_) => {
                         if self.refactor.is_some_and(|r| r.touched) {
@@ -173,9 +186,12 @@ impl DocView {
     pub(super) fn refactoring_patch(&mut self, id: Option<u32>, cx: &mut Context<Self>) {
         self.refactor = match id {
             Some(id) => {
-                let stage = self.refactor.filter(|r| r.id == id && !r.file_move).map_or(Stage::Running, |r| r.stage);
+                let begun = self.refactor.filter(|r| r.id == id && !r.file_move);
                 let hash = recovery::hash(&self.text(cx));
-                Some(Refactor { id, hash, undone: false, file_move: false, touched: true, stage })
+                // No step is recorded while the host undoes another one.
+                let touched = begun.map_or(self.host_undo.is_none(), |r| r.touched);
+                let stage = begun.map_or(Stage::Running, |r| r.stage);
+                Some(Refactor { id, hash, undone: false, file_move: false, touched, stage })
             }
             None => self.refactor.filter(|r| r.stage == Stage::Done),
         };
@@ -189,7 +205,7 @@ impl DocView {
     /// cmd-Z and cmd-shift-Z right after a refactoring go to the host, which reverts or reapplies every file at once.
     pub(super) fn history_key(&mut self, redo: bool, cx: &mut Context<Self>) {
         // The editor's own steps do not fit the text until the host is done.
-        if self.host_undo {
+        if self.host_undo.is_some() {
             return cx.stop_propagation();
         }
         let Some(r) = self.refactor else { return };
@@ -216,7 +232,7 @@ impl DocView {
             hash: recovery::hash(&self.text(cx)),
             undone: false,
             file_move: true,
-            touched: true,
+            touched: self.host_undo.is_none(),
             stage: Stage::Done,
         });
     }
@@ -241,7 +257,7 @@ impl DocView {
     /// Edits that come from the host while a refactoring is undone stay out of the history.
     pub(super) fn pause_for(&mut self, id: u32, file_move: bool, cx: &mut Context<Self>) {
         if self.refactor.is_some_and(|r| r.id == id && r.file_move == file_move) {
-            self.host_undo = true;
+            self.host_undo = Some((id, file_move));
             self.state.update(cx, |s, _| s.set_history_paused(true));
         }
     }

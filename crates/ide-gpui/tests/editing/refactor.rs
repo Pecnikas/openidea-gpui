@@ -289,3 +289,60 @@ fn undo_pressed_again_while_the_host_undoes_a_refactoring_changes_nothing_more(c
     assert_eq!(texts(&rig), ["hello\n"]);
     assert_eq!(std::fs::read_to_string(p.join("b.txt")).unwrap(), "hello\n");
 }
+
+/// An agent's edit or a file move may reach the editor before the host's answer to the undo of an earlier refactoring.
+#[gpui_kit::test]
+fn undo_works_again_after_something_else_changed_the_file_while_the_host_undid_a_refactoring(cx: &mut TestAppContext) {
+    for by_patch in [true, false] {
+        let mut rig = rig_with(cx, &files(&[("a.txt", "hello\n")]));
+        rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+        open(&mut rig, "a.txt", 1);
+        let a = views(&rig)[0].clone();
+        focus_editor(&mut rig, &a);
+        let path = rig.project().join("a.txt");
+        run_edit(&mut rig, WorkspaceEdit { files: vec![edit(path, vec![(0, 0)])], preconditions: Vec::new() });
+        rig.until("the refactoring", |cx| a.read_with(cx, |v, cx| v.text(cx) == "world\n" && v.refactoring()));
+        rig.settle(std::time::Duration::from_millis(300));
+
+        // The undo is on its way and cannot end.
+        let (host, window, events) = rig.ws.read_with(&rig.cx, |w, _| {
+            (w.backend().host.clone(), w.backend().window.clone(), w.backend().events.clone())
+        });
+        let documents = host.project(&window).unwrap().documents.clone();
+        let (ready, is_ready) = std::sync::mpsc::channel();
+        let (release, held) = std::sync::mpsc::channel();
+        let holds = std::thread::spawn(move || documents.test_hold_operations_until(&ready, held));
+        is_ready.recv().unwrap();
+        rig.cx.simulate_keystrokes(common::UNDO);
+        rig.cx.run_until_parked();
+        assert_eq!(texts(&rig), ["world\n"]);
+
+        if by_patch {
+            let doc = a.read_with(&rig.cx, |v, _| v.doc);
+            let patch = ide_core::IdeEvent::DocPatched {
+                doc,
+                base_version: 0,
+                version: 0,
+                changes: Vec::new(),
+                workspace_edit: true,
+                from_disk: false,
+                refactoring: Some(99),
+            };
+            rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(patch))));
+        } else {
+            a.update(&mut rig.cx, |v, cx| v.remember_file_move(99, cx));
+        }
+        rig.cx.run_until_parked();
+        release.send(()).unwrap();
+        holds.join().unwrap();
+        rig.until("the undo", |cx| a.read_with(cx, |v, cx| v.text(cx) == "hello\n"));
+        rig.settle(std::time::Duration::from_millis(300));
+
+        rig.cx.simulate_keystrokes("x");
+        rig.cx.run_until_parked();
+        assert_eq!(texts(&rig), ["xhello\n"]);
+        rig.cx.simulate_keystrokes(common::UNDO);
+        rig.cx.run_until_parked();
+        assert_eq!(texts(&rig), ["hello\n"], "by_patch: {by_patch}");
+    }
+}
