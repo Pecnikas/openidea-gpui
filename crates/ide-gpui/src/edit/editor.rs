@@ -735,7 +735,7 @@ impl DocView {
                 });
             }
         }
-        if let Some(provider) = provider.as_ref().filter(|_| crate::lang::jvm::build::pomcomplete::is_pom(&info.path)) {
+        if let Some(provider) = provider.as_ref().filter(|_| ide_buildfiles::pomcomplete::is_pom(&info.path)) {
             provider.pom.set(!info.read_only);
         }
         if let Some(provider) = &provider {
