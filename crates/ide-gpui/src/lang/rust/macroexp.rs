@@ -10,7 +10,6 @@ use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::*;
 use ide_lsp::types::ExpandedMacro;
-use std::path::PathBuf;
 
 /// The expansion on screen.
 pub struct Shown {
@@ -80,33 +79,7 @@ pub fn open_in_scratch(view: &mut DocView, cx: &mut Context<DocView>) {
     cx.notify();
     let stem = scratch_stem(&shown.name);
     let text = format!("// {}\n\n{}\n", title(&shown.name), shown.text.trim_end());
-    let intel = view.intel.clone();
-    let task = view.backend.call(cx, move |host, w| async move {
-        let dir = ide_host::ops::fs::fs_scratches_dir(&host).await?.into_path_buf();
-        let mut last = None;
-        for n in 1..100 {
-            let name = if n == 1 { format!("expanded_{stem}.rs") } else { format!("expanded_{stem}_{n}.rs") };
-            let path = dir.join(name);
-            if path.exists() {
-                continue;
-            }
-            let bytes = ide_core::IpcBytes(text.clone().into_bytes());
-            match ide_host::ops::fs::fs_create_file_bytes(&host, &w, path.clone(), bytes).await {
-                Ok(()) => return Ok(path),
-                Err(e) => last = Some(e),
-            }
-        }
-        Err(last.unwrap_or_else(|| ide_core::IdeError::invalid("No free scratch file name")))
-    });
-    cx.spawn(async move |this, cx| {
-        let result: ide_core::IdeResult<PathBuf> = task.await;
-        this.update(cx, |this, cx| match result {
-            Ok(path) => intel.update(cx, |i, cx| i.open(path, None, cx)),
-            Err(e) => this.say(Level::Error, e.message, cx),
-        })
-        .ok();
-    })
-    .detach();
+    crate::project::scratch::open_text(view, format!("expanded_{stem}"), "rs", text, cx);
 }
 
 /// The popup below the caret it was asked at; a caret moved or a text edited since closes it.

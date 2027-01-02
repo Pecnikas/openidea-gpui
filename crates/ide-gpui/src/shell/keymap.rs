@@ -1061,6 +1061,11 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "Delete to Word End in Different \"CamelHumps\" Mode",
         ),
         a::<crate::edit::actions::CopyJsonPointer>("Edit", "editor.copyJsonPointer", "Copy JSON Pointer"),
+        a::<crate::edit::actions::OpenRecordInScratch>(
+            "Edit",
+            "editor.openRecordInScratch",
+            "Open Record in Scratch File",
+        ),
         a::<CopyPathWithLineNumber>("Edit", "editor.copyPathWithLineNumber", "Copy Path with Line Number"),
         a::<CopyAbsolutePathWithLineNumber>(
             "Edit",
