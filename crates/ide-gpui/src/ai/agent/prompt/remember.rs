@@ -52,24 +52,38 @@ impl AgentPanel {
     /// Keeps the new task's settings for the next one in this project.
     pub(super) fn remember_new_task(&self, cx: &App) {
         let Some(project) = self.project_key() else { return };
-        let data = Backend::data_dir(cx);
         let model = self
             .catalog
             .as_ref()
             .and_then(|c| c.config.iter().find(|o| o.category.as_deref() == Some("model")).map(|o| o.id.as_str()));
         let choice =
             Choice { provider: self.provider.clone(), config: self.new_config.clone(), isolation: self.isolation };
-        let mut all: Remembered = crate::app::session::ui_load(&data, KEY).unwrap_or_default();
+        let mut all = self.remembered(cx);
         all.save(project, choice, model);
-        crate::app::session::ui_store(&data, KEY, &all);
+        crate::app::session::ui_store(&self.backend.dirs.data, KEY, &all);
+        if self.backend.is_remote() {
+            let app = Backend::data_dir(cx);
+            let here: Remembered = crate::app::session::ui_load(&app, KEY).unwrap_or_default();
+            crate::app::session::ui_store(&app, KEY, &Remembered { last: all.last, ..here });
+        }
+    }
+
+    /// What each project was given lies with the data of its machine: another one may have a folder of the same path,
+    /// and what an agent may do there is not to follow along. The agent and model used last are one for all.
+    fn remembered(&self, cx: &App) -> Remembered {
+        let own: Remembered = crate::app::session::ui_load(&self.backend.dirs.data, KEY).unwrap_or_default();
+        if !self.backend.is_remote() {
+            return own;
+        }
+        let here: Remembered = crate::app::session::ui_load(&Backend::data_dir(cx), KEY).unwrap_or_default();
+        Remembered { last: here.last, ..own }
     }
 
     /// Once per project, when its agents are known: brings the remembered settings back.
     pub(in crate::ai::agent) fn restore_new_task(&mut self, cx: &mut Context<Self>) {
         let Some(project) = self.project_key().filter(|_| !self.restored && !self.providers.is_empty()) else { return };
         self.restored = true;
-        let all: Remembered = crate::app::session::ui_load(&Backend::data_dir(cx), KEY).unwrap_or_default();
-        let choice = all.of(&project).clone();
+        let choice = self.remembered(cx).of(&project).clone();
         self.set_isolation(choice.isolation, cx);
         if self.providers.iter().any(|p| p.installed && self.offers(&p.id) && Some(&p.id) == choice.provider.as_ref()) {
             self.provider = choice.provider;
