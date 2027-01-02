@@ -294,3 +294,51 @@ pub(super) fn rewrite_headers(out: &mut String, section: &str, before: &str, aft
     }
     out.push_str(&section[offset..]);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PATCH: &str = "diff --git a/dir/hook b/dir/hook\nnew file mode 100755\n--- /dev/null\n+++ b/dir/hook\n\
+                         @@ -0,0 +1 @@\n+echo\n";
+
+    fn placed(repos: &Repos, patch: &str, directory: Option<PathBuf>, strip: u32) -> (bool, Option<String>, String) {
+        let path = selected_sections(&normalized(patch).unwrap(), None).unwrap()[0].1.path.clone();
+        let mapping = PatchPathMapping { path, directory: directory.map(Into::into), strip, file: None };
+        let mapped = MappedPatch::new(repos, None, None, patch, None, &[mapping]).unwrap();
+        assert_eq!(mapped.require_destinations().is_err(), mapped.placements[0].error.is_some());
+        let target = mapped.groups.first().map(|group| group.entries[0].1.clone());
+        (mapped.groups.is_empty(), target, mapped.placements[0].error.clone().unwrap_or_default())
+    }
+
+    #[test]
+    fn a_patch_reaches_neither_git_s_own_files_nor_a_folder_outside_the_repositories() {
+        let folder = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(folder.path()).unwrap().join("project");
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+        assert!(std::process::Command::new("git").args(["init", "-q"]).current_dir(&root).status().unwrap().success());
+        let repos = Repos::discover(&root, &|_| false).unwrap();
+
+        assert_eq!(placed(&repos, PATCH, None, 0), (false, Some("dir/hook".into()), String::new()));
+        assert_eq!(placed(&repos, PATCH, Some(root.join("sub")), 1), (false, Some("sub/hook".into()), String::new()));
+        for directory in [
+            root.join(".git"),
+            root.join(".git/hooks"),
+            root.join("sub/.GIT"),
+            root.join("sub/../.git/hooks"),
+            root.join("../elsewhere"),
+            PathBuf::from("sub"),
+        ] {
+            let (nothing, _, error) = placed(&repos, PATCH, Some(directory.clone()), 1);
+            assert!(nothing && error.contains("absolute directory"), "{directory:?}: {error}");
+        }
+        let (nothing, _, error) = placed(&repos, PATCH, Some(root.with_file_name("elsewhere")), 1);
+        assert!(nothing && error.contains("outside the project's Git repositories"), "{error}");
+        let (nothing, _, error) = placed(&repos, PATCH, Some(root.clone()), 2);
+        assert!(nothing && error.contains("no file name"), "{error}");
+        for name in [".git/hooks/post-commit", "dir/.git/config"] {
+            let (nothing, _, error) = placed(&repos, &PATCH.replace("dir/hook", name), None, 0);
+            assert!(nothing && error.contains("outside its repository"), "{name}: {error}");
+        }
+    }
+}

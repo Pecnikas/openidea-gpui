@@ -3874,6 +3874,59 @@ fn rebase_restores_its_shelf_after_garbage_collection_and_a_settings_change() {
     assert!(!fx.exists(".git/openidea-saved-changes"));
 }
 
+/// The record of a single shelf entry, which has its own copy of the objects. The IDE reads it and writes another one.
+#[test]
+fn a_saved_changes_record_of_a_single_shelf_is_still_restored() {
+    for edited in [false, true] {
+        let fx = Fixture::new();
+        fx.write("shared.txt", "base\n");
+        fx.write("local.txt", "base\n");
+        fx.commit_all("base");
+        fx.git(&["switch", "-qc", "other"]);
+        fx.write("shared.txt", "other\n");
+        fx.commit_all("other edit");
+        fx.git(&["switch", "-q", "main"]);
+        fx.write("shared.txt", "main\n");
+        fx.commit_all("main edit");
+        fx.write("local.txt", "staged\n");
+        fx.git(&["add", "local.txt"]);
+        let repo = fx.repo();
+        let shelf_dir = fx.path(".openidea/shelf");
+        repo.set_automatic_shelf(Some(shelf_dir.clone()), None);
+        let (cancel, out) = quiet();
+        assert!(repo.rebase("other").is_err());
+
+        let record = ".git/openidea-saved-changes";
+        let saved: serde_json::Value = serde_json::from_str(&fx.read(record)).unwrap();
+        let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
+        let (entry, snapshot) = (text(&saved["entries"][0]), text(&saved["snapshot"]));
+        let dir = shelf_dir.join(&entry);
+        std::fs::rename(shelf_dir.join(text(&saved["archive"])), dir.join("snapshot.pack")).unwrap();
+        let digest = text(&std::fs::read_to_string(dir.join("snapshot")).unwrap().split_once('\n').unwrap().1.into());
+        std::fs::write(dir.join("snapshot"), format!("{snapshot}\n{digest}")).unwrap();
+        fx.write(
+            record,
+            &serde_json::json!({ "directory": shelf_dir, "entry": entry, "snapshot": snapshot }).to_string(),
+        );
+        if edited {
+            // No longer what the snapshot has: the patch is what counts.
+            let patch = dir.join("shelved.patch");
+            let text = std::fs::read_to_string(&patch).unwrap();
+            assert!(text.contains("+staged"), "{text}");
+            std::fs::write(&patch, text.replace("+staged", "+edited")).unwrap();
+        }
+        fx.git(&["gc", "--prune=now"]);
+
+        fx.repo().skip_operation(&cancel, &out).unwrap();
+        assert_eq!(fx.read("local.txt"), if edited { "edited\n" } else { "staged\n" });
+        if !edited {
+            assert_eq!(fx.git(&["show", ":local.txt"]), "staged");
+        }
+        assert!(shelf::list(&shelf_dir).unwrap().is_empty(), "edited: {edited}");
+        assert!(!fx.exists(record));
+    }
+}
+
 fn pause_rebase_with_grouped_shelves() -> (Fixture, PathBuf) {
     let fx = Fixture::new();
     for file in ["shared.txt", "keep.txt", "discard-file.txt", "discard-list.txt", "rename-old.txt"] {

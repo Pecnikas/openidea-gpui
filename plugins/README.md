@@ -4680,7 +4680,7 @@ Rebuild them after changing a plugin, the SDK or the WIT files:
 ```sh
 plugins/build.sh                         # all of them
 plugins/build.sh official/solidity       # one
-plugins/build.sh --check                 # what CI runs: nothing stale, everything builds
+plugins/build.sh --check                 # nothing stale, everything builds; CI runs --stale, which builds nothing
 cargo nextest run -p ide-host --test plugins
 ```
 
@@ -4762,8 +4762,9 @@ A new host function touches:
 | The API table above                                       | review                                         |
 
 Then run `plugins/build.sh`; CI runs the tests of the SDK and the plugins
-(`.github/scripts/plugin-tests.sh`), but not `plugins/build.sh --check`, fmt or
-clippy: run those yourself.
+(`.github/scripts/plugin-tests.sh`) and looks for stale components
+(`plugins/build.sh --stale`), but does not build them, nor run fmt or clippy:
+run `plugins/build.sh --check` and those yourself.
 
 ### File selection (API 1.16)
 
