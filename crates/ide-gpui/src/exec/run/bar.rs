@@ -1,5 +1,7 @@
 //! The run widget of the toolbar: the chosen configuration, its menu and buttons, and the dialog of all configurations.
 
+mod parts;
+
 use super::*;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -541,357 +543,19 @@ impl Render for RunBar {
         self.run.read(cx).window.set(Some(window.window_handle()));
         self.run.update(cx, |run, cx| run.sync(cx));
         self.debugger.update(cx, |d, cx| d.sync(cx));
-        let p = *theme::palette(cx);
-        let run = self.run.read(cx);
-        let selected = run.selected_config().cloned();
-        let running = selected.as_ref().is_some_and(|c| run.runs_here(c));
-        let has_any = !run.configs().is_empty();
-        let name = selected.as_ref().map(|c| run.label_of(c));
-        let profile = run.cmake_profile().map(str::to_owned);
-        let flutter = (run.flutter_config().is_some() && matches!(run.key, Some((_, true))))
-            .then(|| (run.flutter.label(), run.flutter.list.clone()));
-        let enabled = |on: bool, d: Stateful<Div>| if on { d } else { d.opacity(0.4).cursor_default() };
-        // CLion's CMake profile switcher, in projects whose configurations come from a profile.
-        let profiles = profile.clone().map(|active| {
-            div()
-                .id("cmake-profile")
-                .debug_selector(|| "cmake-profile".into())
-                .h(metrics::toolbar_widget())
-                .max_w(px(160.))
-                .flex()
-                .flex_row()
-                .items_center()
-                .gap(px(6.))
-                .px(px(8.))
-                .rounded(metrics::toolbar_button_radius())
-                .cursor_pointer()
-                .when(self.menu == Some(Menu::Profiles), |d| d.bg(p.toolbar_hover))
-                .hover(|d| d.bg(p.toolbar_hover))
-                .child(icons::icon("settings", px(16.), cx))
-                .child(div().truncate().child(active))
-                .child(icons::icon_tinted("chevron-down", px(14.), Some(p.fg_muted), cx))
-                .tooltip(theme::tooltip("CMake Profile"))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Profiles, cx)))
-        });
-        let device = flutter.as_ref().map(|(active, _)| {
-            div()
-                .id("flutter-devices")
-                .debug_selector(|| "flutter-devices".into())
-                .h(metrics::toolbar_widget())
-                .max_w(px(180.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(8.))
-                .rounded(metrics::toolbar_button_radius())
-                .cursor_pointer()
-                .when(self.menu == Some(Menu::Devices), |d| d.bg(p.toolbar_hover))
-                .hover(|d| d.bg(p.toolbar_hover))
-                .child(icons::icon("file-dart", px(16.), cx))
-                .child(div().truncate().child(active.clone()))
-                .child(icons::icon_tinted("chevron-down", px(14.), Some(p.fg_muted), cx))
-                .tooltip(theme::tooltip("Flutter Device"))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Devices, cx)))
-        });
-        let plugin_device = self.plugin_device(cx).map(|(name, tip, muted)| {
-            div()
-                .id("run-devices")
-                .debug_selector(|| "run-devices".into())
-                .h(metrics::toolbar_widget())
-                .max_w(px(180.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .px(px(8.))
-                .rounded(metrics::toolbar_button_radius())
-                .cursor_pointer()
-                .when(self.menu == Some(Menu::PluginDevices), |d| d.bg(p.toolbar_hover))
-                .hover(|d| d.bg(p.toolbar_hover))
-                .child(div().truncate().when(muted, |d| d.text_color(p.fg_muted)).child(name))
-                .child(icons::icon_tinted("chevron-down", px(14.), Some(p.fg_muted), cx))
-                .tooltip(theme::tooltip(tip))
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::PluginDevices, cx)))
-        });
-        let chooser = div()
-            .id("run-chooser")
-            .debug_selector(|| "run-chooser".into())
-            .h(metrics::toolbar_widget())
-            .max_w(px(260.))
-            .flex()
-            .flex_row()
-            .items_center()
-            .gap(px(6.))
-            .px(px(8.))
-            .rounded(metrics::toolbar_button_radius())
-            .cursor_pointer()
-            .when(self.menu == Some(Menu::Chooser), |d| d.bg(p.toolbar_hover))
-            .hover(|d| d.bg(p.toolbar_hover))
-            .children(selected.as_ref().map(|c| {
-                div().relative().flex_none().child(icons::icon(config_icon(&c.kind, c.is_test), px(16.), cx)).children(
-                    running.then(|| {
-                        div()
-                            .debug_selector(|| "run-status-dot".into())
-                            .absolute()
-                            .top(px(-2.))
-                            .right(px(-2.))
-                            .size(px(7.))
-                            .rounded_full()
-                            .bg(p.success)
-                    }),
-                )
-            }))
-            .child(
-                div().truncate().child(
-                    name.clone().unwrap_or_else(|| crate::app::locale::text("Select Configuration").to_string()),
-                ),
-            )
-            .child(icons::icon_tinted("chevron-down", px(14.), Some(p.fg_muted), cx))
-            .tooltip(theme::tooltip("Run/Debug Configurations"))
-            .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::Chooser, cx)));
-        let starting = selected.as_ref().is_some_and(|c| run.is_starting(&c.id));
-        let stopping = selected.as_ref().is_some_and(|c| run.is_stopping(&c.id));
-        let paused = self.debugger.read(cx).is_stopped();
-        let quoted = name.clone().unwrap_or_default();
-        let with_keys = |label: String, action: &dyn Action| crate::shell::ctxmenu::tip(&label, action, cx);
-        let named = |plain: &str, message: &str| match &name {
-            Some(n) => crate::app::locale::message(message, "name", n),
-            None => crate::app::locale::text(plain).to_string(),
-        };
-        let run_tip = with_keys(named("Run", "Run '{name}'"), &crate::shell::menus::RunSelected);
-        let debug_tip = with_keys(named("Debug", "Debug '{name}'"), &crate::debugger::debug::StartDebug);
-        let rerun_tip = with_keys(format!("Rerun '{quoted}'"), &crate::shell::menus::RunSelected);
-        let resume_tip = with_keys("Resume Program".into(), &crate::debugger::debug::Resume);
-        let stop_tip = with_keys(format!("Stop '{quoted}'"), &crate::shell::menus::StopSelected);
-        let go = selected.is_some();
-        let spinner = |id: &'static str| {
-            div()
-                .id(id)
-                .size(metrics::titlebar_button())
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(gpui_kit::component::spinner::Spinner::new().with_size(gpui_kit::component::Size::Small))
-        };
-        let run_button = if starting {
-            spinner("run-starting").debug_selector(|| "run-starting".into()).into_any_element()
-        } else if running {
-            enabled(!stopping, self.icon_button("run-rerun", "rerun", rerun_tip, Some(p.success), cx))
-                .debug_selector(|| "run-rerun".into())
-                .when(!stopping, |d| {
-                    d.on_click(cx.listener(|this, _, _, cx| {
-                        this.show_output(cx);
-                        this.run.update(cx, |run, cx| run.rerun_selected(cx));
-                    }))
-                })
-                .into_any_element()
-        } else {
-            enabled(go, self.icon_button("run-start", "run", run_tip, Some(if go { p.success } else { p.fg_icon }), cx))
-                .debug_selector(|| "run-start".into())
-                .when(go, |d| d.on_click(cx.listener(|this, _, _, cx| this.start(cx))))
-                .into_any_element()
-        };
-        let resume_button = paused.then(|| {
-            let debugger = self.debugger.clone();
-            self.icon_button("run-resume", "resume", resume_tip, None, cx)
-                .debug_selector(|| "run-resume".into())
-                .on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.resume(cx)))
-        });
-        let debug_button = div().debug_selector(|| "run-debug".into()).child(
-            enabled(go && !running && !starting, self.icon_button("run-debug", "debug", debug_tip, None, cx)).when(
-                go && !running && !starting,
-                |d| {
-                    // Not a listener: the debugger reads this bar, which must not be in an update then.
-                    let debugger = self.debugger.clone();
-                    d.on_click(move |_, _, cx| debugger.update(cx, |d, cx| d.start(cx)))
-                },
-            ),
-        );
-        let stop_button = running.then(|| {
-            let tip = if stopping { "Kill process".to_string() } else { stop_tip };
-            div()
-                .id("run-stop-bar")
-                .debug_selector(|| "run-stop-bar".into())
-                .size(metrics::titlebar_button())
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .mx(px(2.))
-                .rounded(metrics::toolbar_button_radius())
-                .bg(p.danger)
-                .cursor_pointer()
-                .child(if stopping {
-                    gpui_kit::component::spinner::Spinner::new()
-                        .with_size(gpui_kit::component::Size::XSmall)
-                        .color(p.on_accent)
-                        .into_any_element()
-                } else {
-                    icons::icon_tinted("stop", metrics::ICON, Some(p.on_accent), cx)
-                })
-                .tooltip(theme::tooltip(tip))
-                .on_click(cx.listener(|this, _, _, cx| this.stop(cx)))
-        });
+        let chosen = self.chosen(cx);
+        let mut popup = self.menu.map(|menu| self.popup(menu, &chosen, cx));
+        // Each menu opens under its own button.
+        let mut under = |menu: Menu| if self.menu == Some(menu) { popup.take() } else { None };
+        let (profile_popup, device_popup) = (under(Menu::Profiles), under(Menu::Devices));
+        let (chooser_popup, plugin_popup) = (under(Menu::Chooser), under(Menu::PluginDevices));
+        let profile = self.run.read(cx).cmake_profile().map(str::to_owned);
+        let profiles = profile.map(|active| self.profiles_button(active, cx));
+        let device = self.flutter_device(cx).map(|(active, _)| self.flutter_button(active, cx));
         let more = self
             .icon_button("run-more", "more", "More Actions".into(), None, cx)
             .debug_selector(|| "run-more".into())
             .on_click(cx.listener(|this, _, _, cx| this.toggle_menu(Menu::More, cx)));
-        let mut popup = self.menu.map(|menu| {
-            let frame = crate::shell::titlebar::popup_frame("run-popup", false, px(260.), cx)
-                .on_mouse_down_out(cx.listener(|this, _, _, cx| this.close_menu(cx)))
-                .on_action(cx.listener(|this, _: &gpui_kit::component::input::Escape, _, cx| this.close_menu(cx)));
-            let row = |id: &'static str, text: &str, on: bool, cx: &App| {
-                enabled(on, crate::shell::titlebar::popup_row(id, None, text.into(), None, cx))
-            };
-            let frame = match menu {
-                Menu::Devices => match &flutter {
-                    Some((_, list)) => self.device_popup(frame, list, cx),
-                    None => frame,
-                },
-                Menu::PluginDevices => self.plugin_device_popup(frame, cx),
-                Menu::Chooser => frame
-                    .children(self.chooser_rows(selected.as_ref().map(|c| c.id.as_str()), cx))
-                    .when(!has_any, |d| {
-                        d.child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("No configurations"))
-                    })
-                    .child(
-                        crate::shell::titlebar::popup_row(
-                            "run-edit-configs",
-                            Some("edit"),
-                            "Edit Configurations\u{2026}".into(),
-                            None,
-                            cx,
-                        )
-                        .debug_selector(|| "run-edit-configs".into())
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            this.menu = None;
-                            this.edit(false, window, cx)
-                        })),
-                    ),
-                Menu::Profiles => {
-                    let active = profile.clone().unwrap_or_default();
-                    let header = div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("CMake Profile");
-                    let names = match &self.profiles {
-                        Some(Ok(names)) => names.clone(),
-                        _ => Vec::new(),
-                    };
-                    let note = match &self.profiles {
-                        None => Some("Loading\u{2026}".to_owned()),
-                        Some(Err(problem)) => Some(problem.clone()),
-                        Some(Ok(_)) => None,
-                    };
-                    frame
-                        .child(header)
-                        .children(names.into_iter().enumerate().map(|(i, name)| {
-                            let checked = name == active;
-                            let chosen = name.clone();
-                            crate::shell::titlebar::popup_row(("cmake-profile-row", i), None, name, None, cx)
-                                .debug_selector(move || format!("cmake-profile-{i}"))
-                                .child(
-                                    div()
-                                        .size(metrics::ICON)
-                                        .flex_none()
-                                        .when(checked, |d| d.child(icons::icon("check", metrics::ICON, cx))),
-                                )
-                                .when(checked, |d| d.font_weight(FontWeight::SEMIBOLD))
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.menu = None;
-                                    let name = chosen.clone();
-                                    this.run.update(cx, |r, cx| r.select_cmake_profile(name, cx));
-                                    cx.notify();
-                                }))
-                        }))
-                        .children(note.map(|n| div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child(n)))
-                        .child(crate::shell::titlebar::popup_rule(cx))
-                        .child(row("cmake-reload", "Reload CMake Project", true, cx).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.menu = None;
-                                this.run.update(cx, |r, cx| r.reload_cmake(false, cx));
-                            },
-                        )))
-                        .child(row("cmake-reset", "Reset Cache and Reload Project", true, cx).on_click(cx.listener(
-                            |this, _, _, cx| {
-                                this.menu = None;
-                                this.run.update(cx, |r, cx| r.reload_cmake(true, cx));
-                            },
-                        )))
-                }
-                Menu::More => frame
-                    .when_some(
-                        selected.clone().filter(crate::exec::coverage::supports).filter(|_| go && !running),
-                        |d, config| {
-                            let text = format!("Run '{}' with Coverage", config.name);
-                            d.child(
-                                crate::shell::titlebar::popup_row("run-coverage", Some("run-coverage"), text, None, cx)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.menu = None;
-                                        let config = config.clone();
-                                        this.workspace
-                                            .update(cx, |w, cx| crate::exec::coverage::run(w, config, cx))
-                                            .ok();
-                                    })),
-                            )
-                        },
-                    )
-                    .when_some(
-                        selected.clone().filter(crate::exec::profiler::supports).filter(|_| go && !running),
-                        |d, config| {
-                            let text = format!("Profile '{}'", config.name);
-                            d.child(
-                                crate::shell::titlebar::popup_row("run-profile", Some("profile"), text, None, cx)
-                                    .on_click(cx.listener(move |this, _, _, cx| {
-                                        this.menu = None;
-                                        let config = config.clone();
-                                        this.workspace
-                                            .update(cx, |w, cx| {
-                                                crate::exec::profiler::run(
-                                                    w,
-                                                    config,
-                                                    ide_profiler::ProfileMode::Cpu,
-                                                    cx,
-                                                )
-                                            })
-                                            .ok();
-                                    })),
-                            )
-                        },
-                    )
-                    .child(row("run-new", "New Configuration\u{2026}", true, cx).on_click(cx.listener(
-                        |this, _, window, cx| {
-                            this.menu = None;
-                            this.edit(true, window, cx)
-                        },
-                    )))
-                    .child(row("run-edit", "Edit Configuration\u{2026}", has_any, cx).when(has_any, |d| {
-                        d.on_click(cx.listener(|this, _, window, cx| {
-                            this.menu = None;
-                            this.edit(false, window, cx)
-                        }))
-                    }))
-                    .child(row("run-templates", "Edit Configuration Templates\u{2026}", true, cx).on_click(
-                        cx.listener(|this, _, window, cx| {
-                            this.menu = None;
-                            this.edit_templates(window, cx)
-                        }),
-                    ))
-                    .child(row("run-delete", "Delete Configuration\u{2026}", has_any, cx).when(has_any, |d| {
-                        d.on_click(cx.listener(|this, _, window, cx| {
-                            this.menu = None;
-                            this.ask_delete(window, cx)
-                        }))
-                    })),
-            };
-            deferred(frame)
-        });
-        // Each menu opens under its own button.
-        let (mut profile_popup, mut chooser_popup, mut device_popup, mut plugin_popup) = (None, None, None, None);
-        match self.menu {
-            Some(Menu::Profiles) => profile_popup = popup.take(),
-            Some(Menu::Chooser) => chooser_popup = popup.take(),
-            Some(Menu::Devices) => device_popup = popup.take(),
-            Some(Menu::PluginDevices) => plugin_popup = popup.take(),
-            _ => {}
-        }
         div()
             .relative()
             .flex()
@@ -901,12 +565,12 @@ impl Render for RunBar {
             .children(self.destination(cx))
             .children(profiles.map(|d| div().relative().child(d).children(profile_popup)))
             .children(device.map(|d| div().relative().child(d).children(device_popup)))
-            .child(div().relative().child(chooser).children(chooser_popup))
-            .children(plugin_device.map(|d| div().relative().child(d).children(plugin_popup)))
-            .children(resume_button)
-            .child(run_button)
-            .child(debug_button)
-            .children(stop_button)
+            .child(div().relative().child(self.chooser_button(&chosen, cx)).children(chooser_popup))
+            .children(self.plugin_device_button(cx).map(|d| div().relative().child(d).children(plugin_popup)))
+            .children(self.resume_button(cx))
+            .child(self.run_button(&chosen, cx))
+            .child(self.debug_button(&chosen, cx))
+            .children(self.stop_button(&chosen, cx))
             .child(more)
             .children(popup)
     }

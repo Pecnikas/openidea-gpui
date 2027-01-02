@@ -143,10 +143,10 @@ class PlanTest(unittest.TestCase):
         self.assertTrue(self.plan("unknown").has("low", "lib", "a_test"))
 
     def test_outside_names_only_single_targets(self):
-        rules = {**RULES, "input": [*RULES["input"], {"paths": ["docs/page.md"], "tests": ["low:lists"]}, {"paths": ["docs/all.md"], "tests": ["low"]}]}
+        rules = {**RULES, "input": [*RULES["input"], {"paths": ["docs/page.md"], "tests": ["low:lists"]}, {"paths": ["docs/all.md"], "tests": ["low"]}, {"paths": ["Cargo.toml"], "tests": ["low:lists"]}]}
         for path, tests in (
-            ("docs/page.md", ["low:lists"]), ("samples/a", ["top:smoke"]), ("docs/other.md", []), ("README.md", []),
-            ("docs/all.md", None), ("languages/go.toml", None), ("settings.toml", None), ("new.txt", None), ("crates/low/a.md", None),
+            ("docs/page.md", ["low:lists"]), ("docs/other.md", []), ("README.md", []),
+            ("docs/all.md", None), ("samples/a", None), ("Cargo.toml", None), ("Cargo.lock", None), ("languages/go.toml", None), ("settings.toml", None), ("new.txt", None), ("crates/low/a.md", None),
         ):
             self.assertEqual(planner.outside(path, rules), tests, path)
 

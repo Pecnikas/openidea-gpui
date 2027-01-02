@@ -826,3 +826,18 @@ fn the_preview_edits_the_document_of_the_open_file_and_f4_opens_the_source_at_it
     let second = shown(b);
     rig.until_clocked("the other file", |cx| second(cx).is_some());
 }
+
+#[gpui_kit::test]
+fn a_long_line_stays_in_its_row(cx: &mut TestAppContext) {
+    let line = format!("needle {}\n", "and more words ".repeat(40));
+    let mut rig = rig_with(cx, &[("a.txt", line.as_bytes())]);
+    let panel = popup_panel(&mut rig, false);
+    rig.cx.simulate_input("needle");
+    rig.cx.executor().advance_clock(DEBOUNCE);
+    rig.until("the match", move |cx| panel.read_with(cx, |p, _| p.groups().len() == 1 && !p.is_running()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    let row = rig.cx.debug_bounds("search-hit-1").expect("the row");
+    let text = rig.cx.debug_bounds("search-hit-text-1").expect("its text");
+    assert!(text.top() >= row.top() && text.bottom() <= row.bottom(), "{text:?} leaves {row:?}");
+}

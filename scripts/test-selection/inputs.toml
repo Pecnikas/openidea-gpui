@@ -12,7 +12,7 @@ paths = [
   "*.md", "LICENSE", "NOTICE", ".gitignore", ".git-blame-ignore-revs", ".mcp.json",
   "docs/**", "packaging/README.md", "packaging/linux/**", "packaging/macos/**", "packaging/plugins.sh",
   ".agents/**", ".claude/**", ".codex/**", ".impeccable/**", ".githooks/**",
-  ".github/ISSUE_TEMPLATE/**", ".github/assets/**", ".github/pull_request_template.md", ".github/dependabot.yml",
+  ".github/ISSUE_TEMPLATE/**", ".github/assets/**", ".github/screenshot-dark.png", ".github/pull_request_template.md", ".github/dependabot.yml",
   ".github/workflows/cancel-on-close.yml", ".github/workflows/e2e.yml", ".github/workflows/platform-tests.yml",
   ".github/workflows/pr-check.yml", ".github/workflows/windows.yml", ".github/workflows/nightly-suites.yml",
   ".github/scripts/pack-suite.sh", ".github/scripts/junit-summary.py",
