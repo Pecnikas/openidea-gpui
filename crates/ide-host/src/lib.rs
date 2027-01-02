@@ -980,11 +980,24 @@ impl Host {
     /// here or on the project's machine, so both are told; the one that does not know it forgets it after a while.
     pub fn cancel_request(&self, id: RequestId) {
         self.requests.cancel(id);
+        self.cancel_there("cancel_request", &id);
+    }
+
+    /// Stops the background task `id`, which runs here or on the project's machine: both are told. Whether one ended
+    /// here; the other machine's answer is its task's last event.
+    pub fn cancel_task(&self, id: ide_core::TaskId) -> bool {
+        let ended = ide_core::task::cancel(id);
+        self.cancel_there("cancel_task", &id);
+        ended
+    }
+
+    /// Not in the queue: there is a cancel for nearly every key typed on a slow link, and a Stop or the input of a
+    /// terminal would wait behind them. One that comes before its request is remembered.
+    fn cancel_there(&self, command: &'static str, id: &impl serde::Serialize) {
         if let Some(link) = self.remote_link() {
-            let mut call = link.call("cancel_request");
-            call.arg("id", &id);
-            // Without a connection there is nothing left to stop over there.
-            call.queue().ok();
+            let mut call = link.call(command);
+            call.arg("id", id);
+            call.send_at_once();
         }
     }
 

@@ -291,9 +291,9 @@ pub fn cancel_request(host: &Host, id: RequestId) {
 
 /// Stops a background task the backend reported with `cancellable` set; false when it
 /// has ended or can't be cancelled.
-#[command(trust = always)]
-pub fn cancel_task(id: TaskId) -> bool {
-    ide_core::task::cancel(id)
+#[command(trust = always, remote = local)]
+pub fn cancel_task(host: &Host, id: TaskId) -> bool {
+    host.cancel_task(id)
 }
 
 #[command(trust = always)]

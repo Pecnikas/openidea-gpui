@@ -159,6 +159,42 @@ async fn a_cancel_reaches_the_request_on_the_server() {
     assert!(!there.is_cancelled());
 }
 
+/// A command of the queue that the server takes long for holds up no cancel.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_does_not_wait_behind_the_queue() {
+    let rig = Rig::new().await;
+    rig.open().await;
+    rig.there.set_project_trust(&rig.root, true, false).await.unwrap();
+    let silent = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let mut slow = rig.link.call("jupyter_server_add");
+    slow.arg("url", &format!("http://{}", silent.local_addr().unwrap()));
+    slow.arg("token", "");
+    slow.queue().unwrap();
+    let held = tokio::time::timeout(Duration::from_secs(10), silent.accept()).await.expect("the slow command").unwrap();
+    let id = ide_core::RequestId::next();
+    let token = rig.there.begin_project_read_request("main", id);
+    rig.here.cancel_request(id);
+    tokio::time::timeout(Duration::from_secs(2), token.cancelled()).await.expect("the cancel came late");
+    drop(held);
+}
+
+/// Both machines are told. They are one process here, so the task takes the second cancel where it took the first.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_cancel_of_a_background_task_reaches_the_server() {
+    let rig = Rig::new().await;
+    rig.open().await;
+    let id = ide_core::TaskId::next();
+    let (cancels, handles) = (Arc::new(Mutex::new(0)), Arc::new(Mutex::new(Vec::new())));
+    let (first, second, kept) = (cancels.clone(), cancels.clone(), handles.clone());
+    let task = ide_core::task::on_cancel(id, move || {
+        *first.lock() += 1;
+        kept.lock().push(ide_core::task::on_cancel(id, move || *second.lock() += 1));
+    });
+    ops::project::cancel_task(&rig.here, id);
+    until("the second cancel", || *cancels.lock() == 2).await;
+    drop(task);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn terminal_input_stays_in_order_and_output_streams_back() {
     let rig = Rig::new().await;

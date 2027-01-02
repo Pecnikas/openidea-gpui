@@ -373,13 +373,21 @@ impl Call {
         if !self.link.connected() {
             return Err(IdeError::unavailable("The remote project is not connected."));
         }
-        let (link, name) = (self.link.clone(), self.name);
-        let next = async move {
-            if let Err(e) = self.send::<Value>().await {
-                tracing::debug!("{name}: {e}");
-            }
-        };
-        link.queue.send(Box::pin(next)).map_err(|_| IdeError::unavailable("The remote project is closed."))
+        let link = self.link.clone();
+        link.queue.send(Box::pin(self.forget())).map_err(|_| IdeError::unavailable("The remote project is closed."))
+    }
+
+    /// Sends the command past the queued ones, without waiting for the reply: for one that needs no order.
+    pub fn send_at_once(self) {
+        let runtime = self.link.runtime.clone();
+        runtime.spawn(self.forget());
+    }
+
+    async fn forget(self) {
+        let name = self.name;
+        if let Err(e) = self.send::<Value>().await {
+            tracing::debug!("{name}: {e}");
+        }
     }
 }
 
