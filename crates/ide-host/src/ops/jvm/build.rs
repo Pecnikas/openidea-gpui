@@ -2704,9 +2704,9 @@ pub(crate) async fn run_menu_build(
                             Ok(None) => None,
                             Err(err) if err.kind == ide_core::error::ErrorKind::Cancelled => return Err(err),
                             Err(err) => {
-                                tracing::warn!(
-                                    "Incremental Project Structure build failed, falling back to javac: {}",
-                                    err.message
+                                ide_core::warn_with_output!(
+                                    err.message,
+                                    "Incremental Project Structure build failed, falling back to javac"
                                 );
                                 let _ = on_event.send(BuildEvent::Output {
                                     text: format!("Incremental build failed, falling back to javac: {}\n", err.message),

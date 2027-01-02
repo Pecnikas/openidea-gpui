@@ -23,6 +23,12 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+/// The process an `attach` names: `pid` for the LLDB adapters, `processId` (js-debug takes text too) for the others.
+fn attach_pid(request: &str, arguments: &Value) -> Option<u32> {
+    let pid = arguments.get("processId").or_else(|| arguments.get("pid")).filter(|_| request == "attach")?;
+    pid.as_u64().and_then(|pid| u32::try_from(pid).ok()).or_else(|| pid.as_str()?.trim().parse().ok())
+}
+
 /// debugpy hands a subprocess (`subProcess: true`, forked or spawned) over as an `attach` whose
 /// `connect` is its own client listener: the child session is another connection to the running
 /// adapter, as VS Code makes it, not a new adapter that would take that port for a debug server.
@@ -230,7 +236,7 @@ impl DebugManager {
             arguments["program"] = json!(program);
             if config.adapter == "lldb-dap" {
                 let toolchain = cargo_args.first().filter(|a| a.starts_with('+')).map(String::as_str);
-                if let Some(mut load) = rust_formatters::init_commands(&cwd, toolchain).await {
+                if let Some(mut load) = rust_formatters::init_commands(&cwd, toolchain, &config.env).await {
                     if let Some(Value::Array(own)) = arguments.get("initCommands") {
                         load.extend(own.iter().filter_map(|c| c.as_str().map(str::to_owned)));
                     }
@@ -241,7 +247,7 @@ impl DebugManager {
         // A Rust program built outside Cargo: lldb-dap loads the toolchain's formatters for it too.
         if arguments.as_object_mut().and_then(|o| o.remove("rustFormatters")).is_some()
             && config.adapter == "lldb-dap"
-            && let Some(mut load) = rust_formatters::init_commands(&cwd, None).await
+            && let Some(mut load) = rust_formatters::init_commands(&cwd, None, &config.env).await
         {
             if let Some(Value::Array(own)) = arguments.get("initCommands") {
                 load.extend(own.iter().filter_map(|c| c.as_str().map(str::to_owned)));
@@ -467,6 +473,9 @@ impl DebugManager {
         let session = Arc::new(session);
         if let Some(launch_type) = arguments.get("type").and_then(Value::as_str) {
             let _ = session.launch_type.set(launch_type.to_owned());
+        }
+        if let Some(pid) = attach_pid(&session.request, &arguments) {
+            let _ = session.attach_pid.set(pid);
         }
         // rdbg execs the debuggee in its own process and sends no DAP process event.
         if let Some(pid) = rdbg_pid {

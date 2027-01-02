@@ -1,7 +1,6 @@
 //! The process being debugged: remembering it, and ending it.
 
 use super::Session;
-#[cfg(unix)]
 use crate::session::terminal::ProgramTerminal;
 use ide_core::event::DebugEvent;
 #[cfg(unix)]
@@ -16,6 +15,32 @@ pub(crate) const DEBUGGEE_EXIT_WAIT: Duration = Duration::from_secs(10);
 /// How long a stop waits for a killed program to be gone (Windows ends processes asynchronously).
 #[cfg(windows)]
 const DEBUGGEE_KILL_WAIT: Duration = Duration::from_secs(5);
+
+/// Remembers the program the adapter named, as `pid`, when that is a process of this computer that belongs to the
+/// session. Stop signals it and what it started, and the memory view attaches to it. An adapter on another computer
+/// or in a container names an id of its own system, which here is nobody's or somebody else's; Stop then asks the
+/// adapter to end its program.
+pub(crate) fn program_named(s: &Session, pid: i64, local: bool) {
+    let Some(pid) = ide_core::process::signal_target(pid) else { return };
+    if !local || s.spec.server_host.is_some() || !belongs_to(s, pid.unsigned_abs()) {
+        tracing::info!(session = s.id.0, pid, "the debugged program does not run on this computer");
+        return;
+    }
+    s.debuggee_pid.store(pid.into(), Ordering::Release);
+}
+
+/// Whether `pid` is the process the user asked to attach to, or was started by the session. An adapter the session
+/// only connected to (java-debug in jdtls, the server js-debug's child sessions share) has to be one the IDE started.
+fn belongs_to(s: &Session, pid: u32) -> bool {
+    if s.attach_pid.get() == Some(&pid) {
+        return true;
+    }
+    let mut roots = started_processes(s);
+    if roots.is_empty() {
+        roots.push(std::process::id());
+    }
+    ide_core::process::started_by(pid, &roots)
+}
 
 pub(crate) async fn remember_debuggee(s: &Arc<Session>) {
     #[cfg(windows)]
@@ -109,23 +134,20 @@ pub(crate) fn report_stop_exit(s: &Arc<Session>) {
     s.emit(DebugEvent::Exited { code, signal: (signal > 0).then_some(signal) });
 }
 
-/// The process groups the session spawned roots for: the adapter's (the program it
-/// launched is in it), the JVMs the session started itself, the `runInTerminal` program.
+/// The roots the session spawned, while they run: the adapter, the JVMs the session started itself, the
+/// `runInTerminal` program.
+fn started_processes(s: &Session) -> Vec<u32> {
+    let mut roots: Vec<u32> =
+        s.adapter_process.lock().as_ref().and_then(tokio::process::Child::id).into_iter().collect();
+    roots.extend(s.debuggees.lock().iter().filter_map(tokio::process::Child::id));
+    roots.extend(s.program.lock().as_ref().and_then(ProgramTerminal::process_id));
+    roots
+}
+
+/// The process groups of [`started_processes`]; the program an adapter launched is in the adapter's.
 #[cfg(unix)]
 pub(super) fn launch_groups(s: &Session) -> Vec<libc::pid_t> {
-    let mut groups = Vec::new();
-    let mut push = |id: Option<u32>| {
-        if let Ok(pid) = libc::pid_t::try_from(id.unwrap_or(0)) {
-            groups.push(pid);
-        }
-    };
-    push(s.adapter_process.lock().as_ref().and_then(tokio::process::Child::id));
-    for child in s.debuggees.lock().iter() {
-        push(child.id());
-    }
-    push(s.program.lock().as_ref().and_then(ProgramTerminal::process_id));
-    groups.retain(|g| *g > 0);
-    groups
+    started_processes(s).into_iter().filter_map(|pid| libc::pid_t::try_from(pid).ok()).filter(|g| *g > 0).collect()
 }
 
 /// Whether the launch is still running: the stop's captured tree when there is one,

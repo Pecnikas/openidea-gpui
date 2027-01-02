@@ -431,7 +431,7 @@ impl ClientHandler {
         {
             return;
         }
-        tracing::warn!(server = ?self.server.id, generation = self.generation, "[{}] {body}", self.server.name);
+        ide_core::warn_with_output!(body, "{}: the import of the Kotlin project failed", self.server.name);
         mgr.sink().emit(IdeEvent::Notify {
             level: NotifyLevel::Warning,
             title: "Kotlin project import failed".into(),

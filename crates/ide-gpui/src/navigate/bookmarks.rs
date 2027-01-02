@@ -216,6 +216,8 @@ pub struct Bookmarks {
     /// Bookmarked files (`false`) and folders (`true`) that are not on disk now.
     missing: HashSet<(PathBuf, bool)>,
     dirty: bool,
+    /// The file was there and could not be read.
+    unread: bool,
     pending: Option<Task<()>>,
 }
 
@@ -241,6 +243,7 @@ impl Bookmarks {
             path_lists: BTreeMap::new(),
             missing: HashSet::new(),
             dirty: false,
+            unread: false,
             pending: None,
         };
         store.settle();
@@ -268,11 +271,13 @@ impl Bookmarks {
     }
 
     pub fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
-        let stored: Stored = root
-            .as_deref()
-            .and_then(|r| std::fs::read(file(&self.data, r)).ok())
-            .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-            .unwrap_or_default();
+        let read = root.as_deref().map_or(Ok(None), |r| ide_core::user_file::read_json::<Stored>(&file(&self.data, r)));
+        self.unread = read.is_err();
+        let stored = read.unwrap_or_else(|e| {
+            tracing::warn!("bookmarks: {}", e.message);
+            None
+        });
+        let stored = stored.unwrap_or_default();
         (self.items, self.paths) = (stored.items, stored.paths);
         (self.lists, self.default_list, self.path_lists) = (stored.lists, stored.default_list, stored.path_lists);
         self.missing.clear();
@@ -384,7 +389,13 @@ impl Bookmarks {
 
     /// What `save` has to write: the file and its bytes.
     fn snapshot(&mut self) -> Option<(PathBuf, Vec<u8>)> {
-        let root = self.root.as_ref().filter(|_| std::mem::take(&mut self.dirty))?;
+        let file = file(&self.data, self.root.as_ref().filter(|_| std::mem::take(&mut self.dirty))?);
+        if self.unread
+            && let Ok(stored) = ide_core::user_file::read_json::<Stored>(&file)
+        {
+            self.unread = false;
+            self.add(stored.unwrap_or_default());
+        }
         let stored = Stored {
             items: self.items.clone(),
             paths: self.paths.clone(),
@@ -392,14 +403,43 @@ impl Bookmarks {
             default_list: self.default_list.clone(),
             path_lists: self.path_lists.clone(),
         };
-        Some((file(&self.data, root), serde_json::to_vec(&stored).unwrap_or_default()))
+        Some((file, serde_json::to_vec(&stored).unwrap_or_default()))
+    }
+
+    /// Joins the bookmarks made since the start with the `stored` ones, which could not be read then.
+    fn add(&mut self, stored: Stored) {
+        let (mut lists, mut items) = (stored.lists, std::mem::take(&mut self.items));
+        let known: HashSet<String> = lists.iter().map(|l| l.id.clone()).collect();
+        lists.extend(self.lists.drain(..).filter(|l| !known.contains(&l.id)));
+        for mut old in stored.items {
+            if items.iter().any(|b| b.gone.is_none() && old.is_at(&b.path, b.line)) {
+                continue;
+            }
+            old.mnemonic = old.mnemonic.filter(|m| items.iter().all(|b| b.mnemonic != Some(*m)));
+            items.push(old);
+        }
+        self.items = sorted(items);
+        self.lists = lists;
+        if !stored.default_list.is_empty() {
+            self.default_list = stored.default_list;
+        }
+        let paths: Vec<_> = stored.paths.into_iter().filter(|p| !self.has_path(&p.path)).collect();
+        self.paths.extend(paths);
+        for (path, list) in stored.path_lists {
+            self.path_lists.entry(path).or_insert(list);
+        }
+        self.settle();
     }
 
     fn save(&mut self, cx: &mut Context<Self>) {
         self.dirty = true;
         self.pending = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SAVE_AFTER).await;
-            let Some(job) = this.update(cx, |this, _| this.snapshot()).ok().flatten() else { return };
+            let job = this.update(cx, |this, cx| {
+                cx.notify();
+                this.snapshot()
+            });
+            let Some(job) = job.ok().flatten() else { return };
             cx.background_executor().spawn(async move { write(job) }).await;
         }));
         cx.notify();
@@ -1474,6 +1514,48 @@ mod tests {
         write((file.clone(), stored.clone()));
         assert_eq!(std::fs::read(&file).unwrap(), stored);
         assert_eq!(std::fs::read_to_string(dir.path().join("p.json.damaged")).unwrap(), "{\"items\": [");
+    }
+
+    #[gpui_kit::test]
+    fn bookmarks_that_could_not_be_read_at_the_start_are_not_replaced(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = PathBuf::from("/p");
+        let (a, b) = (root.join("a.rs"), root.join("b.rs"));
+        let file = file(dir.path(), &root);
+        let open = |cx: &mut gpui_kit::TestAppContext| {
+            let store = cx.new(|_| Bookmarks::new(dir.path().to_owned()));
+            store.update(cx, |s, cx| s.set_root(Some(root.clone()), cx));
+            store
+        };
+        let save = |store: &Entity<Bookmarks>, cx: &mut gpui_kit::TestAppContext| {
+            if let Some(stored) = store.update(cx, |s, _| s.snapshot()) {
+                write(stored);
+            }
+        };
+        let first = open(cx);
+        first.update(cx, |s, cx| {
+            s.toggle(&a, 1, "one", Some('1'), cx);
+            s.toggle(&a, 2, "two", Some('2'), cx);
+            s.toggle_paths(&[PathBookmark { path: a.clone(), dir: false }], cx);
+        });
+        save(&first, cx);
+
+        // A folder cannot be read as a file, for any user.
+        let away = dir.path().join("away.json");
+        std::fs::rename(&file, &away).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        let second = open(cx);
+        second.update(cx, |s, cx| s.toggle(&b, 5, "five", Some('1'), cx));
+        std::fs::remove_dir(&file).unwrap();
+        std::fs::rename(&away, &file).unwrap();
+        save(&second, cx);
+
+        open(cx).read_with(cx, |s, _| {
+            let all: Vec<_> = s.items().iter().map(|b| (b.path.as_path(), b.line, b.mnemonic)).collect();
+            assert_eq!(all, [(&*a, 1, None), (&*a, 2, Some('2')), (&*b, 5, Some('1'))]);
+            assert!(s.has_path(&a));
+            assert_eq!(s.lists().len(), 1);
+        });
     }
 
     fn lines(list: &[Bookmark]) -> Vec<(u32, Option<char>)> {

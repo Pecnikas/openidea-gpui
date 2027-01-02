@@ -316,6 +316,8 @@ impl Git {
         self.auto_list = None;
         self.repo = RepoState::Unknown;
         self.changes.clear();
+        (self.stashes, self.stash_error) = (Vec::new(), None);
+        (self.shelves, self.shelf_error) = (Vec::new(), None);
         self.lists = ChangelistState::initial();
         self.history = key_history(&self.backend, self.key.as_deref());
         self.favorites = self.key.as_deref().and_then(|r| load_json(&keyed_file(&self.backend, r, "branch-favorites")));
@@ -456,7 +458,7 @@ impl Git {
                                 this.refresh_error = Some(e.message.clone());
                                 this.output = e.message;
                             }
-                            Err(e) => tracing::warn!("{}", e.message),
+                            Err(e) => ide_core::warn_with_output!(e.message, "the changelists cannot be read"),
                         }
                         if let Some(auto) = auto {
                             this.drop_auto_list(&auto, cx);

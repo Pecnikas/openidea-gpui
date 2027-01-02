@@ -77,6 +77,18 @@ pub fn write_atomic_private(path: &Path, bytes: &[u8]) -> IdeResult<f64> {
     write_atomic_locked(path, bytes, false, true, true)
 }
 
+/// Where the link `path` leads, also when no file is there yet.
+fn link_target(path: &Path) -> std::io::Result<PathBuf> {
+    match fs::canonicalize(path) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            let target = path.parent().unwrap_or(Path::new("")).join(fs::read_link(path)?);
+            // A loop of links ends here: it is an error of another kind.
+            if target.is_symlink() { link_target(&target) } else { Ok(target) }
+        }
+        other => other,
+    }
+}
+
 /// What the functions above share, for a caller that holds [`lock_target`] already.
 /// `allow_in_place`: in a folder that allows no new file, write the existing one in place.
 pub fn write_atomic_locked(
@@ -89,7 +101,7 @@ pub fn write_atomic_locked(
     #[cfg(not(unix))]
     let _ = private;
     let target = match fs::symlink_metadata(path) {
-        Ok(m) if m.file_type().is_symlink() => fs::canonicalize(path)?,
+        Ok(m) if m.file_type().is_symlink() => link_target(path)?,
         _ => path.to_path_buf(),
     };
     let existing = fs::metadata(&target).ok();
@@ -181,6 +193,23 @@ mod tests {
         write_atomic_strict(&path, b"{\"cells\":[]}").unwrap();
 
         assert_eq!(fs::read(&path).unwrap(), b"{\"cells\":[]}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_link_to_a_missing_file_is_written_through() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("to")).unwrap();
+        let [first, second, target] = ["first", "to/second", "to/target"].map(|n| dir.path().join(n));
+        symlink("to/second", &first).unwrap();
+        symlink("target", &second).unwrap();
+        write_atomic(&first, b"new").unwrap();
+        assert_eq!(fs::read(&target).unwrap(), b"new");
+        assert!(first.is_symlink() && second.is_symlink());
+        let looped = dir.path().join("loop");
+        symlink("loop", &looped).unwrap();
+        assert!(write_atomic(&looped, b"x").is_err());
     }
 
     #[cfg(unix)]

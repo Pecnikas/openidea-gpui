@@ -6,7 +6,7 @@ use common::{Rig, git_cli, git_cli_env, git_conflict, rig};
 use gpui_kit::component::input::EditorState;
 use gpui_kit::{Entity, Focusable as _, Modifiers, MouseButton, TestAppContext};
 use ide_gpui::ui::prompt::Level;
-use ide_gpui::vcs::git::{Git, RepoState};
+use ide_gpui::vcs::git::{CommitRequest, Git, RepoState};
 use std::path::Path;
 
 fn model(rig: &Rig) -> Entity<Git> {
@@ -179,11 +179,10 @@ fn what_the_hooks_of_a_commit_print_is_shown_after_it(cx: &mut TestAppContext) {
     });
 }
 
-/// Smart Merge put the change of `a.txt` aside, and it clashes with what the merge brought.
-#[gpui_kit::test]
-fn a_merge_commit_warns_when_local_changes_stay_aside(cx: &mut TestAppContext) {
-    let mut rig = rig(cx);
-    let (git, dir) = repo(&mut rig);
+/// A merge whose conflict is solved and staged, ready to commit. Smart Merge put the change of `a.txt` aside, and it
+/// clashes with what the merge brings.
+fn merge_with_local_changes(rig: &mut Rig) -> (Entity<Git>, std::path::PathBuf) {
+    let (git, dir) = repo(rig);
     let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
     let commit = |message: &str| {
         git_cli(&dir, &["add", "-A"]);
@@ -205,18 +204,61 @@ fn a_merge_commit_warns_when_local_changes_stay_aside(cx: &mut TestAppContext) {
     assert_eq!(merged.unwrap(), ide_vcs::MergeOutcome::Conflicts);
     write("b.txt", "solved\n");
     git_cli(&dir, &["add", "-A"]);
-    refresh(&mut rig, &git);
-    wait(&mut rig, &git, "the merge", |g| g.merging() && g.staged().len() == 2);
+    refresh(rig, &git);
+    wait(rig, &git, "the merge", |g| g.merging() && g.staged().len() == 2);
+    (git, dir)
+}
+
+fn notices(rig: &Rig) -> Vec<String> {
+    rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().iter().map(|e| e.text.to_string()).collect())
+}
+
+#[gpui_kit::test]
+fn a_merge_commit_says_that_local_changes_came_back_with_conflicts(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = merge_with_local_changes(&mut rig);
     rig.cx.update(|_, cx| git.update(cx, |g, cx| g.commit("merge".into(), false, cx)));
     wait(&mut rig, &git, "the warning", |g| !g.output.is_empty());
-    git.read_with(&rig.cx, |g, _| {
-        assert!(g.output.starts_with("Committed, but the local changes"), "{}", g.output);
-    });
+    let text = std::fs::read_to_string(dir.join("a.txt")).unwrap();
+    assert!(text.contains("local\n") && text.contains("<<<<<<<"), "{text}");
+    let title = "Committed, and the local changes put aside for the merge are back with conflicts";
+    git.read_with(&rig.cx, |g, _| assert!(g.output.starts_with(title) && g.output.contains("copy"), "{}", g.output));
     wait(&mut rig, &git, "the end of the merge", |g| !g.merging());
-    let said = rig
-        .ws
-        .read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().iter().map(|e| e.text.clone()).collect::<Vec<_>>());
-    assert!(said.iter().any(|t| t.starts_with("Committed, but")), "{said:?}");
+    let said = notices(&rig);
+    assert!(said.iter().any(|t| t == title), "{said:?}");
+}
+
+#[gpui_kit::test]
+fn a_merge_commit_warns_when_local_changes_are_not_back(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = merge_with_local_changes(&mut rig);
+    std::fs::write(dir.join(".git/openidea-saved-changes"), "{").unwrap();
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.commit("merge".into(), false, cx)));
+    wait(&mut rig, &git, "the warning", |g| !g.output.is_empty());
+    assert_eq!(std::fs::read_to_string(dir.join("a.txt")).unwrap(), "topic\n");
+    let title = "Committed, but the local changes put aside for the merge are not back";
+    git.read_with(&rig.cx, |g, _| assert!(g.output.starts_with(title), "{}", g.output));
+}
+
+/// The text about the local changes outlives the push that follows the commit.
+#[gpui_kit::test]
+fn commit_and_push_keeps_what_the_commit_said(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = merge_with_local_changes(&mut rig);
+    let bare = tempfile::tempdir().unwrap();
+    git_cli(bare.path(), &["init", "-q", "--bare"]);
+    git_cli(&dir, &["remote", "add", "origin", bare.path().to_str().unwrap()]);
+    git_cli(&dir, &["push", "-q", "-u", "origin", "main"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the upstream", |g| g.info.as_ref().is_some_and(|i| i.upstream.is_some()));
+    let request = CommitRequest { message: "merge".into(), push: true, ..Default::default() };
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.commit_with(request, cx)));
+    wait(&mut rig, &git, "the pushed merge", |g| {
+        !g.merging() && g.busy.is_none() && g.info.as_ref().is_some_and(|i| i.ahead == 0)
+    });
+    let said = notices(&rig);
+    assert!(said.iter().any(|t| t.starts_with("Pushed")), "{said:?}");
+    git.read_with(&rig.cx, |g, _| assert!(g.output.contains("for the merge are"), "{:?}", g.output));
 }
 
 #[gpui_kit::test]
@@ -2020,6 +2062,36 @@ fn updating_the_checked_out_branch_pulls_when_it_has_diverged(cx: &mut TestAppCo
     rig.cx.update(|window, cx| git.update(cx, |g, cx| g.branch_action(current, 7, window, cx)));
     wait(&mut rig, &git, "the update", |_| dir.join("e.txt").exists());
     assert!(dir.join("l.txt").exists());
+}
+
+/// The stashes of the project open before are not listed under the error of the new one.
+#[gpui_kit::test]
+fn a_new_project_does_not_keep_the_stashes_of_the_old_one(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    std::fs::write(dir.join("a.txt"), "stashed\n").unwrap();
+    git_cli(&dir, &["stash"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the stash", |g| g.stashes.len() == 1);
+
+    let other = rig.dir.path().join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    git_cli(&other, &["init", "-q", "-b", "main"]);
+    for (k, v) in [("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+        git_cli(&other, &["config", k, v]);
+    }
+    std::fs::write(other.join("o.txt"), "one\n").unwrap();
+    git_cli(&other, &["add", "."]);
+    git_cli(&other, &["commit", "-qm", "first"]);
+    std::fs::write(other.join("o.txt"), "two\n").unwrap();
+    git_cli(&other, &["stash"]);
+    std::fs::write(other.join(".git/logs/refs/stash"), "damaged\n").unwrap();
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_project(other, None, window, cx)));
+    rig.until("the error of the other project", |cx| {
+        cx.update(|window, _| window.refresh());
+        git.read_with(cx, |g, _| g.root().is_some_and(|r| r.ends_with("other")) && g.stash_error.is_some())
+    });
+    assert!(git.read_with(&rig.cx, |g, _| g.stashes.is_empty()));
 }
 
 #[gpui_kit::test]

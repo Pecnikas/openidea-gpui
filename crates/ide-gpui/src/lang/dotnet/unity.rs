@@ -209,10 +209,10 @@ impl UnityBar {
         if !self.can_recompile() {
             return;
         }
-        let Ok(project) = self.backend.host.project(&self.backend.window) else { return };
         let request = RequestId::next();
         self.recompiling = Some(request);
-        let (sink, id, host) = (project.sink.clone(), ide_core::TaskId::next(), self.backend.host.clone());
+        let (sink, id, host) =
+            (self.backend.host.window_sink(&self.backend.window), ide_core::TaskId::next(), self.backend.host.clone());
         let event = move |done| IdeEvent::Task {
             id,
             title: "Recompile Scripts".into(),
@@ -222,7 +222,7 @@ impl UnityBar {
             cancellable: !done,
         };
         sink.emit(event(false));
-        let handle = ide_core::task::on_cancel(id, move || host.cancel_request(request));
+        let handle = ide_core::task::on_cancel(id, move || ops::project::cancel_request(&host, request));
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             ops::unity::unity_recompile_scripts(&host, &w, request).await
         });

@@ -62,9 +62,10 @@ async fn roslyn_loads_a_referenced_sibling_project() {
     let shape = Pos::new(0, 21);
     let start = Instant::now();
     let found = loop {
-        let found = ops::lsp::lsp_goto(&host, WINDOW, doc, shape, GotoKind::Definition).await.unwrap();
-        if !found.is_empty() || start.elapsed() > Duration::from_secs(240) {
-            break found;
+        // A request may also time out while the server loads the projects.
+        let found = ops::lsp::lsp_goto(&host, WINDOW, doc, shape, GotoKind::Definition).await;
+        if found.as_ref().is_ok_and(|f| !f.is_empty()) || start.elapsed() > Duration::from_secs(240) {
+            break found.unwrap();
         }
         tokio::time::sleep(Duration::from_millis(500)).await;
     };

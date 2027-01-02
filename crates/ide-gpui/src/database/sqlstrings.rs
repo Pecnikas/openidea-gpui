@@ -50,12 +50,12 @@ pub(crate) async fn catalogs(host: &Host, window: &str) -> Vec<Arc<Catalog>> {
     if connected.is_empty() {
         return Vec::new();
     }
-    let (Ok(sources), Ok(project)) = (db::db_sources(host, window), host.project(window)) else { return Vec::new() };
+    let (Ok(sources), Ok(root)) = (db::db_sources(host, window), host.project_root(window)) else { return Vec::new() };
     let mut known = CATALOGS.lock().await;
-    known.retain(|(root, id), _| *root != project.root || connected.contains(id));
+    known.retain(|(of, id), _| *of != root || connected.contains(id));
     let mut found = Vec::new();
     for source in sources.into_iter().filter(|s| connected.contains(&s.id)) {
-        let key = (project.root.to_path_buf(), source.id.clone());
+        let key = (root.clone(), source.id.clone());
         if let Some((_, catalog)) = known.get(&key).filter(|(read, _)| read.elapsed() < FRESH) {
             found.push(catalog.clone());
             continue;
@@ -210,8 +210,8 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
 
 /// The catalog of the data source `id` may differ from what was read.
 pub async fn forget(host: &Host, window: &str, id: &str) {
-    if let Ok(project) = host.project(window) {
-        CATALOGS.lock().await.remove(&(project.root.to_path_buf(), id.to_owned()));
+    if let Ok(root) = host.project_root(window) {
+        CATALOGS.lock().await.remove(&(root, id.to_owned()));
     }
 }
 

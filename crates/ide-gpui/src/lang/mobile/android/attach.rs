@@ -81,7 +81,7 @@ impl Forward {
 
 fn remove_forward(serial: &str, port: u16) {
     if let Err(e) = adb(serial, &["forward", "--remove", &format!("tcp:{port}")]) {
-        tracing::warn!("could not remove Android JDWP forward: {e}");
+        ide_core::warn_with_output!(e, "could not remove Android JDWP forward");
     }
 }
 

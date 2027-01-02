@@ -738,6 +738,12 @@ async fn start_inner(
         .await
         .map_err(|e| IdeError::internal(e.to_string()))??;
     }
+    if config.kind == "android" {
+        static STARTED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let number = STARTED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let state = ide_core::private_temp::dir("android")?.join(format!("run-{}-{number}", std::process::id()));
+        config.env.insert(ide_run::ANDROID_RUN_STATE.into(), state.to_string_lossy().into_owned());
+    }
     // An Android App configuration's script builds with Gradle first.
     let on_output = if matches!(config.kind.as_str(), "gradle" | "android") {
         let (p, dir, problems) = (project.clone(), run_dir.clone(), sink.clone());

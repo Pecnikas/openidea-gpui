@@ -108,7 +108,7 @@ impl SecretStore for CredentialSecretStore {
             Some(v) => match self.store.set(&key, v) {
                 Ok(()) => self.forget_fallback(plugin, name),
                 Err(e) => {
-                    tracing::warn!("plugin secrets: {key} is kept in the plugin's data directory: {}", e.message);
+                    tracing::warn!("a plugin's value ({key}) is kept in the plugin's data directory: {}", e.message);
                     self.fallback.set(plugin, name, Some(v))
                 }
             },

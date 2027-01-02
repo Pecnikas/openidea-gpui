@@ -6719,7 +6719,6 @@ dependencies = [
  "roxmltree 0.21.2",
  "rquickjs",
  "rust-embed",
- "semver",
  "serde",
  "serde_json",
  "similar",
