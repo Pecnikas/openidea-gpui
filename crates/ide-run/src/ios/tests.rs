@@ -48,6 +48,16 @@ fn lanes_run_from_the_folder_above_their_file_and_through_bundler_when_the_gemfi
 }
 
 #[test]
+fn only_imports_written_relative_to_their_file_are_read() {
+    let other = project(&[("Fastfile", "lane :other do\nend\n")]);
+    let absolute = other.path().join("Fastfile").to_string_lossy().replace('\\', "/");
+    let text = format!("import '{absolute}'\nimport '//host/share/Fastfile'\nimport './near'\nlane :own do\nend\n");
+    let dir = project(&[("Fastfile", &text), ("near", "lane :near do\nend\n")]);
+    let (_, lanes) = lanes_of(&dir.path().join("Fastfile"));
+    assert_eq!(lanes.iter().map(|(_, l)| l.path()).collect::<Vec<_>>(), ["own", "near"]);
+}
+
+#[test]
 fn each_lane_the_command_line_can_run_is_a_configuration() {
     let dir = project(&[("fastlane/Fastfile", FASTFILE)]);
     std::fs::create_dir(dir.path().join("shared")).unwrap();

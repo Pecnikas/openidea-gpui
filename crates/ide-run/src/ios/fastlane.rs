@@ -4,7 +4,7 @@ use super::{bundled, config, read_text, through_bundler};
 use crate::RunConfig;
 use ide_language::apple::fastlane::{Fastfile, Lane, parse};
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 /// A folder that `fastlane` runs in.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -34,6 +34,12 @@ pub(crate) fn is_project(dir: &Path) -> bool {
     fastfile(dir).is_some()
 }
 
+/// Whether an import is written relative to its file. Any other may name a network share, which Windows signs in to as
+/// soon as it is asked for a file, and lanes are read before the project is trusted.
+fn is_beside(import: &Path) -> bool {
+    matches!(import.components().next(), Some(Component::Normal(_) | Component::CurDir | Component::ParentDir))
+}
+
 /// The lanes of `file` and of what it imports. A lane that is declared again replaces the earlier one.
 pub fn lanes_of(file: &Path) -> (Fastfile, Vec<(PathBuf, Lane)>) {
     let mut lanes: Vec<(PathBuf, Lane)> = Vec::new();
@@ -47,7 +53,8 @@ pub fn lanes_of(file: &Path) -> (Fastfile, Vec<(PathBuf, Lane)>) {
         let Some(text) = read_text(&path) else { continue };
         let found = parse(&text);
         let dir = path.parent().unwrap_or(Path::new(""));
-        open.extend(found.imports.iter().rev().map(|import| ide_core::project_roots::resolve(dir, Path::new(import))));
+        let imports = found.imports.iter().rev().map(Path::new).filter(|import| is_beside(import));
+        open.extend(imports.map(|import| ide_core::project_roots::resolve(dir, import)));
         for lane in &found.lanes {
             // The importing file is read first, and its own lane wins.
             if !lanes.iter().any(|(_, known)| known.name == lane.name && known.platform == lane.platform) {
