@@ -91,8 +91,10 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 2 # the first parent of the merge commit is the base
-      - name: Check the script that decides
-        run: .github/scripts/what-to-test.test.sh
+      - name: Check the script that decides and the one that names failed tests
+        run: |
+          .github/scripts/what-to-test.test.sh
+          .github/scripts/failed-tests.test.sh
       - id: changes
         env:
           GH_TOKEN: ${{ github.token }}
@@ -150,7 +152,7 @@ jobs:
           save-cache: "false"
       - name: No test is forgotten
         if: '!cancelled()'
-        run: cargo test --locked -p ide-core --test ignored_tests --test test_modules --test nextest_filters
+        run: cargo test --locked -p ide-core --test ignored_tests --test test_modules --test nextest_filters --test gpui_base_layer
 
   # Instead of the jobs below, when a pull request changes only test files.
   linux-targets:
@@ -159,8 +161,6 @@ jobs:
     if: needs.changes.outputs.run == 'targets'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    env:
-      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,rust-analyzer,not-root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
@@ -181,20 +181,17 @@ jobs:
           key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
-      - name: rust-analyzer
-        run: rustup component add rust-analyzer rust-src
+        with:
+          path: "true"
+      - name: Tools of the tests
+        run: .github/scripts/install-test-tools.sh dlv lldb npm-fixtures python rust zsh
       # The debug tests attach lldb-dap to the programs they start; Ubuntu's default (1) lets only a parent attach.
       - name: Allow ptrace
         run: sudo sysctl -w kernel.yama.ptrace_scope=0
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
       - name: Test
         env:
           TARGETS: ${{ needs.changes.outputs.targets }}
         run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt --targets "$TARGETS"
       # An ignored test has to be in one of the lists in testenv/suites, and a new file in a test binary.
       - name: No test is forgotten
@@ -217,10 +214,6 @@ jobs:
       ${{ fromJSON(needs.where.outputs.own == 'true' && needs.changes.outputs.own == 'true'
       && needs.where.outputs.runner || '["ubuntu-24.04"]') }}
     timeout-minutes: 150
-    # What the tests may count on: one that misses any of these fails instead of skipping itself
-    # (crates/ide-core/src/needs.rs). The action dotnet-tools adds its own.
-    env:
-      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
     # Steps written for GitHub's disposable machines, which delete things or change the system, are for them only.
     defaults:
       run:
@@ -250,6 +243,10 @@ jobs:
           key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
+      # Installs nothing: it promises what the machine has. In the runner's own shell, which may write to GITHUB_ENV.
+      - name: Tools of the tests
+        shell: bash
+        run: .github/scripts/install-test-tools.sh
       # One test binary at a time: all of them at once do not fit on the runner's disk.
       - name: Test ide-host and ide-lsp
         run: .github/scripts/cargo-test-each.sh ide-host ide-lsp
@@ -267,8 +264,6 @@ jobs:
     if: needs.changes.outputs.run == 'all' && contains(fromJSON(needs.changes.outputs.jobs), 'linux-rest')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
-    env:
-      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,not-root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
@@ -290,6 +285,8 @@ jobs:
           key: maven-${{ runner.os }}-${{ hashFiles('crates/ide-build/src/jbuild/tests/**', 'crates/ide-host/tests/jvm/java_build.rs') }}
           restore-keys: maven-${{ runner.os }}-
       - uses: ./.github/actions/dotnet-tools
+      - name: Tools of the tests
+        run: .github/scripts/install-test-tools.sh python zsh
       - name: Test the rest of the workspace
         run: |
           export OPENIDEA_SKIP_LOG="$PWD/target/test-skips/rest.jsonl"
@@ -333,8 +330,6 @@ jobs:
     if: needs.changes.outputs.run == 'all' && contains(fromJSON(needs.changes.outputs.jobs), 'linux-gpui')
     runs-on: ubuntu-24.04
     timeout-minutes: 150
-    env:
-      OPENIDEA_TEST_HAS: svn,svnadmin,svnserve,sqlite3,jdk,mvn,gradle,go,node,npm,python3,git,git-lfs,curl,bash,make,cc,openssl,ssh-agent,ssh-add,rust-analyzer,not-root
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Free disk space
@@ -348,19 +343,17 @@ jobs:
           compiler-cache: "true"
           nextest: "true"
       - uses: ./.github/actions/maven-mirror
-      - name: rust-analyzer
-        run: rustup component add rust-analyzer rust-src
+      - uses: ./.github/actions/dotnet-tools
+        with:
+          path: "true"
+      - name: Tools of the tests
+        run: .github/scripts/install-test-tools.sh dlv lldb npm-fixtures python rust
       # The debug tests attach lldb-dap to the programs they start; Ubuntu's default (1) lets only a parent attach.
       - name: Allow ptrace
         run: sudo sysctl -w kernel.yama.ptrace_scope=0
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
       # GPUI tests need an X server. The macOS job covers the remaining Linux exclusions.
       - name: Test ide-gpui
         run: |
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           xvfb-run --auto-servernum .github/scripts/cargo-test-each.sh --skips .github/linux-test-skips.txt ide-gpui
       - name: What the compiler cache did
         if: always() && runner.environment == 'github-hosted'
@@ -401,10 +394,6 @@ jobs:
           save-cache: ${{ github.ref == 'refs/heads/main' }}
           nextest: "true"
           compiler-cache: "true"
-      # In this checkout's config and not in the environment, which the programs the debug tests build would
-      # inherit: lldb needs their debug info.
-      - name: Keep the dev profile to this checkout
-        run: printf '\n[profile.dev]\ndebug = 0\nstrip = "debuginfo"\n' >> .cargo/config.toml
       - name: Test cases excluded on Linux
         # A test that skips itself for a missing tool (lldb-dap, Swift) fails here instead of passing unrun.
         env:
@@ -413,7 +402,6 @@ jobs:
           rustup component add rust-analyzer rust-src
           # mapfile requires Bash 4 or newer. macOS ships /bin/bash 3.2.
           brew list --versions bash >/dev/null || brew install bash
-          unset CARGO_PROFILE_DEV_DEBUG CARGO_PROFILE_DEV_STRIP
           # The default temp folder is behind the /var symlink; compilers and lldb report its real path.
           mkdir -p "$RUNNER_TEMP/tmp"
           export TMPDIR="$(cd "$RUNNER_TEMP/tmp" && pwd -P)/"
