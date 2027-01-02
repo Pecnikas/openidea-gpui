@@ -53,3 +53,29 @@ impl<T> std::ops::DerefMut for Sealed<T> {
         Hold::get_mut(&mut *self.0)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Sealed;
+
+    struct Fields {
+        name: String,
+        count: u32,
+    }
+
+    #[test]
+    fn gives_the_value_it_was_made_with_and_lets_its_owner_change_it() {
+        let mut sealed = Sealed::new(Fields { name: "a".to_owned(), count: 1 });
+        assert_eq!((sealed.name.as_str(), sealed.count), ("a", 1));
+        sealed.count += 1;
+        assert_eq!(sealed.count, 2);
+    }
+
+    #[test]
+    fn the_sealed_structs_are_send_and_sync() {
+        fn send_and_sync<T: Send + Sync>() {}
+        send_and_sync::<crate::Host>();
+        send_and_sync::<crate::Project>();
+        send_and_sync::<crate::plugins::PluginHost>();
+    }
+}
