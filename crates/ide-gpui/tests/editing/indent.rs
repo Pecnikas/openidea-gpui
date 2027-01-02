@@ -161,6 +161,7 @@ fn backspace_in_the_indent_goes_back_one_level(cx: &mut TestAppContext) {
 /// Starlark has no editor mode: its definition, as a plugin brings it, says how it is typed.
 #[gpui_kit::test]
 fn a_definition_s_editing_rules_drive_enter_and_quotes(cx: &mut TestAppContext) {
+    ide_host::plugins::enable_for_tests();
     use ide_language::plugin_point::parse_definition;
     let definition = r##"
 id = "starlark"
