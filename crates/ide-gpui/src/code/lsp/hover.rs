@@ -177,9 +177,10 @@ pub(super) fn lsp_hover(hover: Hover, text: &Rope) -> lsp_types::Hover {
 impl Provider {
     /// The coordinates and versions a version catalog accessor stands for.
     fn catalog_hover(&self, text: &Rope, offset: usize, cx: &App) -> Option<lsp_types::Hover> {
-        let (catalog, entry, range) = self.catalog_entry(text, offset, cx)?;
-        let lines = crate::lang::jvm::build::catalog::resolved(&std::fs::read_to_string(&catalog.path).ok()?, &entry)?;
-        let value = format!("```text\n{}\n```\n\n{}", lines.join("\n"), catalog.path.file_name()?.to_string_lossy());
+        let (file, entry, range) = self.catalog_entry(text, offset, cx)?;
+        let lines = file.resolved(&entry)?;
+        let value =
+            format!("```text\n{}\n```\n\n{}", lines.join("\n"), file.catalog.path.file_name()?.to_string_lossy());
         Some(lsp_types::Hover {
             contents: lsp_types::HoverContents::Markup(lsp_types::MarkupContent {
                 kind: lsp_types::MarkupKind::Markdown,

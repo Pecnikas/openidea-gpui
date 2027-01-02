@@ -1,12 +1,13 @@
 //! Version catalog lookups by name, as convention plugins make them (the generated `libs.…` accessors don't exist
 //! there): `extensions.getByType<VersionCatalogsExtension>().named("libs").findLibrary("x")`.
 
-use crate::lang::jvm::build::catalog::{self, Catalog, Entry, Section};
+use crate::lang::jvm::build::catalog::{self, CatalogFile, Entry, Section};
 use ide_text::{line_end, line_start};
 use regex::Regex;
+use std::collections::HashSet;
 use std::ops::Range;
 use std::path::Path;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Lookup {
@@ -170,7 +171,7 @@ fn includes_build(outer: &Path, settings: &str, dir: &Path) -> bool {
 
 /// The catalogs the lookups of `file` are made in. A plugin's code sees those of the build it is applied to: for
 /// sources, the build including theirs (`buildSrc`, `includeBuild`) if it has catalogs.
-fn catalogs(file: &Path, root: &Path) -> Vec<Catalog> {
+fn catalogs(file: &Path, root: &Path) -> Vec<Arc<CatalogFile>> {
     let (own, _) = catalog::build_root(file, root);
     let source = file.strip_prefix(&own).is_ok_and(|rest| rest.components().any(|c| c.as_os_str() == "src"));
     if own != root && own.starts_with(root) && source {
@@ -186,32 +187,38 @@ fn catalogs(file: &Path, root: &Path) -> Vec<Catalog> {
     catalog::file_catalogs(file, root).0
 }
 
+/// Whether `file` is a build script or a source that can be one of a convention plugin.
+pub fn applies(file: &Path) -> bool {
+    catalog::is_script(file) || file.extension().is_some_and(|e| e == "kt" || e == "java" || e == "groovy")
+}
+
 /// The lookup at byte `pos` of `text` in `file`, with the catalogs it can mean: the one it names, else all of them.
-fn resolve(file: &Path, root: &Path, text: &str, pos: usize) -> Option<(Lookup, Vec<Catalog>)> {
-    let source = file.extension().is_some_and(|e| e == "kt" || e == "java" || e == "groovy");
-    if !catalog::is_script(file) && !source {
+fn resolve(file: &Path, root: &Path, text: &str, pos: usize) -> Option<(Lookup, Vec<Arc<CatalogFile>>)> {
+    if !applies(file) {
         return None;
     }
     let lookup = at(text, pos)?;
-    if source && !has_lookups(text) {
+    if !catalog::is_script(file) && !has_lookups(text) {
         return None;
     }
     let mut all = catalogs(file, root);
     match (&lookup.catalog, &lookup.receiver) {
-        (Some(name), _) => all.retain(|c| c.name == *name),
-        (None, Some(name)) if all.iter().any(|c| c.name == *name) => all.retain(|c| c.name == *name),
+        (Some(name), _) => all.retain(|c| c.catalog.name == *name),
+        (None, Some(name)) if all.iter().any(|c| c.catalog.name == *name) => {
+            all.retain(|c| c.catalog.name == *name);
+        }
         _ => {}
     }
     Some((lookup, all))
 }
 
 /// The catalog entry the lookup at byte `pos` names, and the bytes of its alias.
-pub fn entry(file: &Path, root: &Path, text: &str, pos: usize) -> Option<(Catalog, Entry, Range<usize>)> {
+pub fn entry(file: &Path, root: &Path, text: &str, pos: usize) -> Option<(Arc<CatalogFile>, Entry, Range<usize>)> {
     let (lookup, all) = resolve(file, root, text, pos)?;
     let want = catalog::accessor_segments(&lookup.alias);
     all.into_iter().find_map(|c| {
         let named = |e: &&Entry| e.section == lookup.section && catalog::accessor_segments(&e.alias) == want;
-        let entry = c.entries.iter().find(named)?.clone();
+        let entry = c.catalog.entries.iter().find(named)?.clone();
         Some((c, entry, lookup.range.clone()))
     })
 }
@@ -222,13 +229,12 @@ pub type Alias = (String, String);
 /// The aliases that complete the lookup at byte `pos`, and the bytes they replace.
 pub fn complete(file: &Path, root: &Path, text: &str, pos: usize) -> Option<(Range<usize>, Vec<Alias>)> {
     let (lookup, all) = resolve(file, root, text, pos)?;
-    let mut found: Vec<(String, String)> = Vec::new();
-    for catalog in &all {
-        let source = std::fs::read_to_string(&catalog.path).unwrap_or_default();
-        for entry in catalog.entries.iter().filter(|e| e.section == lookup.section) {
-            let key = catalog::accessor_segments(&entry.alias);
-            if !found.iter().any(|(alias, _)| catalog::accessor_segments(alias) == key) {
-                let detail = catalog::resolved(&source, entry).unwrap_or_default().join(", ");
+    let mut found: Vec<Alias> = Vec::new();
+    let mut known = HashSet::new();
+    for file in &all {
+        for entry in file.catalog.entries.iter().filter(|e| e.section == lookup.section) {
+            if known.insert(catalog::accessor_segments(&entry.alias)) {
+                let detail = file.resolved(entry).unwrap_or_default().join(", ");
                 found.push((entry.alias.clone(), detail));
             }
         }
@@ -333,8 +339,8 @@ mod tests {
 
     /// The coordinates of the entry at `|` of `file`.
     fn found(dir: &Path, file: &str, text: &str) -> Option<String> {
-        let (catalog, entry, _) = entry(&dir.join(file), dir, &text.replacen('|', "", 1), text.find('|').unwrap())?;
-        Some(catalog::resolved(&std::fs::read_to_string(catalog.path).unwrap(), &entry)?.join(" "))
+        let (file, entry, _) = entry(&dir.join(file), dir, &text.replacen('|', "", 1), text.find('|').unwrap())?;
+        Some(file.resolved(&entry)?.join(" "))
     }
 
     const PLUGIN: &str = "build-logic/convention/src/main/kotlin/Conventions.kt";
