@@ -1041,7 +1041,8 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
     rig.cx.update(|_, cx| {
         let marked = backend.call(cx, |host, w| async move {
             let run = ide_gpui::lang::jvm::jvmagent::with_run_token(&host, &w, run).await;
-            script.send(run.args[1].clone()).ok();
+            let environment = ide_host::ops::run::run_system_env(&host).await?;
+            script.send((run.args[1].clone(), environment["HOME"].clone())).ok();
             Ok(())
         });
         marked.detach();
@@ -1051,7 +1052,9 @@ exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home &
         made = made.take().or(answer.try_recv().ok());
         made.is_some()
     });
-    assert!(Path::new(&made.unwrap()).starts_with(home), "the script of a Gradle run is on this machine");
+    let (script, inherited) = made.unwrap();
+    assert!(Path::new(&script).starts_with(home), "the script of a Gradle run is on this machine");
+    assert_eq!(Path::new(&inherited), home, "runs inherit the environment of their machine");
 
     // The project's own package is not offered from PyPI, another one is.
     let view = open_at(&mut rig, folder, "main.py", "import acme");

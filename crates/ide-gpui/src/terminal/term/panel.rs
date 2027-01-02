@@ -535,9 +535,9 @@ impl TermPanel {
     pub fn open_shell_menu(&mut self, at: Point<Pixels>, group: u32, cx: &mut Context<Self>) {
         self.shell_menu = Some((at, group));
         if self.shells.is_empty() {
-            let found = cx.background_spawn(async { ops::term::term_available_shells() });
+            let found = self.backend.call(cx, |host, _| async move { ops::term::term_available_shells(&host).await });
             cx.spawn(async move |this, cx| {
-                let shells = found.await;
+                let shells = found.await.unwrap_or_default();
                 this.update(cx, |this, cx| {
                     this.shells = shells;
                     cx.notify();

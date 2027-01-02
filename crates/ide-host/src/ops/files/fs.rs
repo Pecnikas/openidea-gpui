@@ -464,7 +464,7 @@ pub async fn fs_delete_with_undo(
 
 /// Whether this host, where the window's file commands run, has a Trash for [`fs_delete`].
 #[command(trust = always)]
-pub fn fs_has_trash() -> bool {
+pub fn fs_has_trash(host: &Host) -> bool {
     ide_vfs::has_trash()
 }
 
