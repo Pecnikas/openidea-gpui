@@ -463,8 +463,12 @@ fn review_threads_are_resolved_answered_and_new_comments_land_on_their_line(cx: 
     rig.until("the review idle", |cx| review.read_with(cx, |r, _| !r.is_busy()));
     rig.cx.update(|window, cx| {
         review.update(cx, |r, cx| {
-            let draft =
-                ide_gpui::vcs::gitlab::review::Draft { path: "network/gitlab.go".into(), new_side: true, line: 790 };
+            let draft = ide_gpui::vcs::gitlab::review::Draft {
+                path: "network/gitlab.go".into(),
+                new_side: true,
+                start: 789,
+                line: 790,
+            };
             r.comment_on(draft, window, cx);
             let input = r.draft().unwrap().1.clone();
             input.update(cx, |i, cx| i.set_value("Nit: name this", window, cx));
@@ -477,6 +481,13 @@ fn review_threads_are_resolved_answered_and_new_comments_land_on_their_line(cx: 
         m.server.requests_to("POST", &new).into_iter().find(|r| r.target.ends_with("/discussions")).unwrap().body;
     assert!(body.contains("Nit: name this") && body.contains(r#""new_line":790"#), "{body}");
     assert!(body.contains(r#""new_path":"network/gitlab.go""#), "{body}");
+    let sent: serde_json::Value = serde_json::from_str(&body).unwrap();
+    let range = &sent["position"]["line_range"];
+    assert_eq!(
+        (&range["start"]["new_line"], &range["end"]["new_line"]),
+        (&789.into(), &790.into()),
+        "both ends: {body}"
+    );
     rig.until("the draft closed", |cx| review.read_with(cx, |r, _| r.draft().is_none()));
 }
 
@@ -524,6 +535,9 @@ fn a_merge_request_is_approved_merged_with_options_and_marked_as_draft(cx: &mut 
         s.on("POST", &format!("{mr}/unapprove"), 201, "{}");
         s.on("PUT", &format!("{mr}/merge"), 200, &auto);
         s.on("PUT", &mr, 200, fixture::MERGE_REQUEST);
+        let mut shown: serde_json::Value = serde_json::from_str(fixture::MERGE_REQUEST).unwrap();
+        (shown["squash"], shown["force_remove_source_branch"]) = (true.into(), true.into());
+        s.on("GET", &mr, 200, &shown.to_string());
     });
     let mut rig = linked_rig(cx, &m);
     let panel = selected_mr(&mut rig);
@@ -543,6 +557,8 @@ fn a_merge_request_is_approved_merged_with_options_and_marked_as_draft(cx: &mut 
         panel.update(cx, |p, cx| {
             p.toggle_merge_form(cx);
             assert!(p.merge_form().open);
+            let asked = (p.merge_form().squash, p.merge_form().remove_source_branch);
+            assert_eq!(asked, (true, true), "as the merge request says");
             let form = ide_gpui::vcs::gitlab::mr_actions::MergeForm {
                 open: true,
                 squash: true,

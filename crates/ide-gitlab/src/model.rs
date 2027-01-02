@@ -220,6 +220,16 @@ pub struct MergeRequest {
     pub user_notes_count: u32,
     #[serde(default)]
     pub merge_when_pipeline_succeeds: bool,
+    /// What its author chose, and for `squash_on_merge` what the project's rules make of it.
+    #[serde(default)]
+    pub squash: bool,
+    #[serde(default)]
+    pub squash_on_merge: bool,
+    /// "Delete source branch" as chosen when it was created, and as set for the merge.
+    #[serde(default)]
+    pub force_remove_source_branch: Option<bool>,
+    #[serde(default)]
+    pub should_remove_source_branch: Option<bool>,
     #[serde(default)]
     pub references: Option<References>,
     /// Only in `GET …/merge_requests/:iid`.
@@ -300,6 +310,30 @@ pub struct Position {
     #[serde(default)]
     pub old_line: Option<u32>,
     /// 1-based line in the new file (an added or unchanged line).
+    #[serde(default)]
+    pub new_line: Option<u32>,
+    /// The lines of a comment on several.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line_range: Option<LineRange>,
+}
+
+/// The first and the last line a comment is about.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct LineRange {
+    pub start: RangeEnd,
+    pub end: RangeEnd,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct RangeEnd {
+    /// GitLab's name of a line of a diff: the SHA-1 of the file's path and the line on both sides.
+    #[serde(default)]
+    pub line_code: Option<String>,
+    /// `old` for a removed line, `new` for an added one, nothing for an unchanged one.
+    #[serde(default, rename = "type")]
+    pub kind: Option<String>,
+    #[serde(default)]
+    pub old_line: Option<u32>,
     #[serde(default)]
     pub new_line: Option<u32>,
 }

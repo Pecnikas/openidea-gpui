@@ -316,8 +316,10 @@ impl Client {
     }
 
     /// Cancels "merge when pipeline succeeds".
-    pub async fn cancel_auto_merge(&self, project: &str, iid: u64) -> IdeResult<MergeRequest> {
-        self.send(Method::POST, &format!("{}/cancel_merge_when_pipeline_succeeds", mr(project, iid)), None).await
+    /// The answer is a merge request or, from newer servers, only `{"status":"success"}`.
+    pub async fn cancel_auto_merge(&self, project: &str, iid: u64) -> IdeResult<()> {
+        self.send_ignoring(Method::POST, &format!("{}/cancel_merge_when_pipeline_succeeds", mr(project, iid)), None)
+            .await
     }
 
     /// Marks the merge request draft or ready by its title's `Draft:` prefix, as GitLab's web page does.
