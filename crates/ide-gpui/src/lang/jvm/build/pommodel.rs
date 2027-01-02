@@ -2,11 +2,11 @@
 //! values and elements the model does not know, and definitions made twice. The host finds them with the POM's parents
 //! and profiles; Show Context Actions adds what is missing or removes an exact repetition.
 
+use crate::code::edits::{Carried, EditActions, stamp};
 use crate::code::lsp::Slot;
 use crate::edit::editor::DocView;
 use crate::lang::jvm::build::pomdup::{offset, removal};
-use crate::lang::py::pyintent::{Carried, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_build::maven::{PomModelProblem, PomModelProblemKind as Kind, PomUndefinedProperty};
 use ide_core::{Diagnostic, Severity};
@@ -284,7 +284,7 @@ pub struct Fix {
     pub view: WeakEntity<DocView>,
 }
 
-impl CodeActionProvider for Fix {
+impl EditActions for Fix {
     fn id(&self) -> SharedString {
         "maven-model".into()
     }
@@ -322,18 +322,6 @@ impl CodeActionProvider for Fix {
             });
             Ok(actions.collect())
         })
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }
 
