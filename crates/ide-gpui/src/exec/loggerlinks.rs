@@ -98,7 +98,8 @@ fn class_line(text: &str, name: &str) -> u32 {
 /// How long an answer of the language server is good: a log names the same few classes on every line, and hovering must
 /// not ask each time.
 const LIBRARY_CLASS_TTL: Duration = Duration::from_secs(60);
-type LibraryClasses = HashMap<(PathBuf, String), (Instant, Vec<WorkspaceSymbol>)>;
+/// By window, as the folders of two machines may have one path, then by the project's folder and the class.
+type LibraryClasses = HashMap<(String, PathBuf, String), (Instant, Vec<WorkspaceSymbol>)>;
 static LIBRARY_CLASSES: LazyLock<Mutex<LibraryClasses>> = LazyLock::new(Default::default);
 
 /// The library classes `name` can be, by the rule of [`files`].
@@ -106,7 +107,7 @@ async fn library_classes(host: &Host, window: &str, name: &str) -> IdeResult<Vec
     let outer = name.split('$').next().unwrap_or(name);
     let Some((package, class)) = outer.rsplit_once('.') else { return Ok(Vec::new()) };
     host.require_trust(window)?;
-    let key = (host.project_root(window)?, outer.to_owned());
+    let key = (window.to_owned(), host.project_root(window)?, outer.to_owned());
     {
         let mut cache = LIBRARY_CLASSES.lock();
         cache.retain(|_, (asked, _)| asked.elapsed() < LIBRARY_CLASS_TTL);
