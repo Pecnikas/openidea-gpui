@@ -466,7 +466,7 @@ fn open_dialog_for_share(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::vcs::git::
         probe.update(cx, |g, cx| g.sync(cx));
         probe.read_with(cx, |g, _| g.repo != ide_gpui::vcs::git::RepoState::Unknown)
     });
-    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(github(&rig));
+    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(github(rig));
     let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_share(git, forge, window, cx)).unwrap();
     let probe = dialog.clone();
     rig.until("the owners", |cx| probe.read_with(cx, |d, _| !d.loading() && !d.owners().is_empty()));
