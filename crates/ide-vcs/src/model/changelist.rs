@@ -2,9 +2,8 @@
 
 use crate::model::commit::CommitApplySource;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Changelist {
     pub id: String,
@@ -17,7 +16,7 @@ pub struct Changelist {
 
 /// A changelist a version control system keeps itself (`svn changelist`, a Perforce
 /// pending change), with its files. Id [`changelists::DEFAULT_ID`] is the default list.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BackendChangelist {
     pub id: String,
@@ -28,7 +27,7 @@ pub struct BackendChangelist {
 }
 
 /// User change lists of a project and which list each changed file belongs to.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangelistState {
     pub lists: Vec<Changelist>,

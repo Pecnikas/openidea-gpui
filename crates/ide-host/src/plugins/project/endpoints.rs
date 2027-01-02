@@ -47,7 +47,7 @@ fn matcher(glob: &str) -> Result<globset::GlobMatcher, globset::Error> {
 }
 
 /// A route as the UI gets it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginEndpoint {
     /// `None` accepts any method.

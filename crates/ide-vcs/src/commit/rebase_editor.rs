@@ -8,13 +8,12 @@ use crate::{RebaseOptions, cli};
 use gix::bstr::ByteSlice;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, HashSet};
 use std::ffi::OsStr;
 use std::fs;
 
-#[derive(Deserialize, Serialize, Type)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RebaseEditorOperation {
     Start { upstream: Option<String>, options: RebaseOptions },
@@ -22,21 +21,21 @@ pub enum RebaseEditorOperation {
     Skip,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RebaseEditKind {
     Plan,
     Message,
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 pub struct RebaseEdit {
     pub kind: RebaseEditKind,
     pub text: String,
     pub plan: Option<Vec<RebaseTodoRow>>,
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 pub struct RebaseEditorReply {
     pub text: String,
     #[serde(default)]
@@ -49,14 +48,14 @@ impl From<String> for RebaseEditorReply {
     }
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RebaseFixupMessage {
     Replace,
     Edit,
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum RebaseTodoRow {
     Commit {

@@ -9,10 +9,9 @@ use ide_core::error::ErrorKind;
 use ide_core::workflow_settings::FetchTagsMode;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashSet;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Remote {
     pub name: String,
@@ -23,12 +22,12 @@ pub struct Remote {
     pub resolved_url: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FetchReport {
     pub remotes: Vec<FetchRemoteResult>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct FetchRemoteResult {
     pub remote: String,
     pub pruned: Vec<String>,
