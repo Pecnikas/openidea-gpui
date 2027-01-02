@@ -249,7 +249,12 @@ fn expand_command(opts: Opts, mut f: ItemFn) -> syn::Result<T2> {
             remote_args.push(quote!(__call.channel(#key, #ident);));
         } else {
             let ty = &pt.ty;
-            remote_args.push(quote!(__call.arg(#key, &#ident);));
+            // A path the UI joined on Windows has `\`, which is part of a name on the server's Linux.
+            remote_args.push(if is_path_argument(&pt.ty) {
+                quote!(__call.path(#key, &#ident);)
+            } else {
+                quote!(__call.arg(#key, &#ident);)
+            });
             rpc_call.push(if defaulted {
                 quote!(c.arg::<::core::option::Option<#ty>>(#key)?.unwrap_or_default())
             } else {
@@ -490,6 +495,16 @@ fn last_segment(ty: &Type) -> Option<&syn::PathSegment> {
         Type::Path(p) if p.qself.is_none() => p.path.segments.last(),
         _ => None,
     }
+}
+
+/// `PathBuf`, `Option<PathBuf>` or `Vec<PathBuf>`: the arguments `remote_link::Call::path` knows how to spell.
+fn is_path_argument(ty: &Type) -> bool {
+    let is_path = |ty: &Type| last_segment(ty).is_some_and(|s| s.ident == "PathBuf");
+    is_path(ty)
+        || last_segment(ty)
+            .filter(|s| s.ident == "Option" || s.ident == "Vec")
+            .and_then(type_argument)
+            .is_some_and(is_path)
 }
 
 fn type_argument(seg: &syn::PathSegment) -> Option<&Type> {
