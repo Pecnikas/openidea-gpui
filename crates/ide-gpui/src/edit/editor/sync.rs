@@ -686,6 +686,11 @@ impl DocView {
     /// Sends what is due: the next sync request, then a wanted reload or save once the backend has
     /// everything the editor has typed.
     pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
+        self.send_due(cx);
+        self.tell_waiting();
+    }
+
+    fn send_due(&mut self, cx: &mut Context<Self>) {
         if self.reopening {
             return;
         }
