@@ -24,8 +24,9 @@ pub(crate) fn prepare(root: &Path, config: &RunConfig, dir: &Path, out: &Path) -
     if let Some(cache) = ide_run::resolved_env(root, config).ok().and_then(|mut env| env.remove("DENO_DIR")) {
         env.insert("DENO_DIR".into(), cache);
     }
-    // Deno colours its errors even when they go to a pipe.
+    // Deno colours its errors even when they go to a pipe, and adds a stack to them where this variable is set.
     env.insert("NO_COLOR".into(), "1".into());
+    env.insert("RUST_BACKTRACE".into(), "0".into());
     let mut program = wrap::resolve(&config.command, config, dir);
     if program.components().count() > 1 {
         // Windows resolves a relative program against the IDE's directory.

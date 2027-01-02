@@ -77,7 +77,12 @@ fn profile(root: &Path, args: &[&str], env: &[(&str, &str)]) -> Profile {
         ProfilePrepared::Ready { launch, spec, .. } => (launch, spec),
         other => panic!("{other:?}"),
     };
-    let run = Command::new(&launch.command).args(&launch.args).current_dir(root).envs(&launch.env).output().unwrap();
+    let mut command = Command::new(&launch.command);
+    // CI builds without debug information, which is what this test is about.
+    for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("CARGO_PROFILE")) {
+        command.env_remove(name);
+    }
+    let run = command.args(&launch.args).current_dir(root).envs(&launch.env).output().unwrap();
     assert!(run.status.success(), "{}", String::from_utf8_lossy(&run.stderr));
     collect(&spec).unwrap()
 }

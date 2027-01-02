@@ -72,7 +72,12 @@ fn config(root: &Path, args: &[&str]) -> RunConfig {
 
 fn run(command: &str, args: &[String], cwd: &Path, env: &BTreeMap<String, String>) -> (bool, String) {
     // `cargo test` points `CARGO` at its own toolchain's cargo; cargo-llvm-cov would follow it past a `+toolchain`.
-    let out = Command::new(command).args(args).current_dir(cwd).env_remove("CARGO").envs(env).output().unwrap();
+    let mut command = Command::new(command);
+    // Nextest tells the nextest below it the profile of this run, which the project does not have.
+    for (name, _) in std::env::vars_os().filter(|(name, _)| name.to_string_lossy().starts_with("NEXTEST")) {
+        command.env_remove(name);
+    }
+    let out = command.args(args).current_dir(cwd).env_remove("CARGO").envs(env).output().unwrap();
     let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
     (out.status.success(), text)
 }
