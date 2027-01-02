@@ -44,7 +44,7 @@ pub(super) fn scan(
     None
 }
 
-/// The bracket before or after `caret` and its partner (the one before wins, as in the web editor); `inert(offset)`
+/// The bracket before or after `caret` and its partner (the one before wins); `inert(offset)`
 /// marks the bytes inside strings and comments, which are no brackets.
 pub fn brace_at(text: &gpui_kit::component::input::Rope, caret: usize, inert: &dyn Fn(usize) -> bool) -> Option<Brace> {
     let before = text.chars_at(caret).reversed().next().map(|c| (caret - c.len_utf8(), c));
@@ -206,7 +206,8 @@ pub(super) fn occurrences(view: &mut DocView, cx: &mut Context<DocView>) {
             },
         )
     } else {
-        let needle = (selection.len() >= 2 && selection.len() <= 200).then(|| text.slice(selection).to_string());
+        let needle = ((2..=crate::edit::find::MAX_SEARCHED_SELECTION).contains(&selection.len()))
+            .then(|| text.slice(selection).to_string());
         cx.spawn(async move |this, cx| {
             cx.background_executor().timer(OCCURRENCES_AFTER).await;
             let found = match needle.filter(|n| !n.contains('\n') && !n.trim().is_empty()) {

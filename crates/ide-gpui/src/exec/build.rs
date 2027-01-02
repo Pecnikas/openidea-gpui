@@ -43,7 +43,7 @@ enum Outcome {
     Cancelled,
 }
 
-/// The muted text next to the title of the root row (web `rootDetail`).
+/// The muted text next to the title of the root row.
 fn root_detail(o: Outcome) -> String {
     match o {
         Outcome::Running => "running\u{2026}".into(),

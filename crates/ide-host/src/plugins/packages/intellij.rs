@@ -5,8 +5,7 @@
 //! is set to (`options/laf.xml`).
 //!
 //! Nothing is converted here: the UI maps IntelliJ keys onto design tokens
-//! (`src/features/plugins/intellijTheme.ts`, shared with `pnpm
-//! theme:import-intellij`) and [`crate::plugins::PluginHost::stage_package`] writes the
+//! and [`crate::plugins::PluginHost::stage_package`] writes the
 //! result for the install page, which validates it like any package.
 
 use ide_core::{IdeError, IdeResult, IpcPath};

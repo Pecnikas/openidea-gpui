@@ -116,7 +116,7 @@ impl Harness {
             .iter()
             .any(|(w, e)| w == window && matches!(e, IdeEvent::McpRequestClosed { id: closed } if *closed == id))
     }
-    /// Reports `window` focused, as its frontend does when the user brings it to the front.
+    /// Reports `window` focused, as it does when the user brings it to the front.
     fn focus(&self, window: &str) {
         self.host.mcp_reports.set_focused_editor(window, None, true);
     }

@@ -1,6 +1,5 @@
 //! Highlighting for languages read line by line, without a grammar: the text format of Protocol Buffers, AsciiDoc and
-//! Gherkin feature files. The rules are those of the web's stream parsers (`core/cm/textproto.ts`, `asciidoc.ts`,
-//! `gherkin.ts`).
+//! Gherkin feature files.
 
 use crate::edit::paint::helm::Token;
 use fancy_regex::Regex as Fancy;

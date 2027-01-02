@@ -1,0 +1,36 @@
+#[path = "../common/mod.rs"]
+mod common;
+
+mod bytecode_e2e;
+mod cucumber;
+mod depanalyzer_e2e;
+mod detekt;
+mod gradle_assists_e2e;
+mod gradle_gutter;
+mod gradle_init_scripts;
+mod gradle_isolated;
+mod gradle_jdk;
+mod gradle_reload;
+mod gradle_super_e2e;
+mod gradle_window_e2e;
+mod intel;
+mod java_insight;
+mod javadlg;
+mod jooq;
+mod jshell;
+mod kmp;
+mod kmp_actuals;
+mod koin;
+mod kotest_e2e;
+mod kotlin_dsl;
+mod kotlin_file;
+mod kotlin_fill;
+mod kotlin_json_data_class;
+mod kotlin_native;
+mod kotlin_real;
+mod kotlin_replace;
+mod ktlint;
+mod ktor;
+mod maven_window;
+mod sbt_window;
+mod xml_java;

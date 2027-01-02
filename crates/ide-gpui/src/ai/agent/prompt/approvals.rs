@@ -193,7 +193,7 @@ impl AgentPanel {
                 .children(pending.command.map(|c| {
                     div()
                         .debug_selector(|| "agent-pending-command".into())
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .text_size(metrics::fs_small())
                         .child(c)
                 }))
@@ -393,7 +393,7 @@ impl AgentPanel {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .font_family(theme::CODE_FONT)
+                                    .font_family(theme::code_family())
                                     .child(pattern.clone()),
                             )
                             .child(

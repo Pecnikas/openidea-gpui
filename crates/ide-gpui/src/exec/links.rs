@@ -1,5 +1,5 @@
-//! Clickable places in run output: compiler diagnostics, stack frames and URLs, found with the patterns of
-//! `src/features/run/links.ts`. Columns are char indexes of the scanned line; lines and columns of a target are 1-based as printed.
+//! Clickable places in run output: compiler diagnostics, stack frames and URLs. Columns are char indexes of the scanned
+//! line; lines and columns of a target are 1-based as printed.
 
 use regex::Regex;
 use std::path::{Path, PathBuf};
@@ -298,9 +298,12 @@ fn push(links: &mut Vec<Link>, link: Link) {
     }
 }
 
+/// A longer line has no links: it is scanned on the UI thread.
+pub const MAX_LINE: usize = 4000;
+
 /// Finds non-overlapping links in `text`; earlier (more specific) patterns win. Long lines have none.
 pub fn find_links(text: &str) -> Vec<Link> {
-    if text.len() > 4000 {
+    if text.len() > MAX_LINE {
         return Vec::new();
     }
     let (colon, paren, dot) = (text.contains(':'), text.contains('('), text.contains('.'));

@@ -1,5 +1,4 @@
-//! Swift packages: the gutter targets of a Swift file and the `swift run` / `swift test` lines they run,
-//! as the web version finds them (`features/run/targets.ts` `swiftTargets`, `producers.ts` `swiftTest`).
+//! Swift packages: the gutter targets of a Swift file and the `swift run` / `swift test` lines they run.
 
 use crate::exec::targets::{Kind, Target};
 use ide_run::RunConfig;

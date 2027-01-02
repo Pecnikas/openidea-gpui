@@ -71,8 +71,8 @@ impl Workspace {
             .unwrap_or((ide_core::remote_settings::SshAuth::Password, key.to_owned()))
     }
 
-    /// Runs remote work for the SSH configuration (or FTP server) `key`; an unknown host key or a missing or
-    /// wrong password is asked about and the work tried again (`deployment/ssh.ts` `withSsh`).
+    /// Runs remote work for the SSH configuration (or FTP server) `key`; an unknown host key or a missing or wrong
+    /// password is asked about and the work tried again.
     pub fn with_ssh<T: Send + 'static>(
         &mut self,
         key: String,

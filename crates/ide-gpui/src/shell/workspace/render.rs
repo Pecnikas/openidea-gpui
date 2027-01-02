@@ -263,6 +263,7 @@ impl Render for Workspace {
             .on_action(
                 cx.listener(|this, _: &crate::shell::whatsnew::WhatsNew, window, cx| this.open_whats_new(window, cx)),
             )
+            .on_action(cx.listener(|_, _: &crate::app::log::ShowLog, _, cx| crate::app::log::show(cx)))
             .on_action(
                 cx.listener(|this, _: &crate::exec::exttools::ExternalTools, _, cx| this.choose_external_tool(cx)),
             )
