@@ -1,6 +1,6 @@
 //! SSH authentication with the existing macOS Kerberos credentials, without delegation.
 
-use super::{Client, denied};
+use super::{Client, credential};
 use crate::target::Hop;
 use ide_core::IdeResult;
 use libgssapi::context::{ClientCtx, CtxFlags, SecurityContext};
@@ -82,7 +82,7 @@ pub(super) async fn authenticate(
     if can_try_key {
         return Ok(None);
     }
-    Err(denied(format!("SSH authentication failed for {}: {detail}", hop.label())))
+    Err(credential(format!("SSH authentication failed for {}: {detail}", hop.label()), true))
 }
 
 #[cfg(test)]

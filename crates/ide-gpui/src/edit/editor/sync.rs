@@ -173,7 +173,7 @@ impl DocView {
             }
             if self.sync.local_edit(edit.start_byte, edit.old_end_byte, &insert) {
                 typed_here = true;
-                if self.host_undo {
+                if self.host_undo.is_some() {
                     self.state.update(cx, |s, _| s.clear_history());
                 } else {
                     self.typed_after_refactoring();

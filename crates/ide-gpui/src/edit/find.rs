@@ -1,4 +1,4 @@
-//! The find and replace bar of the editor (`core/view/FindBar.tsx`, `cm/find.ts`): query with case, word and regex
+//! The find and replace bar of the editor: query with case, word and regex
 //! toggles, counter, previous / next, replace, replace all, exclude and preserve case. The matches come from
 //! `ide_search`, the matcher of Find in Files, over the whole text; they are painted and marked in the overview ruler.
 //! The last search outlives the bar: cmd-G works without it and a new bar starts from it.
@@ -548,7 +548,7 @@ pub(crate) fn icon_button(id: &'static str, name: &'static str, tip: String, pre
 }
 
 fn small_button(id: &'static str, label: &'static str, tip: String, off: bool) -> Button {
-    Button::new(id).small().label(label).disabled(off).tooltip(crate::shell::ctxmenu::key_names(&tip))
+    Button::new(id).small().label(label).disabled(off).tooltip(crate::ui::ctxpop::key_names(&tip))
 }
 
 /// The bar, or nothing while it is closed.

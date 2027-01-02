@@ -211,10 +211,10 @@ impl DebugManager {
                     event: ide_core::event::DebugEvent::Output { category: "console".into(), output: line },
                 });
             };
-            let mut program = cargo::build(&cwd, &cargo_args, &filter, &cancel, say.clone()).await?;
+            let mut program = cargo::build(&cwd, &cargo_args, &config.env, &filter, &cancel, say.clone()).await?;
             if let Some(list) = cargo.get("nextestList").and_then(Value::as_array) {
                 let list: Vec<String> = list.iter().filter_map(|a| a.as_str().map(str::to_owned)).collect();
-                let selected = cargo::nextest_selection(&cwd, &list, &cancel).await?;
+                let selected = cargo::nextest_selection(&cwd, &list, &config.env, &cancel).await?;
                 if !selected.others.is_empty() {
                     say(format!("The filter also selects tests of {}: not debugged\n", selected.others.join(", ")));
                 }

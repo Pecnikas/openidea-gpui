@@ -3,18 +3,15 @@
 //! in `vim.json` of the data folder.
 
 pub mod actions;
-pub mod engine;
-pub mod objects;
 pub mod rc;
-mod rcscript;
-pub mod text;
 
 use crate::backend::Backend;
 use crate::shell::workspace::Workspace;
-use engine::{Mode, Vim};
 use gpui_kit::base::input::{InputBaseState, InputModeKind};
 use gpui_kit::component::input::{EditorState, TextDecoration, TextareaState};
 use gpui_kit::*;
+use ide_edit::vim::engine::{Mode, Vim};
+use ide_edit::vim::{engine, text};
 use std::path::{Path, PathBuf};
 
 actions!(vim, [ToggleVim, ReloadRc]);
