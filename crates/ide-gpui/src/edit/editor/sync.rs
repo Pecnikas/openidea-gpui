@@ -48,6 +48,7 @@ impl DocView {
         crate::code::analysis::configinspect::schedule(self, false, cx);
         crate::lang::rust::axumroutes::schedule(self, false, cx);
         crate::lang::jvm::kotlin::koinmissing::schedule(self, false, cx);
+        crate::lang::jvm::kotlin::kotlinnames::schedule(self, false, window, cx);
         crate::lang::rust::diesel::schedule(self, false, cx);
         crate::lang::jvm::java::javainspect::schedule(self, false, cx);
         crate::lang::py::pyinspect::schedule(self, false, cx);
@@ -290,6 +291,7 @@ impl DocView {
         crate::code::analysis::configinspect::on_event(self, event, cx);
         crate::lang::rust::axumroutes::on_event(self, event, cx);
         crate::lang::jvm::kotlin::koinmissing::on_event(self, event, cx);
+        crate::lang::jvm::kotlin::kotlinnames::on_event(self, event, window, cx);
         crate::lang::rust::diesel::on_event(self, event, cx);
         crate::lang::py::pyinspect::on_event(self, event, cx);
         crate::lang::py::django::on_event(self, event, cx);

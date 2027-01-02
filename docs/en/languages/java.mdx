@@ -177,13 +177,14 @@ Kotlin has the colors IntelliJ IDEA gives it, as far as the text says what a nam
 - A call in a DSL has the style of the DSL's marker annotation: **DSL › Style 1** to **4**, as in IDEA. [Ktor](https://ktor.io) 3 and [Koin](https://insert-koin.io) have style 1, Ktor 2 and kotlinx.html style 2, `startKoin` style 3.
 - Calls of extension functions and of top-level functions are italic, calls of suspending functions plain.
 - Properties, top-level properties, annotations, labels and the names of arguments have colors of their own, a `var` is underlined, and the braces of a lambda and `it` are bold.
+- A value has a background where its use relies on a smart cast: after `if (x is T)`, `if (x != null)`, `when (x) { is T -> … }`, `require(x is T)` and the like. Only uses followed by a member are marked, and after `is T` only those of a member that the project's class `T` declares itself.
 - `{id}`, `{name?}`, `{path...}` and `*` in the path of a route stand out from the string.
 
 Ktor marks its routing functions up to 3.3.1. From 3.3.2 on `get` and `route` are extension functions to IDEA, and here as well: the version is read from the version catalog, the build files or `pom.xml` of the project.
 
 Calls of `suspend` functions, such as `delay`, `send` and `call.respond`, have the color of extension functions without italics. IDEA leaves them plain; set `kotlin.suspendFunctionCall` to the color of text for that look.
 
-What a name is comes from the imports, the blocks around it and the file's own declarations, for Ktor, Koin, coroutines, kotlinx.html, kotlinx-rpc and the usual functions of Kotlin. Other names stay plain: `get` of a map looks like any other function. Change the colors in **Settings › Editor › Color Scheme** with attribute ids such as `kotlin.dslStyle1`, `kotlin.extensionFunctionCall` and `kotlin.namedArgument`.
+What a name is comes from the imports, the blocks around it, the file's own declarations and those of the project's other Kotlin files, for Ktor, Koin, coroutines, kotlinx.html, kotlinx-rpc and the usual functions of Kotlin. Other names stay plain: `get` of a map looks like any other function, and so does a call that may mean an extension of the project or a member of the same name. Constants of an enum have their color behind the name of the enum or when they are imported. Change the colors in **Settings › Editor › Color Scheme** with attribute ids such as `kotlin.dslStyle1`, `kotlin.extensionFunctionCall` and `kotlin.namedArgument`.
 
 Live templates write the usual beginnings: `ktroute`, `ktget`, `ktpost`, `ktplugin` and `ktclient` for Ktor, `kmodule` and `ksingle` for Koin.
 

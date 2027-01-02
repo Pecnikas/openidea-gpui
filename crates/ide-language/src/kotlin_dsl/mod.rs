@@ -3,13 +3,16 @@
 //!
 //! - functions and properties of a few libraries (`api.rs`), by the imports of the file and the blocks around a place;
 //! - what the file itself declares;
-//! - what the syntax says: labels, annotations, names of arguments.
+//! - what other files of the project declare, when the caller has read them (`outside.rs`);
+//! - what the syntax says: labels, annotations, names of arguments, tests that smart casts follow from (`casts.rs`).
 //!
 //! A word that may be something else is left alone: `get` of a map or of another library is an ordinary function.
 
 mod api;
+mod casts;
 mod imported;
 mod lexical;
+mod outside;
 mod routes;
 mod scan;
 mod services;
@@ -19,6 +22,7 @@ mod tests;
 use api::{Api, Function};
 pub(crate) use lexical::kotlin_declarations;
 pub use lexical::{KotlinLexeme, kotlin_lexemes};
+pub use outside::{KotlinCallable, KotlinDeclared, KotlinNames, KotlinType, kotlin_declared};
 pub use routes::ktor_outline;
 pub(crate) use routes::unknown_path_parameters;
 use scan::{Kind, Token};
@@ -55,6 +59,11 @@ pub enum KotlinRole {
     MutableProperty,
     MutablePackageProperty,
     MutableVariable,
+    /// A constant of an enum.
+    EnumEntry,
+    /// A variable or property whose use relies on a smart cast.
+    SmartCast,
+    SmartCastProperty,
     NamedArgument,
     Label,
     Annotation,
@@ -70,9 +79,17 @@ const LIBRARIES: &[&str] = &["io.ktor", "org.koin", "kotlinx.coroutines", "kotli
 
 /// The words of a Kotlin file whose role is known, in order and apart from each other.
 pub fn kotlin_paints(text: &str, ktor: KtorVersion) -> Vec<(Range<usize>, KotlinRole)> {
+    kotlin_paints_with(text, ktor, &outside::NONE)
+}
+
+/// [`kotlin_paints`], with what the file sees of others.
+pub fn kotlin_paints_with(text: &str, ktor: KtorVersion, names: &KotlinNames) -> Vec<(Range<usize>, KotlinRole)> {
     let tokens = scan::tokens(text);
     let mut reader = Reader::new(text, &tokens, ktor);
+    reader.outside = names;
+    reader.types_of_file = reader.own_types();
     reader.read();
+    casts::paint(&mut reader);
     imported::paint(text, &tokens, &mut reader.found);
     // The brace that closes a lambda is found with the one that opens it.
     reader.found.sort_unstable_by_key(|(range, _)| range.start);
@@ -366,6 +383,11 @@ struct Reader<'t> {
     types: HashMap<&'t str, &'t str>,
     /// Values known to be HTTP clients.
     clients: HashSet<&'t str>,
+    /// The classes of the file, and what it sees of other files.
+    types_of_file: HashMap<String, KotlinType>,
+    outside: &'t KotlinNames,
+    /// The places of the constants that its enums declare.
+    entries: HashSet<usize>,
     found: Vec<(Range<usize>, KotlinRole)>,
     /// The calls of Ktor's routing DSL.
     declared: Vec<routes::Declared<'t>>,
@@ -412,6 +434,9 @@ impl<'t> Reader<'t> {
             bodies: HashMap::new(),
             types: HashMap::new(),
             clients: HashSet::new(),
+            types_of_file: HashMap::new(),
+            outside: &outside::NONE,
+            entries: HashSet::new(),
             found: Vec::new(),
             declared: Vec::new(),
         };
@@ -472,6 +497,11 @@ impl<'t> Reader<'t> {
                 "class" | "object" | "interface" if !self.is(at.wrapping_sub(1), "::") => {
                     if let Some((body, names)) = self.body(at) {
                         bodies.insert(body, names);
+                        if self.word(at.wrapping_sub(1)) == "enum"
+                            && let Some(close) = self.tokens[body].pair
+                        {
+                            self.entries.extend(self.entries(body, close).0);
+                        }
                         self.bodies.entry(self.word(at + 1)).and_modify(|known| *known = None).or_insert(Some(body));
                     }
                 }
@@ -813,6 +843,7 @@ impl<'t> Reader<'t> {
                         // Its name is no call, though parentheses and a block may follow.
                         at += usize::from(!self.word(at + 1).is_empty());
                     }
+                    _ if self.entries.contains(&at) => self.add(at, KotlinRole::EnumEntry),
                     name if KEYWORDS.contains(&name) => {}
                     name => self.name(at, name, &mut frames, &mut ahead),
                 },
@@ -853,12 +884,33 @@ impl<'t> Reader<'t> {
     fn of_parameter(&self, name: &str, dot: usize) -> Option<KotlinRole> {
         let at =
             dot.checked_sub(1).filter(|at| !self.is(at.wrapping_sub(1), ".") && !self.is(at.wrapping_sub(1), "?."))?;
-        let body = (*self.bodies.get(self.types.get(self.word(at))?)?)?;
+        let ty = self.types.get(self.word(at))?;
+        if !self.bodies.contains_key(ty) {
+            let mutable = *self.outside.types.get(*ty)?.properties.get(name)?;
+            return Some(if mutable { KotlinRole::MutableProperty } else { KotlinRole::InstanceProperty });
+        }
+        let body = (*self.bodies.get(ty)?)?;
         match self.classes.get(&body)?.get(name)? {
             Declared::Value => Some(KotlinRole::InstanceProperty),
             Declared::Mutable => Some(KotlinRole::MutableProperty),
             Declared::Unclear => None,
         }
+    }
+
+    /// A class of the file or of another one it sees.
+    fn type_of(&self, name: &str) -> Option<&KotlinType> {
+        self.types_of_file.get(name).or_else(|| self.outside.types.get(name))
+    }
+
+    /// Whether `name` is a constant of an enum: behind the name of the enum, imported by itself or in its body.
+    fn is_entry(&self, name: &str, before: usize, frames: &[Frame]) -> bool {
+        if !self.is(before, ".") {
+            let shadowed = frames.iter().any(|f| f.locals.contains_key(name));
+            return !shadowed && self.outside.entries.contains(name) && !self.top.contains_key(name);
+        }
+        let ty = self.word(before.wrapping_sub(1));
+        !frames.iter().any(|f| f.locals.contains_key(ty))
+            && self.type_of(ty).is_some_and(|ty| ty.entries.iter().any(|entry| entry == name))
     }
 
     /// Reads what `val` or `var` declares; the place of the name.
@@ -972,6 +1024,9 @@ impl<'t> Reader<'t> {
             let range = self.tokens[at].range.start..self.tokens[at + 1].range.end;
             return self.found.push((range, KotlinRole::NamedArgument));
         }
+        if self.is_entry(name, before, frames) && !self.opens(at + 1, b'(') {
+            return self.add(at, KotlinRole::EnumEntry);
+        }
         let after_dot = self.is(before, ".") || self.is(before, "?.");
         let receiver = after_dot.then(|| self.receiver(before));
         if !after_dot && let Some(role) = self.infix(at, name) {
@@ -1026,6 +1081,9 @@ impl<'t> Reader<'t> {
             return None;
         }
         if let Some(Some(own)) = self.own.get(name).filter(|own| own.is_some_and(|own| own.infix)) {
+            return Some(own.extension.then_some(KotlinRole::ExtensionCall));
+        }
+        if let Some(own) = self.outside.functions.get(name).filter(|own| own.infix) {
             return Some(own.extension.then_some(KotlinRole::ExtensionCall));
         }
         let library = self.names.get(name).into_iter().flatten().find_map(|(package, own)| {
@@ -1211,6 +1269,15 @@ impl<'t> Reader<'t> {
             };
             return Some(Called { role, package: "", block: None });
         }
+        if let Some(own) = self.outside.functions.get(name).filter(|own| plain || own.extension) {
+            let role = match own.scope.as_deref().map_or(0, |class| self.api.style(class)) {
+                style @ 1.. => KotlinRole::Dsl(style),
+                _ if own.suspends => KotlinRole::SuspendCall,
+                _ if own.extension => KotlinRole::ExtensionCall,
+                _ => KotlinRole::PackageCall,
+            };
+            return Some(Called { role: Some(role), package: "", block: None });
+        }
         if taken {
             return None;
         }
@@ -1330,6 +1397,10 @@ impl<'t> Reader<'t> {
         }
         if let Some(kind) = self.top.get(name) {
             return role(*kind, KotlinRole::PackageProperty, KotlinRole::MutablePackageProperty);
+        }
+        if let Some(mutable) = self.outside.properties.get(name).filter(|_| receiver.is_none()) {
+            let (value, var) = (KotlinRole::PackageProperty, KotlinRole::MutablePackageProperty);
+            return Some(if *mutable { var } else { value });
         }
         let of = |package: &str, own: &str| {
             self.api.properties(own).iter().any(|p| p.owner.is_empty() && p.package == modern(package))

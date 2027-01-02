@@ -331,6 +331,7 @@ pub struct DocView {
     pub configinspect: crate::code::analysis::configinspect::Check,
     pub axumroutes: crate::lang::rust::axumroutes::Check,
     pub koinmissing: crate::lang::jvm::kotlin::koinmissing::Check,
+    pub kotlinnames: crate::lang::jvm::kotlin::kotlinnames::Seen,
     pub diesel: crate::lang::rust::diesel::Check,
     /// The checks of the Python inspections.
     pub pyinspect: crate::lang::py::pyinspect::Check,
@@ -1110,6 +1111,7 @@ impl DocView {
             configinspect: Default::default(),
             axumroutes: Default::default(),
             koinmissing: Default::default(),
+            kotlinnames: Default::default(),
             diesel: Default::default(),
             pyinspect: Default::default(),
             django: Default::default(),
@@ -1225,6 +1227,7 @@ impl DocView {
         crate::code::analysis::configinspect::schedule(&mut this, true, cx);
         crate::lang::rust::axumroutes::schedule(&mut this, true, cx);
         crate::lang::jvm::kotlin::koinmissing::schedule(&mut this, true, cx);
+        crate::lang::jvm::kotlin::kotlinnames::schedule(&mut this, true, window, cx);
         crate::lang::rust::diesel::schedule(&mut this, true, cx);
         crate::lang::py::pyinspect::schedule(&mut this, true, cx);
         crate::lang::py::django::schedule(&mut this, true, cx);

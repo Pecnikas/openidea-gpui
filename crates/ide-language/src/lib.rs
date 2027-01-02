@@ -29,7 +29,8 @@ pub mod sqlddl;
 mod syntax;
 pub mod ui_toolkit;
 pub use kotlin_dsl::{
-    GrpcService, KotlinLexeme, KotlinRole, KtorVersion, grpc_services, kotlin_lexemes, kotlin_paints, ktor_outline,
+    GrpcService, KotlinCallable, KotlinDeclared, KotlinLexeme, KotlinNames, KotlinRole, KotlinType, KtorVersion,
+    grpc_services, kotlin_declared, kotlin_lexemes, kotlin_paints, kotlin_paints_with, ktor_outline,
 };
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
 pub use plugin_point::{PluginLanguages, ServerDecl, parse_server_declaration};

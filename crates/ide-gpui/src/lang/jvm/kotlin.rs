@@ -7,6 +7,7 @@ pub mod koin;
 pub mod koinmissing;
 pub mod kotlin_replace;
 pub mod kotlinfill;
+pub mod kotlinnames;
 pub mod kotlinnative;
 pub mod ktlint;
 mod newest;

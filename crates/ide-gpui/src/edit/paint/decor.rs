@@ -600,7 +600,7 @@ pub fn backend_event(view: &mut DocView, event: &crate::backend::BackendEvent, c
             if created.iter().chain(modified).chain(removed).any(|p| ide_host::ops::routes::is_route_source(&p.0)) {
                 endpoints_later(view, STUBS_AFTER_EDIT, cx);
             }
-            let linked = |p: &ide_core::IpcPath| p.0.extension().is_none_or(|e| e == "kt" || e == "proto");
+            let linked = |p: &ide_core::IpcPath| p.0.extension().is_none_or(|e| e == "kt" || e == "proto" || e == "go");
             if created.iter().chain(modified).chain(removed).any(linked) {
                 links_later(view, STUBS_AFTER_EDIT, cx);
             }

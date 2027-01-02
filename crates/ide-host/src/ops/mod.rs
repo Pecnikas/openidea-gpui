@@ -34,7 +34,7 @@ pub use infra::{deploy, devcontainer, docker, env, host_metrics, ssh, web};
 use js::ts_types;
 pub use js::{bdd, string_keys};
 pub use jvm::frameworks::{jooq, koin, kotlin_grpc, ktor};
-pub use jvm::{build, heap, java, jvm_icons, maven_placeholder, stream_trace, thread_dump};
+pub use jvm::{build, heap, java, jvm_icons, kotlin_names, maven_placeholder, stream_trace, thread_dump};
 pub(crate) use jvm::{library_classes, library_files};
 pub use mobile::{android_preview, flutter, ios, xcode_bsp, xcode_clean, xcode_files};
 use python::pytest_fixtures;
@@ -108,6 +108,7 @@ ide_command::domains!(
     jvm_icons: crate::ops::jvm_icons,
     koin: crate::ops::koin,
     kotlin_grpc: crate::ops::kotlin_grpc,
+    kotlin_names: crate::ops::kotlin_names,
     ktor: crate::ops::ktor,
     lsp: crate::ops::lsp,
     mcp: crate::mcp::service,

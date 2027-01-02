@@ -145,8 +145,8 @@ fn dsl(id: &str, red_green: bool) -> [(&'static str, u32); 5] {
 /// What IntelliJ IDEA tells apart by resolving names, in Kotlin (`KotlinHighlightingColors`), its Gradle scripts and
 /// Groovy: calls of extensions and of functions at the top level of a file, both `DEFAULT_STATIC_METHOD`; Groovy's static
 /// methods; properties at the top level of a file and extensions, both `DEFAULT_STATIC_FIELD`; what a `var` declares; the
-/// name of an argument; the braces of a lambda.
-fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::Value); 10] {
+/// name of an argument; the braces of a lambda; the background of a smart cast (`KOTLIN_SMART_CAST_VALUE`).
+fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::Value); 12] {
     let (function, argument) = match id {
         "dark" if !red_green => (0x57aaf7, 0x56c1d6),
         "light" if !red_green => (0x00627a, 0x4a86e8),
@@ -154,6 +154,12 @@ fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::V
         _ => (s.function, s.number),
     };
     let underlined = serde_json::json!({ "underline": true });
+    let cast = h(match id {
+        "light" => 0xdbffdb,
+        "solarized-light" => 0xe3edc4,
+        "solarized-dark" => 0x123f33,
+        _ => 0x223c23,
+    });
     [
         ("function.extension", italic(h(function))),
         ("function.package", italic(h(function))),
@@ -164,6 +170,8 @@ fn resolved(id: &str, s: &Syn, red_green: bool) -> [(&'static str, serde_json::V
         ("property.package.mutable", underlined.clone()),
         ("property.mutable", underlined.clone()),
         ("variable.mutable", underlined),
+        ("variable.smartCast", serde_json::json!({ "background_color": hex(cast) })),
+        ("property.smartCast", serde_json::json!({ "color": hex(h(s.property)), "background_color": hex(cast) })),
         ("argument.named", style(h(argument))),
         ("punctuation.lambda", serde_json::json!({ "font_weight": 700 })),
     ]
@@ -526,6 +534,12 @@ pub const LANGUAGE_ATTRIBUTES: &[(&str, &str, &[&str], &[&str])] = &[
     ("kotlin.suspendFunctionCall", "Functions › Suspend function call", KOTLIN, &["function.suspend"]),
     ("kotlin.packageProperty", "Properties and Variables › Package-level property", KOTLIN, &["property.package"]),
     ("kotlin.mutableVariable", "Properties and Variables › Var", KOTLIN, &["variable.mutable", "property.mutable"]),
+    (
+        "kotlin.smartCast",
+        "Properties and Variables › Smart-cast value",
+        KOTLIN,
+        &["variable.smartCast", "property.smartCast"],
+    ),
     ("kotlin.namedArgument", "Named argument", KOTLIN, &["argument.named"]),
     ("kotlin.label", "Label", KOTLIN, &["label"]),
     ("kotlin.lambdaBraces", "Lambda braces and arrow", KOTLIN, &["punctuation.lambda"]),

@@ -1,25 +1,23 @@
 //! Koin: from a place that asks for a dependency to its definitions, and from a definition to the places that ask for
-//! it. The Kotlin files of a project are read once; after a change only the changed ones are read again.
+//! it, over the Kotlin files of the project (`kotlin_files`).
 
 use crate::Host;
+pub(crate) use crate::ops::jvm::kotlin_files::files_changed;
+use crate::ops::jvm::kotlin_files::{File, files_of};
 use ide_command::command;
 use ide_core::{IdeResult, IpcPath, Pos};
 use ide_language::{
     KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinQualifier, KoinRequest, KoinScope, KoinUnit, KoinWanted,
-    KoinWired, Syntax, is_test_source, kotlin_top_level,
+    KoinWired, Syntax,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
-use std::time::SystemTime;
+use std::path::Path;
+use std::sync::Arc;
 
 mod missing;
 pub use missing::KoinProblem;
 
-/// A bigger file is generated.
-const MAX_FILE_BYTES: u64 = 1 << 20;
 /// Types that are known without an import.
 const BUILT_IN: &[&str] = &["Boolean", "Int", "Long", "Double", "Float", "String", "List", "Set", "Map"];
 /// What an annotated class is not found by.
@@ -43,108 +41,6 @@ pub struct KoinLink {
     /// The line defines; else it asks.
     pub defines: bool,
     pub places: Vec<KoinPlace>,
-}
-
-struct File {
-    path: PathBuf,
-    test: bool,
-    changed: Option<SystemTime>,
-    len: u64,
-    package: String,
-    /// What it declares at its top level.
-    names: Vec<String>,
-    /// It has definitions or requests, maybe.
-    koin: bool,
-    /// Read at once in a file with Koin, in another one when a type is looked up there.
-    unit: OnceLock<Option<KoinUnit>>,
-}
-
-type Files = Arc<Vec<Arc<File>>>;
-
-/// The files as they were last read, and whether they still are.
-type Cache = Mutex<HashMap<PathBuf, (Files, bool)>>;
-static CACHE: LazyLock<Cache> = LazyLock::new(Default::default);
-/// Bumped on every invalidation, so a scan that raced with a file change does not count as current.
-static EPOCH: AtomicUsize = AtomicUsize::new(0);
-
-/// Files that came, went or changed: the project is looked through again when a Kotlin file may be among them.
-pub(crate) fn files_changed<'a>(root: &Path, changed: impl IntoIterator<Item = &'a PathBuf>) {
-    // Without an extension it is a folder.
-    let matters = |path: &PathBuf| path.extension().is_none_or(|e| e == "kt");
-    if changed.into_iter().any(matters) {
-        EPOCH.fetch_add(1, Ordering::SeqCst);
-        if let Ok(mut cache) = CACHE.lock()
-            && let Some((_, current)) = cache.get_mut(root)
-        {
-            *current = false;
-        }
-    }
-}
-
-fn read(path: &Path) -> Option<String> {
-    Some(std::fs::read_to_string(path).ok()?.replace("\r\n", "\n"))
-}
-
-impl File {
-    fn of(syntax: &Syntax, path: &Path, root: &Path, text: &str) -> Self {
-        let (package, names) = kotlin_top_level(text);
-        let koin = text.contains("org.koin");
-        let unit = OnceLock::new();
-        if koin {
-            let _ = unit.set(syntax.koin_unit(text));
-        }
-        let test = is_test_source(path.strip_prefix(root).unwrap_or(path));
-        File { path: path.to_path_buf(), test, changed: None, len: 0, package, names, koin, unit }
-    }
-
-    fn unit(&self, syntax: &Syntax) -> Option<&KoinUnit> {
-        self.unit.get_or_init(|| read(&self.path).and_then(|text| syntax.koin_unit(&text))).as_ref()
-    }
-}
-
-/// The Kotlin files under `roots`, those of `known` that have not changed as they are there.
-fn scan(syntax: &Syntax, roots: &[(PathBuf, Vec<String>)], known: &[Arc<File>]) -> Vec<Arc<File>> {
-    let known: HashMap<&Path, &Arc<File>> = known.iter().map(|f| (f.path.as_path(), f)).collect();
-    let found = Mutex::new(Vec::new());
-    for (root, excludes) in roots {
-        ide_vfs::walk_files(root, excludes, |path| {
-            if path.extension().is_none_or(|e| e != "kt") {
-                return;
-            }
-            let Ok(meta) = std::fs::metadata(path) else { return };
-            if meta.len() > MAX_FILE_BYTES {
-                return;
-            }
-            let changed = meta.modified().ok();
-            let same = known.get(path).filter(|f| f.changed.is_some() && f.changed == changed && f.len == meta.len());
-            let file = match same {
-                Some(file) => (*file).clone(),
-                None => {
-                    let Some(text) = read(path) else { return };
-                    Arc::new(File { changed, len: meta.len(), ..File::of(syntax, path, root, &text) })
-                }
-            };
-            if let Ok(mut found) = found.lock() {
-                found.push(file);
-            }
-        });
-    }
-    let mut found = found.into_inner().unwrap_or_default();
-    // Those of tests last, where a module replaces definitions of the program.
-    found.sort_by(|a, b| (a.test, &a.path).cmp(&(b.test, &b.path)));
-    found.dedup_by(|a, b| a.path == b.path);
-    found
-}
-
-/// The files with those of `unsaved` as they are in the editor.
-fn as_open(syntax: &Syntax, files: &[Arc<File>], unsaved: Vec<(PathBuf, String)>) -> Vec<Arc<File>> {
-    let mut files = files.to_vec();
-    for (path, text) in unsaved {
-        if let Some(file) = files.iter_mut().find(|f| f.path == path) {
-            *file = Arc::new(File { test: file.test, ..File::of(syntax, &path, &path, &text) });
-        }
-    }
-    files
 }
 
 /// The files and where the names of their top levels are.
@@ -588,32 +484,11 @@ async fn in_project<T: Send + 'static>(
     if !text.contains("org.koin") {
         return Ok(Vec::new());
     }
-    let project = host.project(window)?;
-    let syntax = host.syntax();
-    host.blocking(move || {
-        let root = project.root.clone();
-        let known = CACHE.lock().ok().and_then(|c| c.get(&root).cloned());
-        let files = match known {
-            Some((files, true)) => files,
-            known => {
-                let epoch = EPOCH.load(Ordering::SeqCst);
-                let roots = std::iter::once(root.clone()).chain(project.content_roots());
-                let roots: Vec<_> = roots.map(|r| (r.clone(), project.search_excludes_in(&r))).collect();
-                let known = known.map(|(files, _)| files).unwrap_or_default();
-                let files: Files = Arc::new(scan(&syntax, &roots, &known));
-                if let Ok(mut cache) = CACHE.lock() {
-                    let current = EPOCH.load(Ordering::SeqCst) == epoch;
-                    cache.insert(root.clone(), (files.clone(), current));
-                }
-                files
-            }
-        };
-        let unsaved = project.documents.unsaved_texts(|p| p.extension().is_some_and(|e| e == "kt"));
-        let files = as_open(&syntax, &files, unsaved);
+    files_of(host, window, move |syntax, files, project| {
         let text = text.replace("\r\n", "\n");
-        let roots = std::iter::once(root).chain(project.content_roots());
+        let roots = std::iter::once(project.root.clone()).chain(project.content_roots());
         let root = roots.filter(|r| path.0.starts_with(r)).max_by_key(|r| r.components().count()).unwrap_or_default();
-        Ok(find(&syntax, &files, &root, &path.0, &text))
+        find(syntax, files, &root, &path.0, &text)
     })
     .await
 }

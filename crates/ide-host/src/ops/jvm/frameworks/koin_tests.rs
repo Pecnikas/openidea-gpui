@@ -1,4 +1,5 @@
 use super::*;
+use crate::ops::jvm::kotlin_files::{read, scan};
 
 const HEAD: &str = "import org.koin.core.annotation.*\nimport org.koin.core.component.*\nimport org.koin.core.qualifier.named\nimport org.koin.dsl.module\n\n";
 
