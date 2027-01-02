@@ -7,8 +7,8 @@
 //! Not reached: right clicks and drags (except the gutter right click, tested elsewhere), the other rows of a menu
 //! that closes with the first, keyboard-only paths inside popups, and a terminal that has the focus.
 //! Left out: the buttons of the window itself. Excluded by name: Quit and the folder picker (and three window-manager actions the test platform
-//! does not implement); there is no remote, so Push goes nowhere. No server is reached and no agent or `gh` of the
-//! person who runs this is started (`common::keep_to_this_machine`): the clicks include Install and Sign In.
+//! does not implement); there is no remote, so Push goes nowhere. No server is reached
+//! (`common::no_network`): the clicks include Install and Sign In.
 
 use crate::common;
 
@@ -112,7 +112,8 @@ fn focus_editor(rig: &mut Rig) -> bool {
 type State = fn(&mut TestAppContext) -> Option<Rig>;
 
 fn actions(cx: &mut TestAppContext, state: State) {
-    common::keep_to_this_machine();
+    common::nobody_signed_in();
+    common::no_network();
     let Some(mut rig) = state(cx) else { return };
     focus_workspace(&mut rig);
     let a = dispatch_all(&mut rig);
@@ -122,7 +123,8 @@ fn actions(cx: &mut TestAppContext, state: State) {
 }
 
 fn clicks(cx: &mut TestAppContext, state: State) {
-    common::keep_to_this_machine();
+    common::nobody_signed_in();
+    common::no_network();
     let Some(mut rig) = state(cx) else { return };
     let mut reopen = |rig: &mut Rig| {
         end_sessions(rig);
