@@ -62,11 +62,11 @@ pub fn dedent_svelte(text: &str, at: usize) -> Option<(std::ops::Range<usize>, S
 }
 
 /// The typing rules of a language definition's `[editing]` table. The editor keeps them by grammar name, so a
-/// language that borrows another one's grammar keeps the rules of that grammar.
+/// language that borrows another one's grammar has the rules of that grammar.
 pub fn install_editing(host: &ide_host::Host, language: &str, grammar: &str, cx: &mut gpui_kit::App) {
-    let Some(config) = host.languages.get(&ide_core::LanguageId::new(language)) else { return };
-    let borrowed = grammar != language && host.languages.get(&ide_core::LanguageId::new(grammar)).is_some();
-    if borrowed || config.editing == Default::default() {
+    let of = |id: &str| host.languages.get(&ide_core::LanguageId::new(id));
+    let Some(config) = of(grammar).or_else(|| of(language)) else { return };
+    if config.editing == Default::default() {
         return;
     }
     gpui_kit::component::input::set_language_config(grammar, editing_rules(&config), cx);
