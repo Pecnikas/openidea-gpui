@@ -853,9 +853,9 @@ async fn discover(
                         .collect(),
                 }),
                 Err(err) if err.acp_fallback != native::copilot::AcpFallback::None => {
-                    tracing::warn!(
-                        "Copilot headless catalog discovery failed ({}); falling back to `copilot --acp`",
-                        err.message
+                    ide_core::warn_with_output!(
+                        err.message,
+                        "Copilot headless catalog discovery failed; falling back to `copilot --acp`"
                     );
                     let acp_spec = native::copilot::acp_fallback_spec(&spec);
                     let fallback = acp::discover::run(shared, &acp_spec, model).await;

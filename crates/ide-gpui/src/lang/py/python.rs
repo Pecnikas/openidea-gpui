@@ -342,7 +342,7 @@ impl Interpreters {
                         this.status = Some(status);
                     }
                     Ok(_) => {}
-                    Err(e) => tracing::warn!("cannot refresh the Python interpreter: {}", e.message),
+                    Err(e) => ide_core::warn_with_output!(e.message, "cannot refresh the Python interpreter"),
                 }
                 this.refresh = None;
                 cx.notify();

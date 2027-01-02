@@ -107,10 +107,10 @@ impl Task {
                         && err.acp_fallback != native::copilot::AcpFallback::None
                         && !self.shared.shut_down_since(epoch) =>
                 {
-                    tracing::warn!(
-                        "agent task {}: Copilot headless session setup failed ({}); falling back to `copilot --acp`",
-                        self.id,
-                        err.message
+                    ide_core::warn_with_output!(
+                        err.message,
+                        "agent task {}: Copilot headless session setup failed; falling back to `copilot --acp`",
+                        self.id
                     );
                     let acp_spec = native::copilot::acp_fallback_spec(&raw_spec);
                     let fallback =
@@ -395,7 +395,7 @@ impl Task {
                         if self.shared.shut_down_since(epoch) {
                             return Err(SessionOpenError::no_fallback("The agent manager shut down."));
                         }
-                        tracing::info!("agent task {}: session/load failed: {e}", self.id);
+                        ide_core::warn_with_output!(e, "agent task {}: session/load failed", self.id);
                         if let Some(message) = self.sign_in_error(&e, Some(&sign_in_message)) {
                             return Err(SessionOpenError::no_fallback(message));
                         }

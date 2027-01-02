@@ -447,8 +447,9 @@ impl Task {
             && is_headless_protocol_error(code)
             && !acp::auth_required(code, message)
         {
-            tracing::warn!(
-                "agent task {}: Copilot headless prompt failed ({message}); falling back to `copilot --acp`",
+            ide_core::warn_with_output!(
+                message,
+                "agent task {}: Copilot headless prompt failed; falling back to `copilot --acp`",
                 self.id
             );
             let raw_spec = self.shared.spec(&live.provider);

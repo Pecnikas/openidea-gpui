@@ -6,9 +6,32 @@ use std::ops::Range;
 /// code, prompts, passwords. The app's log file leaves them out unless `RUST_LOG` asks for them.
 pub const PROGRAM_OUTPUT: &str = "program_output";
 
+/// Warns that something failed, and says with the target [`PROGRAM_OUTPUT`] what the other program said about it: the
+/// log file has the first and not the second. `warn_with_output!(what it said, "git status of {}", root.display())`
+#[macro_export]
+macro_rules! warn_with_output {
+    ($said:expr, $($what:tt)+) => {{
+        tracing::warn!($($what)+);
+        tracing::warn!(target: $crate::redact::PROGRAM_OUTPUT, "{}: {}", format_args!($($what)+), $said);
+    }};
+}
+
 /// Names whose value in `name=value` is secret, in lower case; a part of a longer name counts.
-const SECRET_NAMES: [&str; 8] =
-    ["password", "passwd", "passphrase", "secret", "token", "api_key", "apikey", "signature"];
+const SECRET_NAMES: [&str; 13] = [
+    "password",
+    "passwd",
+    "passphrase",
+    "_pass",
+    "secret",
+    "token",
+    "api_key",
+    "apikey",
+    "private_key",
+    "privatekey",
+    "access_key",
+    "accesskey",
+    "signature",
+];
 
 /// What stands before the value of the file in serde's errors: `invalid type: string "…", expected …`.
 const QUOTING_ERRORS: [&str; 2] = ["invalid type: string \"", "invalid value: string \""];
@@ -214,6 +237,8 @@ mod tests {
             ("GET /x?access_token=hunter2&page=2", "GET /x?access_token=<REDACTED>&page=2"),
             ("API-KEY = \"hunter 2\", next", "API-KEY =<REDACTED>, next"),
             ("token='hunter2", "token=<REDACTED>"),
+            ("+ export DB_PASS=hunter2", "+ export DB_PASS=<REDACTED>"),
+            ("AWS_SECRET_ACCESS_KEY=hunter2 privateKey=x", "AWS_SECRET_ACCESS_KEY=<REDACTED> privateKey=<REDACTED>"),
             ("token=", "token="),
             ("total_ms=12 path=/a/b", "total_ms=12 path=/a/b"),
             ("пароль password=ёж", "пароль password=<REDACTED>"),
