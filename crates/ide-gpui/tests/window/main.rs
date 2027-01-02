@@ -36,4 +36,5 @@ mod ui;
 mod windowing;
 mod windows;
 mod windows_console;
+mod whatsnew;
 mod workbench;
