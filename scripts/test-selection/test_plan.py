@@ -142,6 +142,14 @@ class PlanTest(unittest.TestCase):
         self.assertFalse(plan.has("middle", "lib", "a_test"))
         self.assertTrue(self.plan("unknown").has("low", "lib", "a_test"))
 
+    def test_outside_names_only_single_targets(self):
+        rules = {**RULES, "input": [*RULES["input"], {"paths": ["docs/page.md"], "tests": ["low:lists"]}, {"paths": ["docs/all.md"], "tests": ["low"]}]}
+        for path, tests in (
+            ("docs/page.md", ["low:lists"]), ("samples/a", ["top:smoke"]), ("docs/other.md", []), ("README.md", []),
+            ("docs/all.md", None), ("languages/go.toml", None), ("settings.toml", None), ("new.txt", None), ("crates/low/a.md", None),
+        ):
+            self.assertEqual(planner.outside(path, rules), tests, path)
+
     def test_jobs(self):
         self.assertEqual(self.plan("crates/tool/src/lib.rs").jobs(RULES), ["rest"])
         self.assertEqual(self.plan("crates/low/src/lib.rs").jobs(RULES), ["app", "rest", "top"])
