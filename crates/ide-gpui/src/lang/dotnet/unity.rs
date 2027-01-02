@@ -1,5 +1,5 @@
-//! The running Unity Editor of a Unity project, beside the run widget: Play, Pause, Step and the connection, whose menu
-//! refreshes the assets and adds the OpenIDEA package the Editor answers through.
+//! The running Unity Editor of a Unity project, beside the run widget: the connection with its menu, and Play, Pause and
+//! Step with the OpenIDEA package the Editor answers them through ([`PACKAGE_CONTROLS`]).
 
 use crate::app::locale::{message, text};
 use crate::backend::Backend;
@@ -24,6 +24,13 @@ actions!(
     [RunUnityEditModeTests, RunUnityPlayModeTests, FilterUnityTests, ClearUnityTestFilter, ShowUnityConsole]
 );
 
+/// Whether the window has what needs the OpenIDEA package for Unity: Play, Pause, Step, Refresh Unity Assets and the
+/// package itself. The package listens only while the app is Unity's external script editor, and takes an app for it
+/// whose program is called `openidea`, which this one's is not. Recompile, tests and Console use `com.unity.pipeline`.
+pub const PACKAGE_CONTROLS: bool = false;
+
+const RESTRICTED: &str = "Unity controls are disabled in Restricted Mode.";
+
 const REFRESH: usize = 0;
 const ATTACH: usize = 1;
 const PACKAGE: usize = 2;
@@ -42,6 +49,8 @@ pub struct UnityBar {
     workspace: WeakEntity<Workspace>,
     /// The Unity project and whether it is trusted; `None` shows nothing.
     project: Option<(PathBuf, bool)>,
+    /// [`PACKAGE_CONTROLS`], but for the tests of the controls.
+    controls: bool,
     package: UnityPackage,
     state: UnityEditorState,
     /// The Editor's com.unity.pipeline service, which recompiles scripts and says what the Editor does.
@@ -55,7 +64,7 @@ pub struct UnityBar {
 /// Why the controls are off, or `None` while they work.
 fn off(state: UnityEditorState, trusted: bool) -> Option<&'static str> {
     if !trusted {
-        return Some("Unity controls are disabled in Restricted Mode.");
+        return Some(RESTRICTED);
     }
     match state {
         UnityEditorState::Connected { .. } => None,
@@ -93,6 +102,7 @@ impl UnityBar {
             backend,
             workspace,
             project: None,
+            controls: PACKAGE_CONTROLS,
             package,
             state,
             pipeline: UnityPipelineState::NotConnected,
@@ -100,6 +110,14 @@ impl UnityBar {
             test_filter: String::new(),
             menu: None,
         }
+    }
+
+    /// Shows the controls that [`PACKAGE_CONTROLS`] hides.
+    #[doc(hidden)]
+    pub fn show_controls(&mut self, cx: &mut Context<Self>) {
+        self.controls = true;
+        self.follow(cx);
+        cx.notify();
     }
 
     /// Follows the Unity Editor of `project` (its folder, trust and package); `None` for any other project.
@@ -124,19 +142,21 @@ impl UnityBar {
 
     fn follow(&mut self, cx: &mut Context<Self>) {
         let Some((root, true)) = self.project.clone() else { return };
-        let task =
-            self.backend.call_trusted(cx, |host, w| async move { ops::unity::unity_editor_state(&host, &w).await });
-        cx.spawn(async move |this, cx| {
-            let Ok(state) = task.await else { return };
-            this.update(cx, |this, cx| {
-                // An event that came meanwhile is newer.
-                if this.state == UnityEditorState::NotRunning && this.project == Some((root, true)) {
-                    this.set_state(state, cx);
-                }
+        if self.controls {
+            let task =
+                self.backend.call_trusted(cx, |host, w| async move { ops::unity::unity_editor_state(&host, &w).await });
+            cx.spawn(async move |this, cx| {
+                let Ok(state) = task.await else { return };
+                this.update(cx, |this, cx| {
+                    // An event that came meanwhile is newer.
+                    if this.state == UnityEditorState::NotRunning && this.project == Some((root, true)) {
+                        this.set_state(state, cx);
+                    }
+                })
+                .ok();
             })
-            .ok();
-        })
-        .detach();
+            .detach();
+        }
         let (task, of) = (
             self.backend.call_trusted(cx, |host, w| async move { ops::unity::unity_pipeline_state(&host, &w).await }),
             self.project.clone(),
@@ -290,7 +310,7 @@ impl UnityBar {
 
     /// Whether the project can get the package or a newer one; an unreadable manifest says what is wrong when asked.
     pub fn can_add_package(&self) -> bool {
-        self.trusted() && self.package != UnityPackage::Installed
+        self.controls && self.trusted() && self.package != UnityPackage::Installed
     }
 
     fn play_off(&self) -> Option<&'static str> {
@@ -420,7 +440,8 @@ impl Render for UnityBar {
         let status = if connected { "Connected to Unity Editor" } else { "Not Connected to Unity Editor" };
         let icon = if connected { "unity-connected" } else { "unity-disconnected" };
         let title = match lines.as_slice() {
-            [] => tip(status, self.off()),
+            [] if self.controls => tip(status, self.off()),
+            [] => tip(status, (!self.trusted()).then_some(RESTRICTED)),
             lines => {
                 let lines: Vec<_> = lines.iter().map(|l| text(l)).collect();
                 format!("{}: {}", text(status), lines.join(" \u{b7} "))
@@ -431,7 +452,7 @@ impl Render for UnityBar {
             ("unity-pause", "pause", "Pause or Resume in Unity", pause, self.paused()),
             ("unity-step", "unity-step", "Step One Frame in Unity", step, false),
         ];
-        let buttons = rows.map(|(id, icon, label, off, pressed)| {
+        let buttons = rows.into_iter().filter(|_| self.controls).map(|(id, icon, label, off, pressed)| {
             self.button(id, icon, tip(label, off), off.is_none(), pressed, cx).on_click(cx.listener(
                 move |this, _, _, cx| {
                     let action: &dyn Action = match id {
@@ -443,6 +464,7 @@ impl Render for UnityBar {
                 },
             ))
         });
+        let buttons: Vec<_> = buttons.collect();
         let connection = self.button("unity-connection", icon, title, true, self.menu.is_some(), cx).on_click(
             cx.listener(|this, e: &ClickEvent, _, cx| {
                 this.menu = Some(e.position() + point(px(0.), px(12.)));
@@ -454,9 +476,11 @@ impl Render for UnityBar {
             if !rows.is_empty() {
                 rows.push(Row::Sep);
             }
+            rows.push(Row::item(RECOMPILE, "Recompile Scripts").when(self.can_recompile()));
+            if self.controls {
+                rows.push(Row::item(REFRESH, "Refresh Unity Assets").when(self.connected()));
+            }
             rows.extend([
-                Row::item(RECOMPILE, "Recompile Scripts").when(self.can_recompile()),
-                Row::item(REFRESH, "Refresh Unity Assets").when(self.connected()),
                 Row::Sep,
                 Row::item(EDIT_TESTS, "Run Unity EditMode Tests").when(self.can_test()),
                 Row::item(PLAY_TESTS, "Run Unity PlayMode Tests").when(self.can_test()),
@@ -465,11 +489,15 @@ impl Render for UnityBar {
                 Row::item(CONSOLE, "Unity Console").when(self.trusted()),
                 Row::Sep,
                 Row::item(ATTACH, "Attach to Process\u{2026}").when(self.trusted()),
-                Row::item(PACKAGE, "Add or Update OpenIDEA Package").when(self.can_add_package()),
                 Row::item(MODEL, "Show Unity Project Model"),
-                Row::Sep,
-                Row::item(SETTINGS, "Unity Settings\u{2026}"),
             ]);
+            if self.controls {
+                rows.extend([
+                    Row::item(PACKAGE, "Add or Update OpenIDEA Package").when(self.can_add_package()),
+                    Row::Sep,
+                    Row::item(SETTINGS, "Unity Settings\u{2026}"),
+                ]);
+            }
             let (pick, close) = (cx.entity(), cx.entity());
             ctxpop::menu(
                 "unity-menu",
