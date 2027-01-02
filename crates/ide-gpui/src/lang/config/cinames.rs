@@ -60,7 +60,8 @@ fn diagnostic(text: &str, problem: &Problem) -> Diagnostic {
 
 /// Checks the file again once the text has rested (`now`: at once).
 pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
-    if !applies(&view.path) {
+    // The check reads the files the pipeline names from this machine's disk, which has others at their paths.
+    if !applies(&view.path) || view.backend.is_remote() {
         return;
     }
     view.ci_names = Some(cx.spawn(async move |this, cx| {
@@ -92,10 +93,7 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
     }
     let read = |path: &Path| path != view.path && (applies(path) || path.ends_with("Dockerfile"));
     let stale = match event {
-        BackendEvent::Edited { doc, .. } => {
-            let project = view.backend.host.project(&view.backend.window).ok();
-            project.and_then(|p| p.documents.identity(*doc).ok()).is_some_and(|(path, _)| read(&path))
-        }
+        BackendEvent::Edited { doc, .. } => view.backend.doc_path(*doc).is_some_and(|path| read(&path)),
         // A folder that went takes its files along without naming them.
         BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
             modified.iter().any(|p| read(p))
@@ -126,6 +124,9 @@ impl CodeActionProvider for Fixes {
         _: &mut Window,
         cx: &mut App,
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
+        if self.backend.is_remote() {
+            return Task::ready(Ok(Vec::new()));
+        }
         let text = state.read(cx).text().to_string();
         let all = PRODUCERS.into_iter().chain([crate::lang::config::workflowneeds::UNDEFINED]);
         let on: Vec<&str> = all.filter(|p| crate::code::analysis::inspections::is_on_in(&self.backend, p)).collect();

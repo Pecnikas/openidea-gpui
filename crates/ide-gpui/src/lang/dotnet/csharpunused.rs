@@ -144,10 +144,7 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
     if !applies(&view.path) {
         return;
     }
-    let path_of = |doc: &ide_core::DocId| {
-        let project = view.backend.host.project(&view.backend.window).ok()?;
-        project.documents.identity(*doc).ok().map(|(path, _)| path.to_path_buf())
-    };
+    let path_of = |doc: &ide_core::DocId| view.backend.doc_path(*doc);
     let changed = match event {
         BackendEvent::Edited { doc, .. } | BackendEvent::Reloaded { doc, .. } => path_of(doc).map(|p| vec![p]),
         BackendEvent::Ide(IdeEvent::DocPatched { doc, .. }) => path_of(doc).map(|p| vec![p]),
