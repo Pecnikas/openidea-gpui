@@ -9,7 +9,6 @@ license.workspace = true
 ide-core.workspace = true
 ide-language.workspace = true
 serde.workspace = true
-specta.workspace = true
 tree-sitter.workspace = true
 tracing.workspace = true
 memchr = "2"

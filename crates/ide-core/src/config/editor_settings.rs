@@ -3,11 +3,10 @@
 //! top-level `EditorSettings` lives in `settings.rs` and embeds these.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
 /// Editor › General (mouse, scrolling, soft wraps, virtual space, saving).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EditorGeneralSettings {
     /// Change font size with ⌘ + mouse wheel.
@@ -69,7 +68,7 @@ impl Default for EditorGeneralSettings {
 }
 
 /// Editor › General › Appearance.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EditorAppearanceSettings {
     pub caret_blinking: bool,
@@ -139,7 +138,7 @@ impl Default for EditorAppearanceSettings {
 }
 
 /// Editor › General › Breadcrumbs.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BreadcrumbsSettings {
     pub show: bool,
@@ -156,7 +155,7 @@ impl Default for BreadcrumbsSettings {
 }
 
 /// Editor › General › Code Completion.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CompletionSettings {
     pub match_case: bool,
@@ -197,7 +196,7 @@ impl Default for CompletionSettings {
 }
 
 /// Editor › General › Auto Import (LSP code actions).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AutoImportSettings {
     pub add_unambiguous: bool,
@@ -210,7 +209,7 @@ pub struct AutoImportSettings {
 }
 
 /// `from <module> import <name>` or `import <module>.<name>`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PreferredImportStyle {
     #[default]
@@ -218,7 +217,7 @@ pub enum PreferredImportStyle {
     Import,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ImportsOnPaste {
     #[default]
@@ -228,7 +227,7 @@ pub enum ImportsOnPaste {
 }
 
 /// Editor › General › Code Folding.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FoldingSettings {
     pub show_outline: bool,
@@ -257,7 +256,7 @@ impl Default for FoldingSettings {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FoldingOutlineVisibility {
     #[default]
@@ -266,7 +265,7 @@ pub enum FoldingOutlineVisibility {
 }
 
 /// Editor › General › Editor Tabs.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EditorTabsSettings {
     /// `top` | `bottom` | `none`.
@@ -319,7 +318,7 @@ impl Default for EditorTabsSettings {
 }
 
 /// Editor › General › Smart Keys.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SmartKeysSettings {
     /// End on blank line moves caret to indent position.
@@ -373,7 +372,7 @@ pub struct SmartKeysSettings {
 }
 
 /// Editor › General › Smart Keys › Cycle Identifier Case: the styles the action goes through.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CycleCaseSettings {
     /// `snake_case`
@@ -429,7 +428,7 @@ impl Default for SmartKeysSettings {
 }
 
 /// Editor › Code Editing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CodeEditingSettings {
     /// Highlight usages of element at caret.
@@ -464,7 +463,7 @@ impl Default for CodeEditingSettings {
 }
 
 /// Editor › Inlay Hints.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InlayHintsSettings {
     pub types: bool,
@@ -493,7 +492,7 @@ pub struct InlayHintsSettings {
 }
 
 /// Editor › Inlay Hints › Code Vision position (IDEA's "Default position for metrics").
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CodeVisionPosition {
     /// A row of its own above the declaration.
@@ -525,7 +524,7 @@ impl Default for InlayHintsSettings {
 
 /// Editor › General › Inline Completion: ghost text from language servers that
 /// support `textDocument/inlineCompletion` (LSP 3.18).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct InlineCompletionSettings {
     pub enabled: bool,
@@ -542,7 +541,7 @@ impl Default for InlineCompletionSettings {
 }
 
 /// Editor › Color Scheme override of one text attribute.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TextAttributesOverride {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -564,7 +563,7 @@ pub struct TextAttributesOverride {
 }
 
 /// Editor › Code Style › <Language> › Tabs and Indents (unset fields inherit).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LanguageCodeStyle {
     /// Java formatter: `default` | `intellij` | `custom` (other languages ignore it).
@@ -660,7 +659,7 @@ pub struct LanguageCodeStyle {
 }
 
 /// Editor › Code Style (General tab + per-language overrides).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CodeStyleSettings {
     /// Line separator for new files: `system` | `lf` | `crlf` | `cr`.
@@ -701,7 +700,7 @@ impl Default for CodeStyleSettings {
 }
 
 /// Editor › File Encodings.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct EncodingSettings {
     /// Fallback for files outside the project that are not valid UTF-8 (WHATWG label).
@@ -717,7 +716,6 @@ pub struct EncodingSettings {
     /// Encoding (WHATWG label) of a file or of the files in a folder, by its path
     /// relative to the project with `/` separators. The status bar's choice is kept here.
     #[serde(deserialize_with = "labels")]
-    #[specta(type = BTreeMap<String, String>)]
     pub mappings: BTreeMap<String, String>,
 }
 

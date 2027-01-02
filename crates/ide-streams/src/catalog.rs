@@ -1,9 +1,8 @@
 use crate::StepKind;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// What a method name means when it appears in a stream chain.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum OpRole {
     /// Intermediate operation whose elements are recorded.
@@ -44,7 +43,7 @@ pub fn step_kind(op: &str) -> Option<StepKind> {
 
 /// The class declaring a stream-producing method, which decides what the
 /// debugger must watch to catch the stream when it is created.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SourceFamily {
     /// Factories in `java.util.stream`, already covered by the stream filter.
