@@ -1,4 +1,4 @@
-//! The find and replace bar of the editor (`core/view/FindBar.tsx`, `cm/find.ts`): query with case, word and regex
+//! The find and replace bar of the editor: query with case, word and regex
 //! toggles, counter, previous / next, replace, replace all, exclude and preserve case. The matches come from
 //! `ide_search`, the matcher of Find in Files, over the whole text; they are painted and marked in the overview ruler.
 //! The last search outlives the bar: cmd-G works without it and a new bar starts from it.
