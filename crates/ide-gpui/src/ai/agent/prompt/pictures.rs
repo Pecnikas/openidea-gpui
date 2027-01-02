@@ -4,6 +4,7 @@ use crate::ai::agent::AgentPanel;
 use base64::Engine as _;
 use gpui_kit::*;
 use ide_agent::AgentImage;
+use ide_host::ops;
 use image::codecs::jpeg::JpegEncoder;
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageFormat, ImageReader, RgbImage};
@@ -99,22 +100,57 @@ fn attachment(mime: &str, bytes: &[u8], name: Option<String>) -> AgentImage {
 }
 
 impl AgentPanel {
-    /// Attaches files to the next message: pictures as pictures, anything else as a reference.
+    /// Attaches files of the project's machine to the next message: pictures as pictures, anything else as a reference.
     pub fn attach_paths(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
         for path in paths {
             match type_of(&path) {
-                Some(mime) => match std::fs::read(&path) {
-                    Ok(bytes) => {
-                        let name = path.file_name().map(|n| n.to_string_lossy().into_owned());
-                        self.attach_picture(mime.into(), bytes, name, cx);
-                    }
-                    Err(e) => self.error = Some(format!("Could not read {}: {e}", path.display())),
-                },
+                Some(mime) if self.backend.is_remote() => self.attach_picture_there(mime, path, cx),
+                Some(mime) => self.attach_picture_here(mime, &path, cx),
                 None if !self.files.contains(&path) => self.files.push(path),
                 None => {}
             }
         }
         cx.notify();
+    }
+
+    /// [`attach_paths`](Self::attach_paths) for files of this computer, dropped or pasted from other applications. The
+    /// agent of a project on another machine can't follow a reference to one; a picture goes along with the message.
+    pub fn attach_files_here(&mut self, paths: Vec<PathBuf>, cx: &mut Context<Self>) {
+        if !self.backend.is_remote() {
+            return self.attach_paths(paths, cx);
+        }
+        for path in paths {
+            match type_of(&path) {
+                Some(mime) => self.attach_picture_here(mime, &path, cx),
+                None => self.refuse_files_here(cx),
+            }
+        }
+    }
+
+    /// Says why a project on another machine takes no reference to a file of this one.
+    pub(super) fn refuse_files_here(&mut self, cx: &mut Context<Self>) {
+        let why = "The agent runs on the project's machine and cannot read files of this computer.";
+        self.error = Some(crate::app::locale::text(why).to_string());
+        cx.notify();
+    }
+
+    fn attach_picture_here(&mut self, mime: &str, path: &Path, cx: &mut Context<Self>) {
+        match std::fs::read(path) {
+            Ok(bytes) => self.attach_picture(mime.into(), bytes, name_of(path), cx),
+            Err(e) => self.error = Some(unreadable(path, &e)),
+        }
+        cx.notify();
+    }
+
+    fn attach_picture_there(&mut self, mime: &str, path: PathBuf, cx: &mut Context<Self>) {
+        let (read, name) = (path.clone(), name_of(&path));
+        let image = self.backend.call(cx, move |host, _| async move { ops::bytes::fs_read_image(&host, read).await });
+        let bytes = async move {
+            let url = image.await.map_err(|e| unreadable(&path, &e.message))?;
+            let picture = crate::vcs::difftab::decode_data_url(&url);
+            picture.map(|(_, bytes)| bytes).ok_or_else(|| unreadable(&path, &"not a picture"))
+        };
+        self.prepare_picture(mime.into(), bytes, name, cx);
     }
 
     /// Attaches a picture, converted in the background when agents can't take it as it is.
@@ -130,20 +166,39 @@ impl AgentPanel {
             self.images.push(attachment(&mime, &bytes, name));
             return;
         }
+        self.prepare_picture(mime, std::future::ready(Ok(bytes)), name, cx);
+    }
+
+    /// Attaches the picture once `bytes` are there, to the message it was meant for. An error of `bytes` is shown.
+    fn prepare_picture(
+        &mut self,
+        mime: String,
+        bytes: impl Future<Output = Result<Vec<u8>, String>> + 'static,
+        name: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
         self.preparing += 1;
         let task = self.selected.clone();
-        let work = cx.background_spawn(async move {
-            let done = converted(&bytes).map(|(mime, bytes)| attachment(mime, &bytes, name.clone()));
-            (done, name)
-        });
         cx.spawn(async move |this, cx| {
-            let (done, name) = work.await;
+            let done = match bytes.await {
+                Ok(bytes) => {
+                    let name = name.clone();
+                    let work = cx.background_spawn(async move {
+                        match fits(&mime, &bytes) {
+                            true => Some(attachment(&mime, &bytes, name)),
+                            false => converted(&bytes).map(|(mime, bytes)| attachment(mime, &bytes, name)),
+                        }
+                    });
+                    Ok(work.await)
+                }
+                Err(why) => Err(why),
+            };
             this.update(cx, |this, cx| {
                 this.preparing -= 1;
                 match done {
-                    Some(image) if this.selected == task => this.images.push(image),
-                    Some(image) => this.composers.entry(task).or_default().images.push(image),
-                    None => {
+                    Ok(Some(image)) if this.selected == task => this.images.push(image),
+                    Ok(Some(image)) => this.composers.entry(task).or_default().images.push(image),
+                    Ok(None) => {
                         let name = name.unwrap_or_else(|| "image".into());
                         this.error = Some(
                             crate::app::locale::message(
@@ -154,6 +209,7 @@ impl AgentPanel {
                             .to_string(),
                         );
                     }
+                    Err(why) => this.error = Some(why),
                 }
                 cx.notify();
             })
@@ -161,6 +217,14 @@ impl AgentPanel {
         })
         .detach();
     }
+}
+
+fn name_of(path: &Path) -> Option<String> {
+    path.file_name().map(|n| n.to_string_lossy().into_owned())
+}
+
+fn unreadable(path: &Path, why: &dyn std::fmt::Display) -> String {
+    format!("Could not read {}: {why}", path.display())
 }
 
 #[cfg(test)]

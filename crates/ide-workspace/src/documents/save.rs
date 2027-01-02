@@ -137,8 +137,9 @@ impl Documents {
     }
 
     /// Writes `text` to `target` the way saving `doc` would (line ending, encoding, properties escapes) and
-    /// leaves the document as it is. Refuses a target that is open as another document.
-    pub fn save_copy(&self, doc: DocId, target: &Path, text: &str) -> IdeResult<()> {
+    /// leaves the document as it is. Refuses a target that is open as another document, and without `replace` one that
+    /// exists by the time it is written.
+    pub fn save_copy(&self, doc: DocId, target: &Path, text: &str, replace: bool) -> IdeResult<()> {
         let _operation = self.operations.lock();
         if is_untitled(target) {
             return Err(IdeError::invalid("cannot save over an untitled buffer"));
@@ -148,12 +149,15 @@ impl Documents {
             return Err(IdeError::invalid(format!("{} is already open", target.display())));
         }
         self.with_doc(doc, |st| {
-            if let Some(parent) = target.parent() {
-                std::fs::create_dir_all(parent)?;
-            }
             // From the document: the copy keeps the line breaks a save writes for the lines `text` shares with it.
             let mut copy = st.doc.clone();
             copy.replace_all(text);
+            if !replace {
+                return ide_vfs::create_file_bytes(&target, &st.bytes_for_save(&copy)?);
+            }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+            }
             Self::save_buffer(st, &target, &copy.text_for_save()).map(drop)
         })
     }

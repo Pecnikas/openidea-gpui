@@ -212,6 +212,28 @@ async fn imports_copilot_sessions_and_loads_their_history() {
     mgr.shutdown();
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn an_import_loads_its_history_only_while_the_project_is_trusted() {
+    let tmp = tempfile::tempdir().unwrap();
+    let agent = Arc::new(FakeAgent::default());
+    let mgr = manager(tmp.path(), agent.clone());
+    let _down = ShutDown(&mgr);
+    plant_copilot_session(tmp.path(), NATIVE_SOURCE);
+    let task = mgr.import_session("copilot", NATIVE_SOURCE).unwrap();
+
+    mgr.set_dispatch_trust_hook(Arc::new(|_, _| Err("trust revoked".into())));
+    // Both ways to read a conversation: the one that starts the load and the one that waits for it.
+    assert!(mgr.entries(&task.id, None).unwrap().is_empty());
+    let refused = mgr.load_history(&task.id).await.unwrap_err();
+    assert!(refused.message.contains("Restricted Mode"), "{}", refused.message);
+    assert!(agent.calls.lock().is_empty(), "{:?}", agent.calls.lock());
+
+    mgr.set_dispatch_trust_hook(Arc::new(|_, _| Ok(())));
+    tokio::time::sleep(HISTORY_RETRY_AFTER).await;
+    mgr.load_history(&task.id).await.unwrap();
+    assert!(!mgr.entries(&task.id, None).unwrap().is_empty());
+}
+
 pub(super) fn session_calls(agent: &FakeAgent) -> Vec<String> {
     agent.calls.lock().iter().filter(|c| c.starts_with("session/")).cloned().collect()
 }
