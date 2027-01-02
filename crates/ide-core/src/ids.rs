@@ -26,8 +26,9 @@ macro_rules! id_type {
     )*};
 }
 
-/// Where the ids of requests start. They cross machines, and a server remembers a cancel for a request that it does not
-/// know yet: with the same small numbers in every process, it would fall on a request of an IDE that started again.
+/// Where the ids of requests and background tasks start. They cross machines: with the same small numbers in every
+/// process, a cancel would fall on another one's, and a window could not tell its own tasks from those of the
+/// project's machine. A server also remembers a cancel for a request that it does not know yet.
 fn random_first() -> u32 {
     // Half of the numbers stay ahead: a later request has a higher id.
     (RandomState::new().hash_one(std::process::id()) as u32 >> 1).max(1)
@@ -47,7 +48,7 @@ id_type!(
     /// A running language server instance.
     ServerId = 1,
     /// A long-running background task shown in the status bar.
-    TaskId = 1,
+    TaskId = random_first(),
 );
 
 /// Language identifier, e.g. `rust`, `typescript`, `kotlin`. Matches LSP `languageId`.
