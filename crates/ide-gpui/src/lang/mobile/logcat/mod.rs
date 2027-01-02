@@ -10,6 +10,7 @@ pub mod completion;
 pub mod query;
 
 use crate::backend::Backend;
+use crate::lang::mobile::android::devices::{BOOT, POLL};
 use crate::ui::icons;
 use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
@@ -38,13 +39,10 @@ const HISTORY_KEY: &str = "logcatFilters";
 const WRAP_KEY: &str = "logcatSoftWrap";
 /// How often the device's process table is read again while a `package:` filter is on: a restarted app gets a new pid.
 const PROCESSES_EVERY: Duration = Duration::from_secs(2);
-/// How often `adb devices` is asked while an emulator starts, and how long it may take to come online.
 /// Polls of `adb devices` that must all miss the watched device before it is deselected.
 const GONE_POLLS: u8 = 3;
 /// How often the devices are listed while the watched one's log is stopped.
 const RETURN_POLL: Duration = Duration::from_secs(2);
-const BOOT_POLL: Duration = Duration::from_secs(2);
-const BOOT_WAIT: Duration = Duration::from_secs(300);
 /// Picker row ids of the AVDs start here, after the devices and simulators.
 const AVD_ROW: usize = 1 << 20;
 /// How long quitting waits for `adb logcat` to be killed: the app's own exit would leave it running.
@@ -831,7 +829,7 @@ impl LogcatPanel {
                 .ok();
                 return;
             }
-            let end = Instant::now() + BOOT_WAIT;
+            let end = Instant::now() + BOOT;
             loop {
                 // Another emulator can come online meanwhile: the one that runs this AVD is the one it says.
                 let (before, wanted) = (before.clone(), avd.clone());
@@ -869,7 +867,7 @@ impl LogcatPanel {
                 if !matches!(done, Ok(false)) {
                     break;
                 }
-                cx.background_executor().timer(BOOT_POLL).await;
+                cx.background_executor().timer(POLL).await;
             }
         }));
     }
