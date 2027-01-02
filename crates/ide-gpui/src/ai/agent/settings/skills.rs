@@ -104,6 +104,11 @@ fn source_key(source: AgentSkillSource) -> String {
     format!("{source:?}").to_lowercase()
 }
 
+/// Whether the page has `tab`: the skills of the IDE's own plugins have one while there are plugins.
+fn offered(tab: SourceTab) -> bool {
+    tab != SourceTab::Plugins || ide_host::plugins::enabled()
+}
+
 /// Whether `tab` lists skills of `source`.
 pub fn in_tab(source: AgentSkillSource, tab: SourceTab) -> bool {
     use AgentSkillSource as S;
@@ -473,7 +478,8 @@ impl AgentPanel {
             Some(Ok(skills)) => skills,
             _ => &[],
         };
-        let tabs = div().flex().flex_row().flex_wrap().gap_1().children(TABS.iter().map(|&(tab, label, key)| {
+        let offered = TABS.iter().filter(|t| offered(t.0));
+        let tabs = div().flex().flex_row().flex_wrap().gap_1().children(offered.map(|&(tab, label, key)| {
             let count = all.iter().filter(|s| in_tab(s.skill.source, tab)).count();
             let selector = format!("agent-skills-tab-{key}");
             Button::new(SharedString::from(selector.clone()))

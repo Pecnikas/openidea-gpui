@@ -4,7 +4,8 @@
 
 use crate::common;
 
-use common::{Rig, rig_with};
+use common::Rig;
+use common::with_plugins::rig_with;
 use gpui_kit::{Entity, Modifiers, TestAppContext, VisualTestContext};
 use ide_gpui::navigate::everywhere::{Everywhere, Sec, Tab};
 use ide_gpui::plugins::{self, PluginsPage};
