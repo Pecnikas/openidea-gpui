@@ -298,7 +298,7 @@ impl<'t> Program<'t> {
             *first = owner;
         }
         let absolute = self.absolute(krate, &module, &names, true)?;
-        if let Some(found) = self.reach(items, absolute.clone(), 0) {
+        if let Some(found) = self.reach(items, absolute.clone()) {
             return Some(found);
         }
         // Behind a `pub use` in a file that was not read: the only one of its name, when the path leads into the project.
@@ -335,29 +335,33 @@ impl<'t> Program<'t> {
         within(module, names)
     }
 
-    /// Follows the `pub use` on the way to an item.
-    fn reach<T>(&self, items: &HashMap<ItemPath, T>, path: ItemPath, hops: usize) -> Option<ItemPath> {
-        if items.contains_key(&path) {
-            return Some(path);
-        }
-        if hops == MAX_HOPS {
-            return None;
-        }
-        let (krate, names) = path;
-        for depth in (0..names.len()).rev() {
-            let (module, rest) = names.split_at(depth);
-            for each in self.uses.get(&(krate, module.to_vec())).into_iter().flatten() {
-                let rest = if each.alias == "*" { rest } else { &rest[1..] };
-                if each.alias != "*" && each.alias != names[depth] {
-                    continue;
-                }
-                let next = self.absolute(krate, module, &[&each.path[..], rest].concat(), false)?;
-                if next != (krate, names.clone())
-                    && let Some(found) = self.reach(items, next, hops + 1)
-                {
-                    return Some(found);
+    /// Follows the `pub use` on the way to an item, the nearest first. Modules that bring in all of one another lead to
+    /// the same path in a great many ways: each is followed once.
+    fn reach<T>(&self, items: &HashMap<ItemPath, T>, path: ItemPath) -> Option<ItemPath> {
+        let mut seen = HashSet::from([path.clone()]);
+        let mut paths = vec![path];
+        for _ in 0..=MAX_HOPS {
+            if let Some(found) = paths.iter().find(|path| items.contains_key(path)) {
+                return Some(found.clone());
+            }
+            let mut next = Vec::new();
+            for (krate, names) in &paths {
+                for depth in (0..names.len()).rev() {
+                    let (module, rest) = names.split_at(depth);
+                    // A module of its own goes before what a `*` brings in.
+                    let own = depth + 1 < names.len() && self.modules.contains(&(*krate, names[..=depth].to_vec()));
+                    for each in self.uses.get(&(*krate, module.to_vec())).into_iter().flatten() {
+                        let leads = if each.alias == "*" { !own } else { each.alias == names[depth] };
+                        if !leads {
+                            continue;
+                        }
+                        let rest = if each.alias == "*" { rest } else { &rest[1..] };
+                        let to = self.absolute(*krate, module, &[&each.path[..], rest].concat(), false);
+                        next.extend(to.filter(|to| seen.insert(to.clone())));
+                    }
                 }
             }
+            paths = next;
         }
         None
     }
