@@ -1283,7 +1283,15 @@ fn rename_can_retry_incomplete_import_updates_before_moving(cx: &mut TestAppCont
 
 /// `rename-retry.fk`, which `main.fk` names, and `main.fk` open.
 fn referenced_rig(cx: &mut TestAppContext) -> (common::Rig, gpui_kit::Entity<ide_gpui::edit::editor::DocView>) {
-    let (mut rig, log) = common::rig_fake(cx, &[("rename-retry.fk", b"value\n"), ("main.fk", b"use rename-retry\n")]);
+    referenced_rig_with(cx, b"value\n")
+}
+
+/// [`referenced_rig`] with `text` in the file that `main.fk` refers to.
+fn referenced_rig_with(
+    cx: &mut TestAppContext,
+    text: &[u8],
+) -> (common::Rig, gpui_kit::Entity<ide_gpui::edit::editor::DocView>) {
+    let (mut rig, log) = common::rig_fake(cx, &[("rename-retry.fk", text), ("main.fk", b"use rename-retry\n")]);
     std::fs::write(log.with_extension("log.ready"), "").unwrap();
     rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let (ws, main) = (rig.ws.clone(), rig.project().join("main.fk"));
@@ -1295,8 +1303,12 @@ fn referenced_rig(cx: &mut TestAppContext) -> (common::Rig, gpui_kit::Entity<ide
 
 /// Runs `command` of the tree (Rename or Move) on `rename-retry.fk` and answers its dialog with `to`.
 fn move_referenced(rig: &mut common::Rig, rename: bool, to: &str) {
+    move_file(rig, "rename-retry.fk", rename, to);
+}
+
+fn move_file(rig: &mut common::Rig, name: &str, rename: bool, to: &str) {
     let (tree, overlay) = rig.ws.read_with(&rig.cx, |w, _| (w.tree().clone(), w.overlay().clone()));
-    let file = rig.project().join("rename-retry.fk");
+    let file = rig.project().join(name);
     rig.cx.update(|window, cx| {
         tree.update(cx, |t, cx| {
             t.select(file, cx);
@@ -1348,6 +1360,136 @@ fn undo_after_a_move_takes_the_file_and_the_references_back(cx: &mut TestAppCont
     rig.until("the undo", |cx| text(cx) == "use rename-retry\n" && source.is_file() && !target.exists());
 }
 
+fn text_of(cx: &gpui_kit::VisualTestContext, view: &gpui_kit::Entity<ide_gpui::edit::editor::DocView>) -> String {
+    view.read_with(cx, |v, cx| v.text(cx))
+}
+
+/// Opens `name` of the project in a tab.
+fn open_tab(rig: &mut common::Rig, name: &str) -> gpui_kit::Entity<ide_gpui::edit::editor::DocView> {
+    let (ws, path) = (rig.ws.clone(), rig.project().join(name));
+    let file = path.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let mut found = None;
+    rig.until("the tab", |cx| {
+        found = ws.read_with(cx, |w, cx| w.active_editor(cx).filter(|v| v.read(cx).path == path));
+        found.is_some()
+    });
+    found.unwrap()
+}
+
+#[gpui_kit::test]
+fn undo_takes_an_earlier_rename_back_after_another_file_was_moved(cx: &mut TestAppContext) {
+    let (mut rig, view) = referenced_rig(cx);
+    let p = rig.project();
+    std::fs::write(p.join("other.txt"), "other\n").unwrap();
+    move_referenced(&mut rig, true, "price.fk");
+    rig.until("the rename", |cx| p.join("price.fk").is_file() && view.read_with(cx, |v, _| v.refactoring()));
+    move_file(&mut rig, "other.txt", false, "sub");
+    rig.until("the move", |_| p.join("sub/other.txt").is_file());
+    rig.settle(std::time::Duration::from_millis(300));
+    undo_in(&mut rig, &view);
+    rig.until("the undo", |cx| text_of(cx, &view) == "use rename-retry\n" && p.join("rename-retry.fk").is_file());
+    assert!(!p.join("price.fk").exists() && p.join("sub/other.txt").is_file(), "the later move stays");
+}
+
+/// The host keeps the last moves only: a tab of an older one is told, and its next undo is an ordinary one.
+#[gpui_kit::test]
+fn undo_of_a_move_that_is_forgotten_says_so_and_the_next_one_is_ordinary(cx: &mut TestAppContext) {
+    let (mut rig, view) = referenced_rig(cx);
+    let p = rig.project();
+    std::fs::write(p.join("n0.txt"), "other\n").unwrap();
+    move_referenced(&mut rig, true, "price.fk");
+    rig.until("the rename", |cx| p.join("price.fk").is_file() && view.read_with(cx, |v, _| v.refactoring()));
+    for i in 0..ide_workspace::file_moves::MAX_RECORDS {
+        let (from, to) = (format!("n{i}.txt"), format!("n{}.txt", i + 1));
+        move_file(&mut rig, &from, true, &to);
+        let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+        rig.until("the next rename", |cx| tree.read_with(cx, |t, _| t.selection().contains(&p.join(&to))));
+    }
+    undo_in(&mut rig, &view);
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let said = |cx: &gpui_kit::VisualTestContext| {
+        overlay.read_with(cx, |o, _| o.log().iter().filter(|e| e.text.contains("can no longer be undone")).count())
+    };
+    rig.until("the message", |cx| said(cx) == 1);
+    assert_eq!(text_of(&rig.cx, &view), "use price\n");
+    undo_in(&mut rig, &view);
+    assert_eq!(text_of(&rig.cx, &view), "use rename-retry\n");
+    assert!(p.join("price.fk").is_file());
+}
+
+#[gpui_kit::test]
+fn undo_in_the_second_view_of_a_split_file_takes_the_file_back_too(cx: &mut TestAppContext) {
+    for early in [true, false] {
+        let (mut rig, view) = referenced_rig(cx);
+        let p = rig.project();
+        let (editors, backend) = rig.ws.read_with(&rig.cx, |w, _| (w.editors().clone(), w.backend().clone()));
+        rig.cx.simulate_keystrokes("cmd-\\");
+        let mut second = None;
+        rig.until("the second view", |cx| {
+            second = editors.read_with(cx, |e, _| e.shown().into_iter().find(|v| *v != view));
+            second.is_some()
+        });
+        let second = second.unwrap();
+        let (release, held) = std::sync::mpsc::channel();
+        if early {
+            backend.host.project(&backend.window).unwrap().documents.test_hold_report_until(held);
+        }
+        move_referenced(&mut rig, true, "price.fk");
+        rig.until("the reference", |cx| text_of(cx, &second) == "use price\n");
+        if !early {
+            rig.until("the rename", |cx| view.read_with(cx, |v, _| v.refactoring()));
+        }
+        undo_in(&mut rig, &second);
+        if early {
+            assert_eq!(text_of(&rig.cx, &second), "use price\n", "not the reference alone");
+            release.send(()).unwrap();
+        }
+        rig.until("the undo in both views", |cx| {
+            let old = |v| text_of(cx, v) == "use rename-retry\n";
+            old(&view) && old(&second) && p.join("rename-retry.fk").is_file() && !p.join("price.fk").exists()
+        });
+    }
+}
+
+/// Undo pressed while the move runs, in the file that refers to the moved one or in the moved one itself: its tab is
+/// there again.
+#[gpui_kit::test]
+fn undo_before_a_rename_or_move_is_done_keeps_the_tab_of_the_moved_file(cx: &mut TestAppContext) {
+    for (rename, to, own) in [(true, "price.fk", false), (true, "price.fk", true), (false, "sub", true)] {
+        let (mut rig, main) = referenced_rig_with(cx, b"mod rename-retry\n");
+        let source = rig.project().join("rename-retry.fk");
+        let moved = open_tab(&mut rig, "rename-retry.fk");
+        if !own {
+            open_tab(&mut rig, "main.fk");
+        }
+        // The server answers for the text it was told about.
+        rig.settle(std::time::Duration::from_millis(300));
+        let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+        let (release, held) = std::sync::mpsc::channel();
+        backend.host.project(&backend.window).unwrap().documents.test_hold_report_until(held);
+        move_referenced(&mut rig, rename, to);
+        rig.until("the texts", |cx| text_of(cx, &main) == "use price\n" && text_of(cx, &moved) == "mod price\n");
+        assert!(source.is_file(), "the file is still where it was");
+        undo_in(&mut rig, if own { &moved } else { &main });
+        release.send(()).unwrap();
+        let ws = rig.ws.clone();
+        rig.until("the undo and the tab", |cx| {
+            let tabs = ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().to_vec());
+            let back = tabs.iter().any(|t| {
+                t.read_with(cx, |t, _| t.path == source) && text_of(cx, t) == "mod rename-retry\n" && *t != moved
+            });
+            back && text_of(cx, &main) == "use rename-retry\n" && source.is_file()
+        });
+        rig.settle(std::time::Duration::from_millis(300));
+        let tabs = ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).tabs().len());
+        assert_eq!(tabs, 2, "no tab of the file's name in between");
+        let log = ws
+            .read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+        assert!(!log.iter().any(|t| t.contains("Cannot open")), "{log:?}");
+    }
+}
+
 #[gpui_kit::test]
 fn a_move_that_cannot_go_back_says_so_and_changes_nothing(cx: &mut TestAppContext) {
     let (mut rig, view) = referenced_rig(cx);
@@ -1363,6 +1505,41 @@ fn a_move_that_cannot_go_back_says_so_and_changes_nothing(cx: &mut TestAppContex
     assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), "use price\n");
     assert_eq!(std::fs::read_to_string(&source).unwrap(), "another file\n");
     assert!(target.is_file());
+
+    std::fs::remove_file(&source).unwrap();
+    undo_in_tree(&mut rig);
+    rig.until("the undo once there is room", |_| source.is_file() && !target.exists());
+}
+
+fn undo_in_tree(rig: &mut common::Rig) {
+    let tree = rig.ws.read_with(&rig.cx, |w, _| w.tree().clone());
+    rig.cx.update(|window, cx| {
+        let focus = gpui_kit::Focusable::focus_handle(tree.read(cx), cx);
+        window.focus(&focus, cx);
+    });
+    rig.cx.run_until_parked();
+    rig.cx.dispatch_action(gpui_kit::base::input::Undo);
+    rig.cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn undo_in_the_tree_takes_back_one_move_after_the_other(cx: &mut TestAppContext) {
+    let (mut rig, view) = referenced_rig(cx);
+    let p = rig.project();
+    std::fs::write(p.join("other.txt"), "other\n").unwrap();
+    move_referenced(&mut rig, true, "price.fk");
+    rig.until("the rename", |cx| p.join("price.fk").is_file() && view.read_with(cx, |v, _| v.refactoring()));
+    move_file(&mut rig, "other.txt", false, "sub");
+    rig.until("the move", |_| p.join("sub/other.txt").is_file());
+    rig.settle(std::time::Duration::from_millis(300));
+    undo_in_tree(&mut rig);
+    rig.until("the move to be undone", |_| p.join("other.txt").is_file() && !p.join("sub/other.txt").exists());
+    assert!(p.join("price.fk").is_file(), "the rename stays");
+    rig.settle(std::time::Duration::from_millis(300));
+    undo_in_tree(&mut rig);
+    rig.until("the rename to be undone", |cx| {
+        p.join("rename-retry.fk").is_file() && text_of(cx, &view) == "use rename-retry\n"
+    });
 }
 
 /// A file of the project's external libraries opens read-only, with the notice of a read-only file, however it is
