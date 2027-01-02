@@ -18,6 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 const RELAY: &str = "OPENIDEA_TEST_RELAY";
 
@@ -50,6 +51,29 @@ struct Machine {
     /// The next connection finds a server started afresh.
     restart: Arc<AtomicBool>,
     down: Arc<AtomicBool>,
+    before_move: BeforeMove,
+}
+
+/// Runs once, when the request to move files reaches the server.
+type BeforeMove = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+/// Passes what the window sends on to the server, and calls `before` ahead of a move of files.
+async fn pass_on(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, before: BeforeMove) {
+    const MOVE: &[u8] = b"refactor_move_files";
+    let (mut buffer, mut seen) = (vec![0; 65536], Vec::new());
+    while let Ok(n @ 1..) = from.read(&mut buffer).await {
+        // A name may come in two parts.
+        seen.drain(..seen.len().saturating_sub(MOVE.len()));
+        seen.extend_from_slice(&buffer[..n]);
+        if seen.windows(MOVE.len()).any(|w| w == MOVE)
+            && let Some(before) = before.lock().unwrap().take()
+        {
+            before();
+        }
+        if to.write_all(&buffer[..n]).await.is_err() {
+            return;
+        }
+    }
 }
 
 type Server = (Arc<Host>, Arc<OnceLock<ide_jsonrpc::Peer>>);
@@ -85,7 +109,8 @@ impl Machine {
     fn start(base: &Path) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().unwrap();
         let (connections, restart) = (Arc::<Mutex<Vec<_>>>::default(), Arc::new(AtomicBool::new(false)));
-        let down = Arc::new(AtomicBool::new(false));
+        let (down, before_move) = (Arc::new(AtomicBool::new(false)), BeforeMove::default());
+        let moving = before_move.clone();
         let socket = base.join("server.sock");
         let port = runtime.block_on(async {
             let listener = tokio::net::UnixListener::bind(&socket).unwrap();
@@ -104,7 +129,10 @@ impl Machine {
                     let slot = Arc::new(OnceLock::new());
                     *CURRENT.lock().unwrap() = Some(slot.clone());
                     let (r, w) = stream.into_split();
-                    let serving = tokio::spawn(rpc::serve(host.clone(), rpc::Dispatcher::standard(), slot, r, w));
+                    let (passed, r_host) = tokio::io::duplex(65536);
+                    let serve = rpc::serve(host.clone(), rpc::Dispatcher::standard(), slot, r_host, w);
+                    let pass = pass_on(r, passed, moving.clone());
+                    let serving = tokio::spawn(async move { tokio::join!(serve, pass) });
                     held.lock().unwrap().push(serving.abort_handle());
                 }
             });
@@ -127,7 +155,7 @@ impl Machine {
             })
             .await
         });
-        Self { runtime, port, connections, restart, down }
+        Self { runtime, port, connections, restart, down, before_move }
     }
 
     fn drop_connections(&self) {
@@ -504,6 +532,37 @@ fn save_as_writes_the_text_on_the_other_machine(cx: &mut TestAppContext) {
     });
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "one text\n");
     assert_eq!(std::fs::read_to_string(folder.join("note.txt")).unwrap(), "text\n");
+    machine.runtime.shutdown_background();
+}
+
+/// The two machines of these tests share a disk, so the file is out of sight until the server is asked to move it: the
+/// window must not look for it on its own computer.
+#[gpui_kit::test]
+fn a_file_of_the_other_machine_is_renamed_and_moved_in_the_tree(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("sub/keep.txt", "")]);
+    let (tree, overlay) = rig.ws.read_with(&rig.cx, |w, _| (w.tree().clone(), w.overlay().clone()));
+    let away = folder.parent().unwrap().join("away.txt");
+    for (rename, from, answer, to) in
+        [(true, "note.txt", "new.txt", "new.txt"), (false, "new.txt", "sub", "sub/new.txt")]
+    {
+        let (from, to) = (folder.join(from), folder.join(to));
+        rig.cx.update(|window, cx| {
+            tree.update(cx, |t, cx| {
+                t.select(from.clone(), cx);
+                if rename { t.rename_selected(window, cx) } else { t.run_command(16, window, cx) }
+            });
+        });
+        let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned().unwrap());
+        rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value(answer.to_owned(), window, cx)));
+        std::fs::rename(&from, &away).unwrap();
+        let (hidden, back) = (away.clone(), from.clone());
+        *machine.before_move.lock().unwrap() = Some(Box::new(move || std::fs::rename(hidden, back).unwrap()));
+        let button = if rename { "Rename" } else { "Refactor" };
+        rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose(button, window, cx)));
+        rig.until("the file in its new place", |_| to.is_file() && !from.exists());
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "text\n");
+    }
     machine.runtime.shutdown_background();
 }
 
