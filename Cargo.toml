@@ -16,6 +16,7 @@ authors = ["OpenIDEA contributors"]
 ide-core = { path = "crates/ide-core" }
 ide-vfs = { path = "crates/ide-vfs" }
 ide-text = { path = "crates/ide-text" }
+ide-codegen = { path = "crates/ide-codegen" }
 ide-buildfiles = { path = "crates/ide-buildfiles" }
 ide-edit = { path = "crates/ide-edit" }
 ide-language = { path = "crates/ide-language" }
