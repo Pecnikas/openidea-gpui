@@ -6821,6 +6821,7 @@ dependencies = [
  "ide-workspace",
  "ignore",
  "image",
+ "jiff 0.2.38",
  "jsonschema",
  "notify",
  "parking_lot 0.12.5",
