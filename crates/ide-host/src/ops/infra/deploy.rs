@@ -97,7 +97,7 @@ pub async fn deploy_overwrite(
 }
 
 /// A file as it was in a commit.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RevisionFile {
     pub path: IpcPath,

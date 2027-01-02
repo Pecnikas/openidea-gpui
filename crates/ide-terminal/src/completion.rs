@@ -10,11 +10,12 @@ use std::time::SystemTime;
 use ide_core::network_path::is_network_path;
 use parking_lot::Mutex;
 
-use crate::{TerminalId, fish};
+use crate::fish;
+use ide_core::TerminalId;
 
 const MAX_SUGGESTIONS: usize = 200;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TerminalSuggestionKind {
     Command,
@@ -24,7 +25,7 @@ pub enum TerminalSuggestionKind {
     Argument,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalSuggestion {
     pub name: String,
@@ -33,7 +34,7 @@ pub struct TerminalSuggestion {
 }
 
 /// The word before the cursor, without its quotes.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalCompletionRequest {
     /// The shell's working directory.
@@ -49,7 +50,7 @@ pub struct TerminalCompletionRequest {
     pub fish: Option<FishLine>,
 }
 
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FishLine {
     pub terminal: TerminalId,

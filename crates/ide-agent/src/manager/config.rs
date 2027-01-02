@@ -43,9 +43,8 @@ impl AgentManager {
             }
             let session_target = s.task.config.iter().find(|o| o.id == option).cloned();
             let recovered_model = session_target.is_none();
-            let target = match session_target {
+            let target = match session_target.or(discovered) {
                 Some(target) => target,
-                None if discovered.is_some() => discovered.unwrap(),
                 None if option == "model" && task.shared.accepts_any_model(&provider) => config::unreported_model(),
                 None => return Err(IdeError::not_found("no such setting")),
             };

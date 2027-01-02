@@ -178,7 +178,7 @@ const FISH_INIT: &str = concat!(
 /// made every Windows PowerShell 5.1 terminal reach its prompt ~90 ms later.
 ///
 /// The three keys complete the typed line inside the session, as only it knows its cmdlets: the
-/// reply is `OSC 133;OpenIDEA;Completion;<base64>` (`powershellCompletion.ts` reads it). While
+/// reply is `OSC 133;OpenIDEA;Completion;<base64>`. While
 /// typing, no command's own completer runs, as it would block the prompt.
 const POWERSHELL_INIT: &str = r#"$global:__openideaClearHost = ${function:Clear-Host}; function global:Clear-Host { & $global:__openideaClearHost @args; [Console]::Write([char]27 + ']133;OpenIDEA;ClearScrollback' + [char]7) }
 if ($ExecutionContext.SessionState.LanguageMode -eq 'FullLanguage' -and ${function:PSConsoleHostReadLine}) {
@@ -557,9 +557,11 @@ mod tests {
         // Login shells that never read .zshrc (non-interactive ones) restore via .zlogin.
         assert!(ZLOGIN.contains("ZDOTDIR=${OPENIDEA_USER_ZDOTDIR:-$HOME}"));
         assert!(ZLOGIN.contains("unset OPENIDEA_USER_ZDOTDIR _openidea_dir"));
-        if cfg!(windows) {
-            return; // apply() only integrates on Unix
-        }
+    }
+
+    #[test]
+    #[cfg_attr(windows, ignore = "zsh is integrated on Unix only")]
+    fn the_generated_zshrc_restores_histfile() {
         let mut args = vec!["-l".to_owned()];
         let mut env = BTreeMap::from([("ZDOTDIR".to_owned(), "/home/me/zsh".to_owned())]);
         assert!(apply("zsh", &mut args, &mut env, None));

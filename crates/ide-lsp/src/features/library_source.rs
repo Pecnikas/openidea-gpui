@@ -166,8 +166,10 @@ fn source_entry(
             return Some((entry, text));
         }
     }
-    // The compiler names the parts of a multi-file class `<Facade>__<File>Kt`.
-    let (facade, part) = outer.split_once("__").map_or((outer, None), |(facade, part)| (facade, Some(part)));
+    // The compiler names the parts of a multi-file class `<Facade>__<File>Kt`. Generated classes have two
+    // underscores as well (`Foo__Factory`), and are not in the source of `Foo`.
+    let part = outer.split_once("__").filter(|(_, part)| part.ends_with("Kt"));
+    let (facade, part) = part.map_or((outer, None), |(facade, part)| (facade, Some(part)));
     let file = part.unwrap_or(facade);
     // Top-level Kotlin declarations compile to a `<File>Kt` facade class.
     let file = file.strip_suffix("Kt").filter(|f| !f.is_empty()).unwrap_or(file);
@@ -449,11 +451,12 @@ const MAX_SOURCE: u64 = 1 << 20;
 
 /// The files of the project's source trees: build output and ignored files are skipped.
 fn walk_sources(root: &Path) -> impl Iterator<Item = ignore::DirEntry> {
+    let project = root.to_path_buf();
     ignore::WalkBuilder::new(root)
-        .filter_entry(|e| {
-            let output = matches!(e.file_name().to_str(), Some("target" | "build" | "out" | "node_modules"));
-            // A package may be named `build`: only outside source trees is it output.
-            !output || e.path().components().any(|c| c.as_os_str() == "src")
+        .filter_entry(move |e| {
+            e.file_type().is_none_or(|t| !t.is_dir())
+                || e.depth() == 0
+                || ide_core::folders::is_searched_dir(&project, e.path())
         })
         .build()
         .flatten()
@@ -629,6 +632,7 @@ mod tests {
             assert_eq!(found(class, member).as_deref(), Some(entry), "{class} {member:?}");
         }
         assert_eq!(found("kotlin/collections/FlowKt", None), None, "of another package");
+        assert_eq!(found("kotlin/String__Factory", None), None, "a generated class without a source");
     }
 
     #[test]
@@ -803,6 +807,17 @@ mod tests {
         // Reload with an explicit encoding re-reads the same source.
         let (_, reloaded) = class_source(&uri("example/encoding/EncodingSample.class"), None, Some("gbk")).unwrap();
         assert_eq!((reloaded.text.as_str(), reloaded.encoding.as_str()), (GBK_SAMPLE, "gbk"));
+    }
+
+    #[test]
+    fn output_of_a_project_below_a_folder_called_src_is_no_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("src/app");
+        let output = root.join("target/generated-sources/acme");
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(root.join("pom.xml"), "").unwrap();
+        std::fs::write(output.join("Db.kt"), "package acme\n\nclass Db\n").unwrap();
+        assert_eq!(project_class_source(&root, "acme", "Db"), None);
     }
 
     #[test]

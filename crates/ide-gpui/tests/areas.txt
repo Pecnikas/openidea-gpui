@@ -1,0 +1,10 @@
+# <test binary> <folders of src/ it tests>. A folder inside another one's belongs to the longer path.
+editing edit code
+navigation navigate project
+window app ui shell config
+vcs vcs
+debugger debugger
+tools exec testing terminal database http infra
+agents ai plugins
+jvm lang/jvm
+lang lang

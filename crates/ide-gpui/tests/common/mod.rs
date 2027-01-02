@@ -5,8 +5,7 @@ use gpui_kit::{
     VisualTestContext, WindowOptions,
 };
 use ide_gpui::backend::{Backend, Dirs};
-use ide_gpui::workspace::Workspace;
-use std::io::Write as _;
+use ide_gpui::shell::workspace::Workspace;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -16,6 +15,15 @@ pub mod gh;
 pub const UNDO: &str = if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" };
 pub const SELECT_ALL: &str = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
 pub const GO_TO_DECLARATION: &str = if cfg!(target_os = "macos") { "cmd-b" } else { "ctrl-b" };
+
+/// The manifest of a program the debugger stops in. Its own profile wins over `CARGO_PROFILE_DEV_DEBUG=0` and
+/// `CARGO_PROFILE_DEV_STRIP` in the environment of the tests, which save disk and would leave it without debug info.
+pub fn debuggable_manifest(name: &str) -> String {
+    format!(
+        "[package]\nname = \"{name}\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n\
+         [profile.dev.package.{name}]\ndebug = true\nstrip = false\n"
+    )
+}
 
 pub struct Rig {
     pub dir: tempfile::TempDir,
@@ -202,7 +210,9 @@ pub fn rig_opened(
     ide_core::process::restore_interrupts();
     keep_git_line_endings();
     ignore_users_git_config();
+    nobody_signed_in();
     stand_in_for_adb();
+    stand_in_for_the_agent_registry();
     cx.executor().allow_parking();
     // Not under a `.tmpXYZ` folder: yaml-language-server's file globs skip dot segments.
     let dir = tempfile::Builder::new().prefix("gpui-test-").tempdir_in(temp_dir()).unwrap();
@@ -234,15 +244,18 @@ pub fn rig_opened(
     }
     prepare(&project);
     let base = dir.path().to_path_buf();
+    no_schemas(&Dirs::under(&base).data);
     if decided {
-        ide_gpui::trust::record_restricted(&Dirs::under(&base).data, &project);
+        ide_gpui::shell::entry::trust::record_restricted(&Dirs::under(&base).data, &project);
     }
     let start = project.clone();
     let (handle, ws) = cx.update(|cx| {
+        // A test may open several rigs in its one app: a key bound twice would count twice.
+        cx.clear_key_bindings();
         gpui_kit::init(cx);
         Backend::init(cx, Dirs::under(&base)).unwrap();
         // Never the developer's own ~/.ideavimrc.
-        ide_gpui::vim::set_rc_home(base.join("home"), cx);
+        ide_gpui::edit::vim::set_rc_home(base.join("home"), cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
             cx.new(|cx| Workspace::new(Some(start), window, cx))
         })
@@ -253,6 +266,88 @@ pub fn rig_opened(
     let ws = rig.ws.clone();
     rig.until("the project", |cx| ws.read_with(cx, |w, _| w.project().is_some()));
     rig
+}
+
+/// The schemas a JSON, YAML or TOML file is matched with, as an app with its folders under `data` has kept them from
+/// before: SchemaStore's list without an entry, and the schemas the language definitions name without a rule. The
+/// tests need none, and theirs would depend on a server.
+pub fn no_schemas(data: &Path) {
+    const CATALOG: &str = "https://www.schemastore.org/api/json/catalog.json";
+    const DEFINITIONS: [&str; 3] = [
+        include_str!("../../../../languages/json.toml"),
+        include_str!("../../../../languages/jsonc.toml"),
+        include_str!("../../../../languages/yaml.toml"),
+    ];
+    let cache = data.join("cache/json-schemas");
+    std::fs::create_dir_all(&cache).unwrap();
+    let keep = |url: &str, text: &str| std::fs::write(ide_host::formats::copy_of(&cache, url), text).unwrap();
+    keep(CATALOG, r#"{ "schemas": [] }"#);
+    let quoted = DEFINITIONS.iter().flat_map(|text| text.split('"'));
+    quoted.filter(|word| word.starts_with("https://")).for_each(|url| keep(url, "{}"));
+}
+
+/// Failing stand-ins first on `PATH` for the programs that act in somebody's name and on their bill: the agents and
+/// the clients of GitHub and GitLab of whoever runs the tests, signed in as they are. Once per process; a test with a
+/// program of its own under one of these names calls this first and then puts its own folder before it.
+pub fn nobody_signed_in() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR"));
+        std::fs::create_dir_all(root).unwrap();
+        let dir = root.join("no-accounts");
+        if !dir.is_dir() {
+            let build = tempfile::Builder::new().prefix("no-accounts-build-").tempdir_in(root).unwrap().keep();
+            for name in ["claude", "codex", "copilot", "dsh", "gemini", "gh", "glab"] {
+                let script = build.join(name);
+                std::fs::write(&script, "#!/usr/bin/env python3\nimport sys\n\nsys.exit('not signed in')\n").unwrap();
+                make_executable(&script);
+                python_program(&script, &build, name);
+            }
+            // Another test process may have put it there first.
+            if std::fs::rename(&build, &dir).is_err() {
+                std::fs::remove_dir_all(&build).ok();
+                assert!(dir.is_dir(), "the stand-ins were not moved to {}", dir.display());
+            }
+        }
+        let path = std::env::var_os("PATH").unwrap_or_default();
+        // On Windows cargo and nextest add a folder of `target/` per native library. Together they are longer than the
+        // 8,191 characters that cmd reads, and a script started through it, such as npm's, finds no program.
+        let target = root.parent().unwrap();
+        let inherited = std::env::split_paths(&path).filter(|dir| !cfg!(windows) || !dir.starts_with(target));
+        let path = std::env::join_paths(std::iter::once(dir).chain(inherited)).unwrap();
+        // SAFETY: before the first window of the process opens and any program is looked up.
+        unsafe { std::env::set_var("PATH", path) };
+    });
+}
+
+/// For a test that presses everything there is, Install and Sign In with it: no server is reached from this process or
+/// from what it starts. Before the first window.
+pub fn no_network() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        // SAFETY: before the first window of the process opens and any program is started.
+        unsafe {
+            // It would name the real one past the stand-in.
+            std::env::remove_var("OPENIDEA_GH");
+            for name in ["HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY"] {
+                // Nothing listens on the discard port.
+                std::env::set_var(name, "http://127.0.0.1:9");
+                std::env::set_var(name.to_lowercase(), "http://127.0.0.1:9");
+            }
+            std::env::set_var("NO_PROXY", "localhost,127.0.0.1,::1");
+            std::env::set_var("no_proxy", "localhost,127.0.0.1,::1");
+        }
+    });
+}
+
+/// An index of the ACP Registry that offers no agents.
+pub const AGENT_REGISTRY: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/acp-registry.json");
+
+/// The page with the agents reads the ACP Registry when it opens: a server that can be down, and whose list changes.
+/// Once per process, as a test may set an index of its own.
+fn stand_in_for_the_agent_registry() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| ide_agent::registry::use_local_index(Some(AGENT_REGISTRY.into())));
 }
 
 /// The Logcat panel asks `adb devices` when it first renders, which starts the machine's adb server: a process that
@@ -494,13 +589,8 @@ pub fn make_executable(path: &Path) {
     ide_core::script::make_executable(path);
 }
 
-/// Set where a test must not pass without running: the CI job that runs the tests excluded on Linux.
-pub const NO_SKIP: &str = "OPENIDEA_TEST_NO_SKIP";
-
-/// Says why the test skips itself (it then returns); where [`NO_SKIP`] is set, fails it instead.
-pub fn skipped(reason: &str) {
-    assert!(std::env::var_os(NO_SKIP).is_none(), "{reason}, and {NO_SKIP} is set: the test has to run here");
-    // Past the test harness, which keeps what a passing test prints to itself.
-    let test = std::thread::current().name().unwrap_or("a test").to_owned();
-    writeln!(std::io::stderr(), "SKIPPED {test}: {reason}").ok();
+/// [`ide_core::needs::skipped`], for the many files that have `common` at hand.
+#[track_caller]
+pub fn skipped(need: &str, why: &str) {
+    ide_core::needs::skipped(need, why);
 }

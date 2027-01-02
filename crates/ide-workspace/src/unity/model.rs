@@ -8,7 +8,6 @@ use super::assets::meta_path;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_vfs::ExcludeMatcher;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -18,7 +17,7 @@ pub const MANIFEST: &str = "Packages/manifest.json";
 const FILE_LIMIT: u64 = 4 * 1024 * 1024;
 const META_LIMIT: u64 = 256 * 1024;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UnityPackageSource {
     /// `Packages/packages-lock.json`, the resolved dependency graph Unity wrote.
@@ -27,7 +26,7 @@ pub enum UnityPackageSource {
     Manifest,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityResolvedPackage {
     pub name: String,
@@ -38,14 +37,14 @@ pub struct UnityResolvedPackage {
     pub depth: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UnityReferenceKind {
     Guid,
     Name,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityAssemblyReference {
     /// The value as written in the `.asmdef` or `.asmref`: a name or `GUID:<32 hex>`.
@@ -61,7 +60,7 @@ pub struct UnityAssemblyReference {
     pub guid: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityAssembly {
     pub name: String,
@@ -75,7 +74,7 @@ pub struct UnityAssembly {
 }
 
 /// A `.asmref` file, which places its folder's scripts in the assembly it references.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityAssemblyRef {
     pub path: String,
@@ -83,7 +82,7 @@ pub struct UnityAssemblyRef {
     pub reference: UnityAssemblyReference,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum UnityDiagnostic {
     MissingMeta { path: String },
@@ -93,7 +92,7 @@ pub enum UnityDiagnostic {
     DuplicateAssemblyName { name: String, paths: Vec<String> },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnityProjectModel {
     pub editor_version: Option<String>,

@@ -30,7 +30,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Arc, OnceLock, mpsc};
+use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
 /// The oldest client supported: one `.svn` folder at the working-copy root, moves in `status --xml`.
@@ -639,43 +639,10 @@ fn exec(
 
 /// English messages for matching, a UTF-8 character set for paths.
 fn locale(cmd: &mut Command) {
-    cmd.env_remove("LC_ALL").env_remove("LANGUAGE").env("LC_MESSAGES", "C").env("LC_CTYPE", utf8_locale());
-}
-
-/// A UTF-8 locale this machine has: the user's own when it is one, else one of `locale -a`.
-fn utf8_locale() -> &'static str {
-    static LOCALE: OnceLock<String> = OnceLock::new();
-    LOCALE.get_or_init(|| {
-        let utf8 = |name: &str| {
-            let name = name.to_ascii_lowercase();
-            name.contains("utf-8") || name.contains("utf8")
-        };
-        if let Some(own) = ["LC_ALL", "LC_CTYPE", "LANG"].iter().filter_map(|k| std::env::var(k).ok()).find(|v| utf8(v))
-        {
-            return own;
-        }
-        if cfg!(target_os = "macos") {
-            return "en_US.UTF-8".into();
-        }
-        // `C.UTF-8` is missing from older glibc: take what is installed.
-        let mut command = Command::new("locale");
-        command.arg("-a");
-        let installed =
-            ide_core::process::prepare(&mut command).output().map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
-        pick_utf8_locale(&installed.unwrap_or_default()).unwrap_or_else(|| "C.UTF-8".into())
-    })
-}
-
-/// The preferred UTF-8 locale among the lines of `locale -a`.
-fn pick_utf8_locale(installed: &str) -> Option<String> {
-    let names: Vec<&str> = installed.lines().map(str::trim).filter(|l| !l.is_empty()).collect();
-    let find = |wanted: &str| {
-        names.iter().find(|n| n.to_ascii_lowercase().replace('-', "") == wanted.to_ascii_lowercase().replace('-', ""))
-    };
-    find("C.UTF-8")
-        .or_else(|| find("en_US.UTF-8"))
-        .or_else(|| names.iter().find(|n| n.to_ascii_lowercase().replace('-', "").ends_with("utf8")))
-        .map(|n| (*n).to_owned())
+    cmd.env_remove("LC_ALL")
+        .env_remove("LANGUAGE")
+        .env("LC_MESSAGES", "C")
+        .env("LC_CTYPE", ide_core::locale::utf8_locale());
 }
 
 /// svn's stderr as it arrives, and the prompt its unfinished last line is.
@@ -1015,9 +982,13 @@ mod tests {
         assert_eq!(err.kind, ErrorKind::TimedOut, "{err:?}");
         assert!(started.elapsed() < Duration::from_secs(5), "{:?}", started.elapsed());
         let pid = std::fs::read_to_string(&pid_file).unwrap();
-        std::thread::sleep(Duration::from_millis(200));
-        let alive = Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success();
-        assert!(!alive, "the child svn started (ssh) is stopped too");
+        // A killed orphan answers `kill -0` until process 1 has reaped it, which takes a container's a second.
+        let alive = || Command::new("kill").args(["-0", pid.trim()]).status().unwrap().success();
+        let until = Instant::now() + Duration::from_secs(10);
+        while alive() {
+            assert!(Instant::now() < until, "the child svn started (ssh) is stopped too");
+            std::thread::sleep(Duration::from_millis(50));
+        }
     }
 
     #[test]
@@ -1026,14 +997,6 @@ mod tests {
         assert_eq!(pegged(Path::new("/w/a.txt"), "BASE"), "/w/a.txt@BASE");
         assert_eq!(parse_version("1.15.0\n"), Some((1, 15)));
         assert_eq!(url_target("svn+ssh://ann@host/repo/a@b"), "svn+ssh://ann@host/repo/a@b@");
-    }
-
-    #[test]
-    fn picks_an_installed_utf8_locale() {
-        assert_eq!(pick_utf8_locale("C\nC.utf8\nPOSIX\nen_US.utf8\n").as_deref(), Some("C.utf8"));
-        assert_eq!(pick_utf8_locale("C\nPOSIX\nen_US.utf8\nde_DE.UTF-8\n").as_deref(), Some("en_US.utf8"));
-        assert_eq!(pick_utf8_locale("C\nPOSIX\nja_JP.UTF-8\n").as_deref(), Some("ja_JP.UTF-8"));
-        assert_eq!(pick_utf8_locale("C\nPOSIX\n"), None);
     }
 
     #[test]

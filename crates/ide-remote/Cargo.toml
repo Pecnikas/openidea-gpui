@@ -14,7 +14,6 @@ ide-ssh.workspace = true
 ide-run.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-specta.workspace = true
 tokio.workspace = true
 futures.workspace = true
 tracing.workspace = true

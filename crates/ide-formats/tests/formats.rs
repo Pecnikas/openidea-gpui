@@ -178,8 +178,9 @@ fn deep_and_random_text_neither_overflows_nor_hangs() {
         " = 1;",
         "import ",
     ];
+    // A few texts on every run; `mise run fuzz` looks for more.
     let mut seed = 7u64;
-    for _ in 0..3000 {
+    for _ in 0..300 {
         let mut text = String::new();
         for _ in 0..24 {
             seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
@@ -224,6 +225,32 @@ fn deep_and_random_text_neither_overflows_nor_hangs() {
 fn xml_completes_after_any_character() {
     let text = "<a>\n<b x=\"1\"/>\n<b “";
     let _ = complete(Format::Xml, text, text.len(), &|_| None, "  ");
+}
+
+#[test]
+fn protobuf_nested_too_deep_is_not_read() {
+    let nested = |n: usize| format!("syntax = \"proto3\";\n{}{}", "message A {\n".repeat(n), "}\n".repeat(n));
+    assert_eq!(messages(Format::Proto, &nested(20)), Vec::<String>::new());
+    let deep = nested(20_000);
+    assert_eq!(messages(Format::Proto, &deep), ["The document is nested too deeply to be checked."]);
+    assert!(hover(Format::Proto, &deep, 30, &|_| None).is_none());
+}
+
+#[test]
+fn an_rpc_is_checked_while_it_is_written() {
+    let text = "syntax = \"proto3\";\nmessage M {}\nservice S {\n  rpc Get(M) returns (M);\n}\n";
+    let at = text.find("rpc").unwrap();
+    for end in (at..text.len()).filter(|end| text.is_char_boundary(*end)) {
+        assert!(!messages(Format::Proto, &text[..end]).is_empty() || text[end..].trim().is_empty(), "{end}");
+    }
+}
+
+#[test]
+fn only_the_blanks_of_java_end_a_properties_key() {
+    for blank in ['\u{85}', '\u{a0}', '\u{3000}'] {
+        assert_eq!(messages(Format::Properties, &format!("a{blank}b=1\na{blank}c=2\n")), Vec::<String>::new());
+    }
+    assert_eq!(problems(Format::Properties, "a 1\na\t2\n").len(), 1);
 }
 
 #[test]

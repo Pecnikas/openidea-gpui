@@ -1,0 +1,175 @@
+name: Test suites in containers
+# The #[ignore]d tests that need language servers, debuggers, SDKs or databases, each suite in the container that has
+# them (testenv/README.md). One job builds the test binaries of all suites and hands them on as an artifact.
+# The images are built in every run and not cached: they would push the compiled dependencies of the other workflows
+# out of the repository's 10 GB of caches.
+on:
+  schedule:
+    - cron: "47 4 * * *"
+  workflow_dispatch:
+    inputs:
+      suites:
+        description: "Only these suites of testenv/suites, e.g. python web; empty: those of every night"
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly-suites-${{ github.ref }}-${{ inputs.suites }}
+  cancel-in-progress: true
+
+env:
+  # The suites of every night.
+  SUITES: python web services native misc
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  build:
+    name: Build
+    if: github.event_name != 'schedule' || github.repository == 'Pecnikas/openidea-gpui'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    outputs:
+      suites: ${{ steps.suites.outputs.json }}
+    env:
+      CARGO_INCREMENTAL: 0
+      # The binaries are uploaded, and debug info is most of their size.
+      CARGO_PROFILE_DEV_DEBUG: 0
+      CARGO_PROFILE_DEV_STRIP: symbols
+      # The compiler takes up to 7 GB for ide-gpui alone.
+      CARGO_BUILD_JOBS: 3
+      NEXTEST_VERSION: 0.9.155
+      NEXTEST_SHA256: 57a03a92e0777006803c182d1008645f63970ee1a6ccba205f06ae9971d3ded3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Suites
+        id: suites
+        env:
+          ONLY: ${{ inputs.suites }}
+        run: |
+          read -ra names <<< "${ONLY:-$SUITES}"
+          for suite in "${names[@]}"; do
+            [[ $suite =~ ^[a-z]+$ && -r testenv/suites/$suite.tests ]] || { echo "::error::no such suite in testenv/suites"; exit 1; }
+          done
+          echo "SUITES=${names[*]}" >> "$GITHUB_ENV"
+          jq -cn '"json=\($ARGS.positional)"' -r --args "${names[@]}" | tee -a "$GITHUB_OUTPUT"
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: ./.github/actions/setup-rust
+        with:
+          cache-key: nightly-suites
+          save-cache: ${{ github.event_name == 'schedule' }}
+          compiler-cache: "true"
+      - name: cargo-nextest
+        run: |
+          file=cargo-nextest-$NEXTEST_VERSION-x86_64-unknown-linux-gnu.tar.gz
+          cd "$RUNNER_TEMP"
+          curl -fsSLO --retry 5 "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$NEXTEST_VERSION/$file"
+          echo "$NEXTEST_SHA256  $file" | sha256sum -c
+          tar -xzf "$file" -C "$HOME/.cargo/bin"
+      - name: Test binaries
+        run: |
+          read -ra names <<< "$SUITES"
+          testenv/build-tests.sh "${names[@]}"
+      - name: What the compiler cache did
+        if: always()
+        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats || true'
+      # The suites run with the nextest that described the binaries.
+      - name: Pack
+        run: |
+          df -h /
+          mkdir suites
+          for suite in $SUITES; do
+            .github/scripts/pack-suite.sh "$suite" "suites/$suite.tar.zst"
+          done
+          cp "$HOME/.cargo/bin/cargo-nextest" suites/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with: { name: suites, path: suites, retention-days: 1, compression-level: 0 }
+
+  suite:
+    name: ${{ matrix.suite }}
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.build.outputs.suites) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      SUITE: ${{ matrix.suite }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Free disk space
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with: { name: suites, path: suites }
+      - name: Unpack
+        run: |
+          sudo install -m 755 suites/cargo-nextest /usr/local/bin/
+          tar --zstd -xpf "suites/$SUITE.tar.zst"
+          rm -rf suites
+      - name: Image
+        run: docker build --network host --target "$SUITE" -t "testenv:$SUITE" testenv
+      # The container shares the kernel; Ubuntu's default (1) lets a debugger attach only to its own children.
+      - name: Allow ptrace
+        run: sudo sysctl -w kernel.yama.ptrace_scope=0
+      - name: Test
+        run: testenv/run.sh "$SUITE"
+      - name: Summary
+        if: success() || failure()
+        run: .github/scripts/junit-summary.py "$SUITE" "target/testenv/results/$SUITE" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: success() || failure()
+        with: { name: "results-${{ matrix.suite }}", path: "target/testenv/results/${{ matrix.suite }}", retention-days: 14 }
+
+  # One issue for all nights: an edit of its text sends no mail. It is closed when a night passes.
+  issue:
+    name: Issue
+    needs: [build, suite]
+    # Also after a time-out, which counts as a cancelled job; not when the whole run was cancelled.
+    if: ${{ !cancelled() && github.event_name == 'schedule' && github.repository == 'Pecnikas/openidea-gpui' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TITLE: The nightly test suites fail
+      PASSED: ${{ needs.build.result == 'success' && needs.suite.result == 'success' }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - run: |
+          set -euo pipefail
+          # Anyone can open an issue with this title.
+          issue=$(gh api --paginate "repos/$GH_REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" \
+            --jq '.[] | select(.title == env.TITLE and .pull_request == null) | .number' | head -n 1)
+          if [ "$PASSED" = true ]; then
+            [ -z "$issue" ] || gh issue close "$issue" --comment "All suites pass again: $RUN_URL"
+            exit 0
+          fi
+          {
+            echo "The last night that failed: $RUN_URL"
+            echo
+            gh api --paginate "repos/$GH_REPO/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs?per_page=100" \
+              --jq '.jobs[] | select(.conclusion | IN("failure", "cancelled", "timed_out")) | "- [\(.name)](\(.html_url))"'
+            echo
+            echo "The summary of the run names the failed tests. To run a suite here: \`testenv/build-tests.sh <suite>\`, then \`testenv/run.sh <suite>\` (testenv/README.md)."
+            echo "The next night that fails changes this text, and one that passes closes the issue."
+          } > body.md
+          if [ -n "$issue" ]; then
+            gh issue edit "$issue" --body-file body.md
+          else
+            gh issue create --title "$TITLE" --label bug --body-file body.md
+          fi

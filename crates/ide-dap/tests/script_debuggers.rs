@@ -1,14 +1,14 @@
 //! Drives the script-language debuggers (debugpy, js-debug for Node / TypeScript / npm
-//! scripts / Deno) through a whole session with the launch arguments the UI builds
-//! (`src/features/debugger/launch.ts`): breakpoint verified and hit, stack, scopes,
+//! scripts) through a whole session with the launch arguments the UI builds:
+//! breakpoint verified and hit, stack, scopes,
 //! variables, evaluate, step into / over / out, continue, run to exit, then a restart
 //! that is terminated while paused.
 //!
 //! Ignored by default (needs the adapters and runtimes). Run with
 //! `OPENIDEA_DAP_FIXTURES=<dir> cargo test -p ide-dap --test script_debuggers -- --ignored --nocapture`
 //! where `<dir>` holds `py/app.py`, `node/app.js`, `ts/app.ts`, `tsmap/app.ts` compiled
-//! with `tsc --sourceMap --outDir out`, `tsx/app.ts` (with `npm i tsx` there), `npm/`
-//! (script `start` = `node app.js`) and `deno/app.ts`, all with the same layout (see `LOOP_LINE`). `OPENIDEA_DAP_ONLY=<case>`
+//! with `tsc --sourceMap --outDir out`, `tsx/app.ts` (with `npm i tsx` there) and `npm/`
+//! (script `start` = `node app.js`), all with the same layout (see `LOOP_LINE`). `OPENIDEA_DAP_ONLY=<case>`
 //! runs one case. Cases whose adapter or runtime is missing are skipped.
 
 use ide_core::event::DebugEvent;
@@ -140,21 +140,6 @@ fn cases(dir: &Path) -> Vec<Case> {
                 None,
                 &d("npm"),
                 js_extra(json!({"runtimeExecutable": "npm", "runtimeArgs": ["run", "start"]})),
-            ),
-        },
-        Case {
-            name: "deno",
-            source: d("deno/app.ts"),
-            runtime: "deno",
-            config: config(
-                "js-debug",
-                None,
-                &d("deno"),
-                js_extra(json!({
-                    "runtimeExecutable": "deno",
-                    "runtimeArgs": ["run", "--inspect-wait=127.0.0.1:${freePort}", "app.ts"],
-                    "attachSimplePort": "${freePort}",
-                })),
             ),
         },
     ]
@@ -298,7 +283,9 @@ async fn scenario(case: &Case) -> Result<Vec<String>, String> {
     }
     expect_line(&f, PARSE_BODY, "step into")?;
     let f = run.step(s, thread, StepKind::Over).await?;
-    expect_line(&f, PARSE_BODY + 1, "step over")?;
+    // tsx runs the source without its white space: V8 stops at the end of `return n}`, which maps to the brace.
+    let at_brace = case.name == "tsx" && f.line == PARSE_BODY + 2;
+    expect_line(&f, if at_brace { f.line } else { PARSE_BODY + 1 }, "step over")?;
     let f = run.step(s, thread, StepKind::Out).await?;
     if !f.name.ends_with("run") {
         return Err(format!("step out: in {} at {}", f.name, f.line + 1));
@@ -371,8 +358,8 @@ async fn script_debuggers() {
     };
     let dir = dir.canonicalize().unwrap();
     let _ = tracing_subscriber::fmt().with_env_filter(tracing_subscriber::EnvFilter::from_default_env()).try_init();
-    if let Some(home) = std::env::var_os("HOME").map(PathBuf::from) {
-        adapter::set_tools_root(home.join("Library/Application Support/ai.l0ng.openidea/tools"));
+    if let Some(tools) = std::env::var_os("OPENIDEA_DAP_TOOLS") {
+        adapter::set_tools_root(tools.into());
     }
     let only = std::env::var("OPENIDEA_DAP_ONLY").ok();
     let mut failures = Vec::new();
@@ -381,7 +368,7 @@ async fn script_debuggers() {
             continue;
         }
         if !installed(&case) {
-            println!("== {}: SKIPPED (adapter, runtime or fixture missing)", case.name);
+            ide_core::needs::skipped(case.runtime, &format!("no adapter, runtime or fixture for {}", case.name));
             continue;
         }
         match tokio::time::timeout(Duration::from_secs(180), scenario(&case)).await {

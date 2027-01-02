@@ -8,11 +8,14 @@ license.workspace = true
 [dependencies]
 ide-core.workspace = true
 serde.workspace = true
-specta.workspace = true
 portable-pty.workspace = true
 parking_lot.workspace = true
 tokio = { workspace = true, features = ["rt"] }
 tracing.workspace = true
+
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

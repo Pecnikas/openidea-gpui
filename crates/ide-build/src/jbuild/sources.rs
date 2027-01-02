@@ -55,20 +55,17 @@ fn content_fingerprint(path: &Path) -> Option<u64> {
     let meta = std::fs::metadata(path).ok().filter(|m| m.is_file())?;
     let mtime = meta.modified().ok()?.duration_since(UNIX_EPOCH).map_or(0, |d| d.as_nanos());
     let key = (path.to_path_buf(), meta.len(), mtime);
-    if let Ok(memo) = MEMO.lock()
-        && let Some(hash) = memo.get(&key)
-    {
+    if let Some(hash) = MEMO.lock().get(&key) {
         return Some(*hash);
     }
     let mut hasher = blake3::Hasher::new();
     let hash = hasher.update_reader(std::fs::File::open(path).ok()?).ok()?.finalize();
     let hash = u64::from_le_bytes(hash.as_bytes()[..8].try_into().ok()?);
-    if let Ok(mut memo) = MEMO.lock() {
-        if memo.len() > 8192 {
-            memo.clear();
-        }
-        memo.insert(key, hash);
+    let mut memo = MEMO.lock();
+    if memo.len() > 8192 {
+        memo.clear();
     }
+    memo.insert(key, hash);
     Some(hash)
 }
 

@@ -34,7 +34,7 @@ Opening a project folder can run code that the project controls: language server
 - Below the command layer, language servers don't start (`LspManager` execution switch), and git runs with execution disabled and without the project's `git` executable setting until the project is trusted. Project plugins (`.openidea/plugins/`) load only for trusted projects.
 - In a remote window the desktop checks the remote project's trust before forwarding a command, and `openidea-server` authorizes every `invoke` again.
 
-Tests: `crates/ide-host/tests/trust.rs`, `trust_git_binary.rs`.
+Tests: `trust.rs` in `crates/ide-host/tests/project/` and `trust_git_binary.rs` in `crates/ide-host/tests/vcs/`.
 
 ### Plugin sandbox
 

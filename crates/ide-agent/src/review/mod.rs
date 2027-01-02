@@ -15,6 +15,7 @@ mod tests;
 mod tracking;
 
 use crate::manager::shared::Shared;
+pub use crate::model::AgentReviewFile;
 use crate::model::{AgentTask, Isolation};
 use crate::task::{Task, config};
 use crate::worktree;
@@ -23,7 +24,6 @@ use ide_core::IpcPath;
 use ide_vcs::{CheckoutRecord, LineHunk, Repo, diff_hunks};
 use parking_lot::{Mutex, RwLock};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
@@ -79,29 +79,15 @@ fn hunk_count(base: Option<&str>, current: &str) -> usize {
     diff_hunks(base.unwrap_or_default(), current).len()
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentReviewFile {
-    pub path: IpcPath,
-    pub revision: u32,
-    pub hunks: u32,
-    pub new_file: bool,
-    /// A change still waits to learn who made it: the file cannot be decided on meanwhile.
-    pub pending: bool,
-    /// A new file no edit of the agent names: a command of the agent's likely made it, but
-    /// someone else may have. Deleting it is confirmed apart.
-    pub unconfirmed: bool,
-}
-
 /// A file as the client saw it when asking to change its queue entry.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentReviewTarget {
     pub path: IpcPath,
     pub revision: u32,
 }
 
 /// What Keep accepts: a file as the client saw it, one hunk of it or all of them.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentReviewKeep {
     pub path: IpcPath,
@@ -111,7 +97,7 @@ pub struct AgentReviewKeep {
     pub hunk: Option<AgentReviewLines>,
 }
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 pub struct AgentReviewLines {
     pub start: u32,
     pub lines: u32,
@@ -125,7 +111,7 @@ pub struct ReviewUndo {
     pub text: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct AgentReviewHunks {
     /// The queued file the asked path leads to now.
     pub path: IpcPath,

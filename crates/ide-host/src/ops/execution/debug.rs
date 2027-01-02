@@ -611,7 +611,7 @@ fn add_kotlin_step_filters(mut config: LaunchConfig, roots: &[PathBuf]) -> Launc
     config
 }
 
-/// The key under which the frontend passes the command line it echoes in the Debug console;
+/// The key under which the window passes the command line it echoes in the Debug console;
 /// the session prints it once started, with the options added here.
 const LAUNCH_ECHO: &str = "__launchEcho";
 
@@ -1085,10 +1085,8 @@ pub async fn debug_data_breakpoint_info(
 
 /// Attach to Process: the user's processes a debugger can attach to.
 #[command(trust = always)]
-pub async fn debug_attachable_processes() -> IdeResult<Vec<attach::AttachableProcess>> {
-    tokio::task::spawn_blocking(attach::attachable_processes)
-        .await
-        .map_err(|e| ide_core::IdeError::internal(format!("listing processes failed: {e}")))?
+pub async fn debug_attachable_processes(host: &Host) -> IdeResult<Vec<attach::AttachableProcess>> {
+    host.blocking(attach::attachable_processes).await
 }
 
 /// A loopback port that is free right now, for a debug agent the launch line starts.

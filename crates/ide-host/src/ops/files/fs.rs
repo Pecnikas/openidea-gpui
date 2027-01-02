@@ -311,7 +311,7 @@ pub async fn fs_read_dir(host: &Host, window: &str, path: PathBuf) -> IdeResult<
 pub(in crate::ops) fn notify_vcs_of_created_file(project: &Project, path: &Path) {
     let paths = &[path.to_path_buf()];
     let result = project.with_backend_of(path, |backend| match crate::ops::svn::as_svn(backend) {
-        // New SVN paths go through the same frontend confirmation as Git's.
+        // New SVN paths go through the same confirmation in the window as Git's.
         Some(wc) => wc.restore_recreated_files(paths),
         None => backend.files_added(paths),
     });
@@ -402,8 +402,8 @@ pub async fn fs_create_project_file(host: &Host, window: &str, path: PathBuf, da
 }
 
 #[command(trust = always)]
-pub async fn fs_create_dir(path: PathBuf) -> IdeResult<()> {
-    crate::ops::blocking(move || ide_vfs::create_dir(&path)).await
+pub async fn fs_create_dir(host: &Host, path: PathBuf) -> IdeResult<()> {
+    host.blocking(move || ide_vfs::create_dir(&path)).await
 }
 
 /// The scratch files' folder of this host (`<data dir>/scratches`), created. A remote window
@@ -464,7 +464,7 @@ pub async fn fs_delete_with_undo(
 
 /// Whether this host, where the window's file commands run, has a Trash for [`fs_delete`].
 #[command(trust = always)]
-pub fn fs_has_trash() -> bool {
+pub fn fs_has_trash(host: &Host) -> bool {
     ide_vfs::has_trash()
 }
 
@@ -573,7 +573,7 @@ pub async fn fs_copy(host: &Host, window: &str, from: PathBuf, to: PathBuf) -> I
 }
 
 /// How far a copy is: `path` is the item being copied, below the folder it is copied from.
-#[derive(Clone, Debug, serde::Serialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize)]
 pub struct CopyProgress {
     pub done: u32,
     pub total: u32,
