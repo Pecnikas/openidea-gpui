@@ -3460,6 +3460,44 @@ async fn rust_analyzer_is_asked_for_the_lines_on_screen_of_a_long_file() {
     assert_eq!(s.requested(FULL).len(), 1);
 }
 
+/// Until rust-analyzer has loaded the project it guesses from the spelling, and the colours would change twice: the
+/// first answer that counts is the one after loading. While it loads again, it still knows the names.
+#[tokio::test(flavor = "multi_thread")]
+async fn semantic_tokens_wait_until_the_project_is_loaded_once() {
+    let mut caps = incremental_caps();
+    caps["semanticTokensProvider"]["range"] = json!(true);
+    let h = harness(&[("mock", caps)]);
+    let (doc, _) = h.open("a.mk", "let x = 1");
+    h.wait_status("mock", ServerStatus::Ready).await;
+    let s = h.launcher.state("mock");
+    let refreshes = || {
+        let tokens = |e: &&IdeEvent| matches!(e, IdeEvent::LspRefresh { kind: LspRefreshKind::SemanticTokens, .. });
+        h.events.lock().iter().filter(tokens).count()
+    };
+    let status = async |quiescent: bool| {
+        s.peer().notify("experimental/serverStatus", json!({ "health": "ok", "quiescent": quiescent })).unwrap();
+        h.wait_status("mock", if quiescent { ServerStatus::Ready } else { ServerStatus::Busy }).await;
+    };
+    let lines = Range::new(Pos::new(0, 0), Pos::new(0, 9));
+    s.respond("textDocument/semanticTokens/full", json!({ "data": [0, 4, 1, 1, 1] }));
+    s.respond("textDocument/semanticTokens/range", json!({ "data": [0, 4, 1, 1, 1] }));
+
+    status(false).await;
+    assert!(h.mgr.semantic_tokens(doc).await.unwrap().is_none(), "a guess");
+    assert!(h.mgr.semantic_tokens_range(doc, lines, CancellationToken::new()).await.unwrap().is_none(), "a guess");
+    assert_eq!(refreshes(), 0);
+
+    status(true).await;
+    eventually(|| refreshes() == 1).await;
+    assert!(h.mgr.semantic_tokens(doc).await.unwrap().is_some());
+
+    status(false).await;
+    assert!(h.mgr.semantic_tokens(doc).await.unwrap().is_some(), "loading again");
+    assert!(h.mgr.semantic_tokens_range(doc, lines, CancellationToken::new()).await.unwrap().is_some());
+    status(true).await;
+    assert_eq!(refreshes(), 1, "nothing new to ask for");
+}
+
 /// Without range support a failed whole-file request stays an error: there is nothing to fall back to.
 #[tokio::test(flavor = "multi_thread")]
 async fn semantic_tokens_without_range_support_report_the_failure() {

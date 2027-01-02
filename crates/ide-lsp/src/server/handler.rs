@@ -992,8 +992,11 @@ impl Handler for ClientHandler {
         match method {
             "$/progress" => self.progress(&mgr, params),
             "experimental/serverStatus" => {
-                if let Some(quiescent) = params.get("quiescent").and_then(Value::as_bool) {
-                    self.server.set_loading_if_live(self.generation, mgr.sink(), !quiescent);
+                if let Some(quiescent) = params.get("quiescent").and_then(Value::as_bool)
+                    && self.server.set_loading_if_live(self.generation, mgr.sink(), !quiescent)
+                {
+                    let kind = LspRefreshKind::SemanticTokens;
+                    mgr.sink().emit(IdeEvent::LspRefresh { server: self.server.id, kind });
                 }
             }
             "textDocument/publishDiagnostics" => self.publish_diagnostics(&mgr, params),

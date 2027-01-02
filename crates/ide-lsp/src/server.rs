@@ -267,6 +267,8 @@ pub struct Server {
     /// `experimental/serverStatus` (rust-analyzer): `None` until the server sends
     /// one, then whether it is still loading the project.
     loading: Mutex<Option<bool>>,
+    /// See [`Self::is_first_loading`].
+    first_loading: std::sync::atomic::AtomicBool,
     /// Woken whenever a `$/progress` task ends or the server's loading state changes.
     phase_notify: Notify,
     transient: Mutex<HashMap<PathBuf, Transient>>,
@@ -387,6 +389,7 @@ impl Server {
             published_notify: Notify::new(),
             idle_notify: Notify::new(),
             loading: Mutex::new(None),
+            first_loading: std::sync::atomic::AtomicBool::new(false),
             phase_notify: Notify::new(),
             transient: Mutex::new(HashMap::new()),
             java_build_lock: Arc::new(tokio::sync::Mutex::new(())),
@@ -1113,11 +1116,24 @@ impl Server {
         self.phase_ended();
     }
 
-    /// [`Self::set_loading`] only while `generation` is still starting or running.
-    pub(crate) fn set_loading_if_live(&self, generation: u64, sink: &SharedSink, loading: bool) {
+    /// Whether this instance reports `serverStatus` and has not loaded the project once: what it says of a name is
+    /// guessed from the spelling (rust-analyzer calls `usize` a module). While it loads the project again it still
+    /// knows the names.
+    pub(crate) fn is_first_loading(&self) -> bool {
+        self.first_loading.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    /// [`Self::set_loading`] only while `generation` is still starting or running. Whether that ended
+    /// [`Self::is_first_loading`].
+    pub(crate) fn set_loading_if_live(&self, generation: u64, sink: &SharedSink, loading: bool) -> bool {
+        let mut loaded = false;
         let changed = self.with_live_generation(generation, |st| {
-            if self.loading.lock().replace(loading) == Some(loading) {
+            let before = self.loading.lock().replace(loading);
+            if before == Some(loading) {
                 return false;
+            }
+            if !loading || before.is_none() {
+                loaded = self.first_loading.swap(loading, std::sync::atomic::Ordering::AcqRel) && !loading;
             }
             let busy = self.is_busy();
             self.queue_ready_or_busy(st, busy);
@@ -1127,6 +1143,7 @@ impl Server {
             self.publish(sink);
             self.phase_ended();
         }
+        loaded
     }
 
     /// Whether Roslyn is actively loading workspace projects (`$/progress` before
@@ -1415,6 +1432,7 @@ impl Server {
 
     pub fn take_progress(&self) -> Vec<(TaskId, String)> {
         *self.loading.lock() = None;
+        self.first_loading.store(false, std::sync::atomic::Ordering::Release);
         self.external_loading.store(0, std::sync::atomic::Ordering::Release);
         self.java_ready.store(false, std::sync::atomic::Ordering::Release);
         self.progress.lock().drain().map(|(_, p)| (p.task, p.title)).collect()

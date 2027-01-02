@@ -70,7 +70,7 @@ impl LspManager {
             })
             .await
             .into_iter()
-            .filter(|t| !t.server.roslyn_loading_workspace(&t.run))
+            .filter(|t| !t.server.roslyn_loading_workspace(&t.run) && !t.server.is_first_loading())
             .collect();
         let Some(t) = targets.iter().find(|t| t.caps().semantic_tokens_full()).or(targets.first()) else {
             return Ok(None);
@@ -103,6 +103,10 @@ impl LspManager {
             }
             Err(e) => return Err(e),
         };
+        // The server said that it is loading after it was asked.
+        if t.server.is_first_loading() {
+            return Ok(None);
+        }
         Ok(Some(self.decoded_semantic_tokens(t, &snap, &data, false)))
     }
 
@@ -119,7 +123,7 @@ impl LspManager {
             .doc_ready_targets(&snap, &snap.servers, |c| c.semantic_tokens_range() && c.semantic_legend.is_some())
             .await
             .into_iter()
-            .filter(|t| !t.server.roslyn_loading_workspace(&t.run))
+            .filter(|t| !t.server.roslyn_loading_workspace(&t.run) && !t.server.is_first_loading())
             .collect();
         let Some(t) = targets.first() else { return Ok(None) };
         let params = json!({ "textDocument": snap.ident(), "range": snap.range(t, range) });
