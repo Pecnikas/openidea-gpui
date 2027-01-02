@@ -855,6 +855,8 @@ spell_check always
 spell_save_to_dictionary always
 spell_suggest always
 sqlx_project_structs trusted
+ssh_add_config always
+ssh_connect always
 ssh_connected always
 ssh_disconnect always
 ssh_legacy_passwords always

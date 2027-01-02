@@ -3,6 +3,7 @@
 use super::*;
 
 const DEPLOYMENT: &str = "deployment";
+const SSH_CONFIGS: &str = "ssh.configs";
 
 impl Workspace {
     /// The deployment settings in force for this window (the project's over the global ones), of the project's machine.
@@ -60,8 +61,9 @@ impl Workspace {
         cx.notify();
     }
 
-    pub(super) fn ssh_configurations(&self) -> Vec<ide_core::remote_settings::SshConfiguration> {
-        self.backend.host.global_settings.effective().ssh.configs
+    /// The SSH configurations of the machine that connects: the project's.
+    pub(crate) fn ssh_configurations(&self) -> Vec<ide_core::remote_settings::SshConfiguration> {
+        self.backend.project_value(SSH_CONFIGS, |s| s.ssh.configs.clone())
     }
 
     /// How the SSH configuration (or FTP server) `key` signs in, and the `user@host` it names.
@@ -560,7 +562,7 @@ impl Workspace {
         view: &Entity<crate::infra::deploy::ConfigDialog>,
         cx: &mut Context<Self>,
     ) {
-        let configs = ops::project::settings_get_global(&self.backend.host).ssh.configs;
+        let configs = self.ssh_configurations();
         let ssh_ids: Vec<String> = configs.iter().map(|c| c.id.clone()).collect();
         let server_ids: Vec<String> = self.deployment_settings().servers.iter().map(|s| s.id.clone()).collect();
         let (ssh, server) = crate::infra::deploy::server_from(form, &ssh_ids, &server_ids);
@@ -590,20 +592,27 @@ impl Workspace {
         &mut self,
         ssh: ide_core::remote_settings::SshConfiguration,
         server: ide_core::remote_settings::DeploymentServer,
-        cx: &App,
+        cx: &mut Context<Self>,
     ) -> Task<ide_core::IdeResult<()>> {
-        let (host, w) = (self.backend.host.clone(), self.backend.window.clone());
-        let mut configs = ops::project::settings_get_global(&host).ssh.configs;
-        configs.push(ssh);
-        let (scope, value) = (ide_workspace::SettingsScope::Global, serde_json::json!(configs).to_string());
-        if let Err(e) = ops::project::settings_set(&host, &w, scope, "ssh.configs".into(), value) {
-            return Task::ready(Err(e));
-        }
-        self.change_deployment(cx, move |d| {
-            if d.servers.is_empty() && d.default_server.is_empty() {
-                d.default_server = server.id.clone();
+        let added = self.backend.call(cx, move |host, w| async move { ops::ssh::ssh_add_config(&host, &w, ssh).await });
+        cx.spawn(async move |this, cx| {
+            added.await?;
+            let listed = this.update(cx, |this, cx| {
+                let remote = this.backend.is_remote();
+                remote.then(|| this.backend.current_project_value::<serde_json::Value>(SSH_CONFIGS, cx))
+            });
+            if let Ok(Some(listed)) = listed {
+                listed.await?;
             }
-            d.servers.push(server);
+            let stored = this.update(cx, |this, cx| {
+                this.change_deployment(cx, move |d| {
+                    if d.servers.is_empty() && d.default_server.is_empty() {
+                        d.default_server = server.id.clone();
+                    }
+                    d.servers.push(server);
+                })
+            });
+            stored.map_err(|_| ide_core::IdeError::cancelled())?.await
         })
     }
 

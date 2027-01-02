@@ -8,9 +8,33 @@ use ide_core::event::NotifyLevel;
 use ide_core::remote_settings::SshConfiguration;
 use ide_core::{IdeError, IdeEvent, IdeResult};
 use ide_ssh::secrets::LegacyPasswordAction;
+use ide_workspace::SettingsScope;
+use std::sync::Arc;
+
+/// Adds `config` to the user's SSH configurations on the machine that connects.
+#[command(trust = always)]
+pub async fn ssh_add_config(host: &Arc<Host>, window: &str, config: SshConfiguration) -> IdeResult<()> {
+    let (host, window) = (host.clone(), window.to_owned());
+    crate::ops::blocking(move || {
+        let mut configs = host.global_settings.effective().ssh.configs;
+        if configs.iter().any(|c| c.id == config.id) {
+            return Err(IdeError::invalid(format!("The SSH configuration {} is there already", config.id)));
+        }
+        configs.push(config);
+        let value = serde_json::to_string(&configs).map_err(|e| IdeError::internal(e.to_string()))?;
+        crate::ops::project::settings_set(&host, &window, SettingsScope::Global, "ssh.configs".into(), value).map(drop)
+    })
+    .await
+}
+
+/// Connects with the configuration `id`, for a terminal or a file list that follows.
+#[command(trust = always)]
+pub async fn ssh_connect(host: &Host, id: String) -> IdeResult<()> {
+    host.ssh.session(&id).await.map(drop)
+}
 
 /// Test Connection: connects with `config` as edited (not necessarily saved).
-#[command(trust = always, remote = local)]
+#[command(trust = always)]
 pub async fn ssh_test(
     host: &Host,
     config: SshConfiguration,
@@ -21,7 +45,7 @@ pub async fn ssh_test(
 }
 
 /// Remembers the password / passphrase of configuration `id` (`None` forgets it).
-#[command(trust = always, remote = local)]
+#[command(trust = always)]
 pub async fn ssh_set_secret(host: &Host, window: &str, id: String, secret: Option<String>, save: bool) {
     let ssh = host.ssh.clone();
     let sink = host.window_sink(window);
@@ -45,7 +69,7 @@ pub async fn ssh_set_secret(host: &Host, window: &str, id: String, secret: Optio
 }
 
 /// `Some` means legacy credentials remain in plaintext on this host.
-#[command(trust = always, remote = local)]
+#[command(trust = always)]
 pub async fn ssh_legacy_passwords(host: &Host, action: LegacyPasswordAction) -> IdeResult<Option<String>> {
     let ssh = host.ssh.clone();
     tokio::task::spawn_blocking(move || ssh.resolve_legacy_passwords(action))
@@ -54,7 +78,7 @@ pub async fn ssh_legacy_passwords(host: &Host, action: LegacyPasswordAction) -> 
 }
 
 /// Whether a password is saved under `key` (an FTP deployment server's).
-#[command(trust = always, remote = local)]
+#[command(trust = always)]
 pub async fn ssh_password_saved(host: &Host, key: String) -> bool {
     let ssh = host.ssh.clone();
     match tokio::task::spawn_blocking(move || ssh.password_saved(&key)).await {
@@ -67,7 +91,7 @@ pub async fn ssh_password_saved(host: &Host, key: String) -> bool {
 }
 
 /// Whether connecting with configuration `id` needs a password first.
-#[command(trust = always, remote = local)]
+#[command(trust = always)]
 pub async fn ssh_needs_secret(host: &Host, id: String) -> IdeResult<bool> {
     let ssh = host.ssh.clone();
     tokio::task::spawn_blocking(move || {
@@ -79,24 +103,26 @@ pub async fn ssh_needs_secret(host: &Host, id: String) -> IdeResult<bool> {
 }
 
 /// Trusts the host key that failed the last connection of configuration `id`.
-#[command(trust = always, remote = local)]
+#[command(trust = always)]
 pub async fn ssh_trust_host(host: &Host, id: String) -> IdeResult<()> {
     host.ssh.trust_host(&id).await
 }
 
 /// Ids of the configurations with an open connection.
-#[command(trust = always, remote = local)]
+#[command(trust = always)]
 pub fn ssh_connected(host: &Host) -> Vec<String> {
     host.ssh.connected()
 }
 
-#[command(trust = always, remote = local)]
+#[command(trust = always)]
 pub fn ssh_disconnect(host: &Host, id: String) {
     host.ssh.disconnect(&id);
 }
 
 ide_command::domain!(
     ssh:
+    ssh_add_config,
+    ssh_connect,
     ssh_connected,
     ssh_disconnect,
     ssh_legacy_passwords,

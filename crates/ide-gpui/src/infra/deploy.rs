@@ -1759,7 +1759,7 @@ impl Workspace {
 
     /// Tools › Start SSH Session: a terminal on one of the SSH configurations, in its start directory.
     pub fn choose_ssh_session(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let configs = ops::project::settings_get_global(&self.backend().host).ssh.configs;
+        let configs = self.ssh_configurations();
         if configs.is_empty() {
             let text =
                 crate::app::locale::text("Add an SSH configuration in Settings \u{203a} Tools \u{203a} SSH first");
@@ -1793,7 +1793,7 @@ impl Workspace {
             id.clone(),
             move |backend, cx| {
                 let id = config.clone();
-                backend.call_trusted(cx, move |host, _| async move { host.ssh.session(&id).await.map(drop) })
+                backend.call_trusted(cx, move |host, _| async move { ops::ssh::ssh_connect(&host, id).await })
             },
             window,
             cx,

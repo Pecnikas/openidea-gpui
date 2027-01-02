@@ -106,8 +106,8 @@ After the project opens you are asked whether to trust it, as for a local folder
 - Remote projects appear in the recent projects list on the Welcome screen, so you can reopen them from there.
 - Language servers, debuggers and other tools that OpenIDEA installs go to the remote host, under
   `~/.openidea/data`.
-- Your keymap, appearance, editor font and colour scheme stay on the desktop. Project and tool settings live on the
-  host.
+- Your user settings, such as the keymap, appearance, editor font and colour scheme, stay on the desktop. The project's
+  own settings are in its `.openidea/settings.toml` on the host: **This project** in Settings shows and changes them.
 - **Keep Backend Running** when closing a remote window, or **File › Disconnect from Remote Host**, leaves the remote IDE backend and its workloads running. Reopen the project to reattach.
 - **Stop Backend** when closing the window, or **File › Stop Remote Backend**, shuts down the backend and its workloads. See [Stopping a remote backend](/en/guide/remote/server#closing-or-stopping-a-remote-backend) for idle timeout and manual cleanup.
 
@@ -176,7 +176,10 @@ target.
 - **Run targets** (**Settings › Build, Execution, Deployment › Run Targets**) run a configuration on an SSH host. See
   [Run configurations](/en/guide/run).
 - **Data sources** can connect through an SSH tunnel. See [Database](/en/guide/database).
-- **Tools › Deployment** uploads, downloads and syncs project files with a server over SFTP, FTP or FTPS.
+- **Tools › Deployment** uploads, downloads and syncs project files with a server over SFTP, FTP or FTPS. In a remote
+  window the host connects to that server, so the SSH configuration of a server you add there, its trusted host key and
+  its password are kept for your user on the host, not on the desktop. **Start SSH Session** lists the host's
+  configurations there too.
 
 ## Limits
 
