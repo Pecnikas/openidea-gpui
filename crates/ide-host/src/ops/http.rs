@@ -170,6 +170,7 @@ async fn execute_http(
                     env_mount: ctx.mount_root.as_deref(),
                     env_dir: env_dir_prepare.as_deref(),
                     cookies: Some(&cookies_prepare),
+                    script_time: ide_http::SCRIPT_TIME,
                 },
                 &globals_prepare,
                 &cancel_prepare,
@@ -302,6 +303,7 @@ pub async fn http_curl(
                 env_mount: ctx.mount_root.as_deref(),
                 env_dir: env_dir.as_deref(),
                 cookies: cookies.as_ref(),
+                script_time: ide_http::SCRIPT_TIME,
             },
             &globals,
         )

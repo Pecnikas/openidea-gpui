@@ -57,7 +57,7 @@ Link the folder with `openidea-plugin link`, then after each `openidea-plugin bu
 
 - `host::log(level, message)` writes to the IDE log, tagged with the plugin id.
 - `eprintln!` output is logged too, and a panic's message is shown with the crash.
-- The log goes to standard output, and by default only errors do. Start the IDE from a terminal with `RUST_LOG=info,ide_plugin=trace` to see every line of a plugin.
+- The log is `openidea.log`, which **Show Log** in Find Action selects. It has the lines of a plugin from level info. Start the IDE from a terminal with `RUST_LOG=info,ide_plugin=trace` to get every line, on standard output too.
 
 For output the user should see, use an Output channel (`host::output_append`, API 1.4) or a notification instead.
 

@@ -206,8 +206,6 @@ impl DatabasePanel {
         self.columns.get(&node).map(|d| d.columns.iter().map(|c| (c.name.clone(), column_detail(c))).collect())
     }
 
-    // -- Table sizes
-
     /// Show Table Sizes: the size of every table with its indexes, off until asked for.
     pub fn toggle_sizes(&mut self, cx: &mut Context<Self>) {
         self.tree.show_sizes = !self.tree.show_sizes;
@@ -247,8 +245,6 @@ impl DatabasePanel {
         })
         .detach();
     }
-
-    // -- Drop
 
     /// What Drop would drop: a selection of tables and views of one schema, or of materialized views alone; `None`
     /// for any other selection and for a read-only source.
@@ -359,8 +355,6 @@ impl DatabasePanel {
         })
         .detach();
     }
-
-    // -- Keyboard and menu
 
     fn key(&mut self, e: &KeyDownEvent, _: &mut Window, cx: &mut Context<Self>) {
         let held = e.keystroke.modifiers;

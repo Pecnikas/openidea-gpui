@@ -7,7 +7,7 @@ use ide_plugin::{ConsoleLinkRule, ConsoleRule};
 use regex_syntax::hir::{Class, ClassUnicode, ClassUnicodeRange, Hir, HirKind, Look};
 
 pub(crate) const MAX_RULES: usize = 100;
-/// The characters of a line the windows match rules against (`src/ui/consoleRules.ts`).
+/// The characters of a line the windows match rules against.
 const LINE_LEN: u64 = 2000;
 /// About 4 · 2000², a few milliseconds of `RegExp` work for one line.
 const MAX_STEPS: u64 = 4 * LINE_LEN * LINE_LEN;

@@ -218,9 +218,9 @@ pub(super) fn ruby_shebang(text: &str) -> bool {
     })
 }
 
-/// How a Ruby target runs (web `targetConfig` with the detected `rake test` or Minitest configuration): through the
-/// project's `rake test` when its Rakefile has a test task, else `ruby -Ilib -Itest`, both through Bundler with a
-/// Gemfile. Minitest's `--name=` names one test exactly, a class or a module by a pattern.
+/// How a Ruby target runs: through the project's `rake test` when its Rakefile has a test task, else `ruby -Ilib
+/// -Itest`, both through Bundler with a Gemfile. Minitest's `--name=` names one test exactly, a class or a module by a
+/// pattern.
 pub(super) fn ruby_config(
     target: &Target,
     file: &Path,

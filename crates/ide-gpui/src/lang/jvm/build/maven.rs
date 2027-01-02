@@ -2,6 +2,7 @@
 //! goals, dependencies, Maven run configurations and modules. A phase or goal runs in the Run window; the toolbar reloads
 //! the projects and keeps the Offline and Skip Tests toggles, and a click on a profile changes it.
 
+use super::sync::{Sync, load_options, store_options};
 use crate::backend::{Backend, BackendEvent};
 use crate::lang::jvm::build::loadchanges::LoadTool;
 use crate::plugins::ui::buildtools::{self, BuildNode};
@@ -121,17 +122,6 @@ impl Default for Options {
 }
 
 const OPTIONS_KEY: &str = "maven-options";
-
-fn load_options(data: &Path, root: &Path) -> Options {
-    let all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
-    all.get(&root.display().to_string()).cloned().unwrap_or_default()
-}
-
-fn store_options(data: &Path, root: &Path, options: Options) {
-    let mut all: BTreeMap<String, Options> = crate::app::session::ui_load(data, OPTIONS_KEY).unwrap_or_default();
-    all.insert(root.display().to_string(), options);
-    crate::app::session::ui_store(data, OPTIONS_KEY, &all);
-}
 
 /// Whether a Maven run gets the profile.
 fn is_active(profile: &MavenProfile, options: &Options) -> bool {
@@ -493,11 +483,6 @@ pub fn settings_xml(root: &Path, configured: &str, home: &Path) -> PathBuf {
     }
 }
 
-enum Sync {
-    Idle,
-    Running { request: RequestId, message: String },
-}
-
 pub struct MavenPanel {
     workspace: WeakEntity<Workspace>,
     backend: Backend,
@@ -580,7 +565,7 @@ impl MavenPanel {
 
     /// The project is open: reads its Maven projects and what the window keeps for it.
     pub fn project_opened(&mut self, root: PathBuf, cx: &mut Context<Self>) {
-        self.options = load_options(&self.backend.dirs.data, &root);
+        self.options = load_options(&self.backend.dirs.data, OPTIONS_KEY, &root);
         self.root = Some(root);
         self.model = None;
         self.open.clear();
@@ -609,7 +594,7 @@ impl MavenPanel {
     }
 
     pub fn is_syncing(&self) -> bool {
-        matches!(self.sync, Sync::Running { .. })
+        self.sync.is_running()
     }
 
     pub fn error(&self) -> Option<&str> {
@@ -842,16 +827,14 @@ impl MavenPanel {
     }
 
     pub fn cancel_reload(&mut self, cx: &mut Context<Self>) {
-        if let Sync::Running { request, .. } = self.sync {
-            ops::project::cancel_request(&self.backend.host, request);
-        }
+        self.sync.cancel(&self.backend.host);
         cx.notify();
     }
 
     fn change_options(&mut self, change: impl FnOnce(&mut Options), cx: &mut Context<Self>) {
         change(&mut self.options);
         if let Some(root) = &self.root {
-            store_options(&self.backend.dirs.data, root, self.options.clone());
+            store_options(&self.backend.dirs.data, OPTIONS_KEY, root, self.options.clone());
         }
         cx.notify();
     }

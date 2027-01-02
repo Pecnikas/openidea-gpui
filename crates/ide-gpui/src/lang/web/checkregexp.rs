@@ -1,4 +1,4 @@
-//! Check RegExp (Alt+Enter on a JavaScript or TypeScript regular expression, `features/check-regexp` of the web): tries
+//! Check RegExp (Alt+Enter on a JavaScript or TypeScript regular expression): tries
 //! the expression on a sample while either is typed, in a JavaScript engine that stops a match after a time limit. An
 //! edited expression goes back to the file when the dialog closes, as one undo step.
 
@@ -6,6 +6,7 @@ use crate::ui::theme;
 use gpui_kit::component::input::{EditorState, Input, InputEvent, InputState, Textarea, TextareaState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_text::{line_end, line_start};
 use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,7 +29,7 @@ pub fn literal_at(language: &str, text: &str, at: usize) -> Option<Literal> {
     if !matches!(language, "javascript" | "javascriptreact" | "typescript" | "typescriptreact") {
         return None;
     }
-    let line = text[..at].rfind('\n').map_or(0, |i| i + 1)..text[at..].find('\n').map_or(text.len(), |i| at + i);
+    let line = line_start(text, at)..line_end(text, at);
     if text[line].matches('/').count() < 2 {
         return None;
     }

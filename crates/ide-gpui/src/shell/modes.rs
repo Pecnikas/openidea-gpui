@@ -1,7 +1,6 @@
-//! View › Appearance modes: Distraction Free Mode hides the tool windows, stripes, toolbar and status bar and
-//! centres the editor (the web's `distractionFree.ts`); Zen Mode is that in full screen (`zenMode.ts`);
-//! Presentation Mode adds a larger editor font and the Presentation Assistant, which shows the name and
-//! shortcut of each action run (`PresentationAssistant.tsx`). Leaving a mode restores what it hid.
+//! View › Appearance modes: Distraction Free Mode hides the tool windows, stripes, toolbar and status bar and centres
+//! the editor; Zen Mode is that in full screen; Presentation Mode adds a larger editor font and the Presentation
+//! Assistant, which shows the name and shortcut of each action run. Leaving a mode restores what it hid.
 
 use crate::shell::workspace::Workspace;
 use crate::ui::theme::{self, metrics};
@@ -109,19 +108,12 @@ impl Workspace {
         self.assistant_on = !self.assistant_on;
         ASSISTANT.set(self.assistant_on);
         let on = self.assistant_on.to_string();
-        self.backend()
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Global;
-                ide_host::ops::project::settings_set(
-                    &host,
-                    &w,
-                    Global,
-                    "appearance.presentationAssistant.enabled".into(),
-                    on,
-                )
-                .map(drop)
-            })
-            .detach();
+        self.backend().save_setting(
+            ide_workspace::SettingsScope::Global,
+            "appearance.presentationAssistant.enabled",
+            on,
+            cx,
+        );
         cx.set_menus(crate::shell::menus::menus());
         cx.notify();
     }
@@ -185,7 +177,7 @@ impl Workspace {
                         .border_color(p.border_popup)
                         .bg(p.popup)
                         .shadow(theme::popup_shadow(theme::is_dark(cx)))
-                        .text_size(px(20.))
+                        .text_size(metrics::fs_ui() + px(7.))
                         .text_color(p.fg_strong)
                         .child(shown.title.clone())
                         .children(

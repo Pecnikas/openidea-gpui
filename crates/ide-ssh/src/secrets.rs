@@ -772,7 +772,7 @@ mod tests {
         }
     }
 
-    /// Saving a password from a Tauri command runs on a tokio runtime; the
+    /// Saving a password from a command runs on a tokio runtime; the
     /// Secret Service's blocking client starts a runtime of its own and panics
     /// when both share a thread ("Cannot start a runtime from within a runtime").
     #[tokio::test(flavor = "multi_thread")]
