@@ -16,7 +16,7 @@ macro_rules! warn_with_output {
     }};
 }
 
-/// Names whose value in `name=value` is secret, in lower case; a part of a longer name counts.
+/// Names whose value (`name=value`, `name: value`, `--name value`) is secret, in lower case; a part of a longer name counts.
 const SECRET_NAMES: [&str; 13] = [
     "password",
     "passwd",
@@ -43,7 +43,7 @@ pub fn log_text(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
     for line in text.split_inclusive('\n') {
         if !quotes_source(line) {
-            out.push_str(&assigned_secrets(&quoted_value(line)));
+            out.push_str(&named_secrets(&quoted_value(line)));
         }
     }
     out
@@ -101,40 +101,64 @@ fn backslashes_before(text: &str, at: usize) -> usize {
     text.as_bytes()[..at].iter().rev().take_while(|b| **b == b'\\').count()
 }
 
-fn assigned_secrets(line: &str) -> String {
+/// The values of secret names: `password=x`, `password: x`, `--password x`, `"--password", "x"`.
+fn named_secrets(line: &str) -> String {
+    let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
     let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(at) = rest.find('=') {
-        let (before, value) = (&rest[..at], &rest[at + 1..]);
-        out.push_str(before);
-        out.push('=');
-        rest = value;
-        let is_name = |c: char| c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '.');
-        let before = before.trim_end();
-        let unquoted = before.trim_end_matches(['"', '\'', '\\']);
-        let start = unquoted.trim_end_matches(is_name).len();
-        let name = unquoted[start..].to_ascii_lowercase().replace('-', "_");
+    let (mut done, mut at) = (0, 0);
+    while let Some(start) = line[at..].find(is_name).map(|found| at + found) {
+        at = line[start..].find(|c| !is_name(c)).map_or(line.len(), |length| start + length);
+        let name = line[start..at].to_ascii_lowercase().replace('-', "_");
         if !SECRET_NAMES.iter().any(|secret| name.contains(secret)) {
             continue;
         }
-        let value = value.trim_start_matches(' ');
-        // `password="a b"`, or the whole argument in quotes: `"-Dpassword=a b"`.
-        let around = Quote::before(&before[..start]).filter(|_| unquoted.len() == before.len());
-        let end = if let Some(quote) = Quote::opening(value) {
-            quote.closing(&value[quote.len()..]).map(|mark| quote.len() + mark.end)
-        } else if let Some(quote) = around {
-            quote.closing(value).map(|mark| mark.start)
-        } else {
-            value.find(|c: char| c.is_whitespace() || matches!(c, '&' | ',' | ';' | ')'))
-        };
-        let end = end.unwrap_or(value.trim_end().len());
-        if end > 0 {
-            out.push_str("<REDACTED>");
-            rest = &value[end..];
-        }
+        let Some(value) = value_after(line, start, at) else { continue };
+        out.push_str(&line[done..value.start]);
+        out.push_str("<REDACTED>");
+        (done, at) = (value.end, value.end);
     }
-    out.push_str(rest);
+    out.push_str(&line[done..]);
     out
+}
+
+/// What follows the secret name at `start..end` of `line` and is to be hidden; the blanks after a `=` go with it.
+fn value_after(line: &str, start: usize, end: usize) -> Option<Range<usize>> {
+    let after = line[end..].trim_start_matches(['"', '\'', '\\']);
+    let name_closed = after.len() < line.len() - end;
+    let place = |rest: &str| line.len() - rest.len();
+    let sign = after.trim_start_matches(' ');
+    let yaml = sign.starts_with(':');
+    let (from, value) = if let Some(value) = sign.strip_prefix('=') {
+        (place(value), value.trim_start_matches([' ', '=']))
+    } else if yaml && !sign.starts_with("::") && !line[..start].ends_with("::") {
+        let value = sign[1..].trim_start_matches([' ', '=']);
+        (place(value), value)
+    } else if line[start..].starts_with('-') {
+        // The value is the next argument, unless that is a flag.
+        let value = after.strip_prefix(',').unwrap_or(after).trim_start_matches(' ');
+        let flag = value.trim_start_matches(['"', '\'', '\\']).starts_with('-');
+        if flag || !line[..place(value)].ends_with(' ') {
+            return None;
+        }
+        (place(value), value)
+    } else {
+        return None;
+    };
+    let inner = value.strip_prefix("Some(").unwrap_or(value);
+    // `password="a b"`, or the whole argument in quotes: `"-Dpassword=a b"`.
+    let around = Quote::before(&line[..start]).filter(|_| !name_closed);
+    let length = if let Some(quote) = Quote::opening(inner) {
+        let opened = value.len() - inner.len() + quote.len();
+        quote.closing(&value[opened..]).map(|mark| opened + mark.end)
+    } else if let Some(quote) = around {
+        quote.closing(value).map(|mark| mark.start)
+    } else if yaml {
+        None
+    } else {
+        value.find(|c: char| c.is_whitespace() || matches!(c, '&' | ',' | ';' | ')'))
+    };
+    let length = length.unwrap_or(value.trim_end().len());
+    (length > 0).then(|| from..place(value) + length)
 }
 
 /// `input` without authorization headers, credentials in URLs, bearer tokens and the keys of well-known services.
@@ -243,6 +267,13 @@ mod tests {
             ("total_ms=12 path=/a/b", "total_ms=12 path=/a/b"),
             ("пароль password=ёж", "пароль password=<REDACTED>"),
             ("\x1b[31mred\x1b[0m", "red"),
+            ("  password: hunter 2, or so\n  user: me\n", "  password: <REDACTED>\n  user: me\n"),
+            ("login --password hunter2 --verbose", "login --password <REDACTED> --verbose"),
+            ("login --password-stdin --verbose", "login --password-stdin --verbose"),
+            ("login --token -v", "login --token -v"),
+            ("WARN ide_host::secrets: the store is locked", "WARN ide_host::secrets: the store is locked"),
+            ("ide::token::refresh failed", "ide::token::refresh failed"),
+            ("the password is wrong", "the password is wrong"),
         ] {
             assert_eq!(log_text(text), logged);
         }
@@ -273,6 +304,16 @@ mod tests {
             r#""mvn" "-Ddb.password=hunter2 x" "next""#,
             r#"args: ["--token=\"hunter2 x\"", "next"]"#,
             r#"a "{\"q\": \"token=\\\"hunter2 x\\\"\"}" next"#,
+            r#"password=Some("hunter2 x") next"#,
+            r#"Login { password: "hunter2 x", next: 1 }"#,
+            r#"Login { token: Some("hunter2 x"), next: 1 }"#,
+            r#"{"password":"hunter2 x","next":1}"#,
+            r#""password: hunter2 x" next"#,
+            r#"token := "hunter2 x" next"#,
+            r#"mvn --password "hunter2 x" next"#,
+            r#""mvn" "--api-key" "hunter2 x" "next""#,
+            r#"["--token", "hunter2 x", "next"]"#,
+            r#""[\"--token\", \"hunter2 x\", \"next\"]""#,
             r#"invalid value: string "hunter2 x", expected a, invalid type: string "b", expected c, next"#,
         ] {
             let logged = log_text(form);
@@ -284,7 +325,20 @@ mod tests {
 
     #[test]
     fn a_long_line_takes_linear_time() {
-        for part in ["a://", "token=", "token=\"", "bearer ", "password=\\\"", "=", "\"", "sk-", "\\"] {
+        for part in [
+            "a://",
+            "token=",
+            "token=\"",
+            "token: ",
+            "--token ",
+            "token ",
+            "bearer ",
+            "password=\\\"",
+            "=",
+            "\"",
+            "sk-",
+            "\\",
+        ] {
             let text = part.repeat(1_000_000 / part.len());
             let started = std::time::Instant::now();
             log_text(&text);
@@ -305,8 +359,12 @@ mod tests {
             let middle: String = (0..below(5)).map(|_| PARTS[below(PARTS.len())]).collect();
             let secret = format!("ZZ{middle}ZZ");
             let name = ["password", "-Ddb.password", "--api-key"][below(3)];
-            let mut text =
-                if below(2) == 0 { format!("{:?}", format!("{name}={secret}")) } else { format!("{name}={secret:?}") };
+            let sign = ["=", ": "][below(2)];
+            let mut text = match below(3) {
+                0 => format!("{:?}", format!("{name}{sign}{secret}")),
+                1 => format!("{name}{sign}{secret:?}"),
+                _ => format!("{:?}", ["--password", secret.as_str()]),
+            };
             for _ in 0..below(3) {
                 text = format!("{:?}", [text.as_str(), "next"]);
             }

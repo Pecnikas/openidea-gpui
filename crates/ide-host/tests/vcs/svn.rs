@@ -1161,7 +1161,7 @@ async fn a_working_copy_through_the_server_protocol() {
     assert_eq!(status[0]["unstaged"], "untracked");
     let options = json!({ "amend": false, "signOff": false, "author": null, "runHooks": true, "stage": [notes] });
     let commit = json!({
-        "repo": null, "message": "Add notes", "options": options, "request": 1, "onOutput": { "$channel": 1 },
+        "repo": null, "message": "Add notes", "options": options, "request": 1, "onNote": { "$channel": 1 },
     });
     let revision = invoke("vcs_commit", commit).await.unwrap();
     assert_eq!(revision, "2");

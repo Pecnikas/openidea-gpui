@@ -120,6 +120,23 @@ fn a_file_changed_on_disk_is_scanned_again_and_the_scope_tab_lists_the_open_file
     assert_eq!(open[0].1, vec![item(0, "FIXME", "FIXME: later")]);
 }
 
+#[gpui_kit::test]
+fn a_source_folder_named_like_build_output_is_scanned_again(cx: &mut TestAppContext) {
+    let mut rig = rig_with(
+        cx,
+        &[("Cargo.toml", b""), ("src/build/a.rs", b"fn a() {}\n"), ("java/b/dist/B.java", b"package b.dist;\n")],
+    );
+    let panel = panel(&mut rig);
+    assert!(scanned(&mut rig, &panel).is_empty());
+    std::fs::write(rig.project().join("src/build/a.rs"), b"// TODO: one\n").unwrap();
+    std::fs::write(rig.project().join("java/b/dist/B.java"), b"package b.dist;\n// TODO: two\n").unwrap();
+    let p = panel.clone();
+    rig.until("the rescan", move |cx| {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        p.read_with(cx, |p, cx| p.shown(cx).len() == 2)
+    });
+}
+
 fn click(rig: &mut Rig, selector: &'static str, button: MouseButton) {
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());

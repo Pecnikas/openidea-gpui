@@ -72,7 +72,7 @@ fn files_naming(root: &Path, name: &str) -> Vec<PathBuf> {
             let file = file.to_string_lossy();
             let Ok(kind) = entry.file_type() else { continue };
             if kind.is_dir() {
-                if !(file.starts_with('.') || matches!(&*file, "build" | "target" | "node_modules" | "out")) {
+                if ide_core::folders::is_searched_dir(root, &path) {
                     stack.push(path);
                 }
             } else if file.ends_with(".kt") && read < NAME_SCAN_LIMIT {
@@ -668,6 +668,11 @@ mod tests {
         let mut found = files_naming(&root, "price");
         found.sort();
         assert_eq!(found, [src.join("A.kt"), src.join("B.kt")]);
+
+        let package = src.join("com/acme/build");
+        std::fs::create_dir_all(&package).unwrap();
+        std::fs::write(package.join("E.kt"), "package com.acme.build\nval e = price()").unwrap();
+        assert!(files_naming(&root, "price").contains(&package.join("E.kt")), "a package named like output");
     }
 
     struct Missing;

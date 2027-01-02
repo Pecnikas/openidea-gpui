@@ -60,8 +60,9 @@ fn log_dependency() {
 }
 
 fn start(data: &Path, role: &str, rust_log: Option<&str>) -> std::process::Child {
+    let helper = format!("{}::app", module_path!().split_once("::").unwrap().1);
     let mut command = Command::new(std::env::current_exe().unwrap());
-    command.args(["--ignored", "--exact", "app"]).env(DATA, data).env(ROLE, role).env_remove("RUST_LOG");
+    command.args(["--ignored", "--exact", &helper]).env(DATA, data).env(ROLE, role).env_remove("RUST_LOG");
     if let Some(filter) = rust_log {
         command.env("RUST_LOG", filter);
     }
