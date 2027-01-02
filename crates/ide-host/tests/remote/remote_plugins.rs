@@ -1502,13 +1502,11 @@ async fn a_server_without_plugins_leaves_those_of_an_earlier_version_alone() {
     std::fs::copy(fixture("checkstyle").join("plugin.toml"), installed.join("plugin.toml")).unwrap();
 
     let peer = start_server_with(&["--stdio"], &home, &project, Arc::new(Client::default())).await;
-    for (command, args) in [
-        ("plugin_sync_languages", json!({ "languages": [] })),
-        ("plugin_run_command", json!({ "pluginId": "test.checkstyle", "commandId": "check" })),
-    ] {
-        let error = invoke(&peer, command, args).await.unwrap_err();
-        assert!(error.message.contains(command), "{command}: {error:?}");
-    }
+    let sync = invoke(&peer, "plugin_sync_languages", json!({ "languages": [] })).await.unwrap_err();
+    assert!(sync.message.contains("plugin_sync_languages"), "no such command: {sync:?}");
+    let run = json!({ "pluginId": "test.checkstyle", "commandId": "check" });
+    let run = invoke(&peer, "plugin_run_command", run).await.unwrap_err();
+    assert_eq!(run.kind, ide_core::error::ErrorKind::Unavailable, "{run:?}");
     let left: Vec<_> =
         std::fs::read_dir(data.join("remote-plugins")).unwrap().flatten().map(|e| e.file_name()).collect();
     assert_eq!(left, ["test.checkstyle"]);
