@@ -28,7 +28,7 @@ fn build_tool(dir: &str, roots: &[SourceFolder]) -> Option<&'static str> {
     })
 }
 
-/// Generated sources inside a module's output folder (`target` for Maven, `build` for Gradle; web `outputFolderKind`).
+/// Generated sources inside a module's output folder (`target` for Maven, `build` for Gradle).
 fn generated_kind(rel: &str, roots: &[SourceFolder]) -> Option<icons::FolderKind> {
     let parts: Vec<&str> = rel.split('/').collect();
     for (i, out) in parts.iter().enumerate().take(parts.len().saturating_sub(1)) {

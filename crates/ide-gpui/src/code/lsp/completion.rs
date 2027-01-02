@@ -583,7 +583,7 @@ fn coordinate_items(
     let at = found.kind == K::ArtifactId;
     let at = at.then(|| crate::lang::rust::packages::manifest::bytes(text, found.from)).filter(|_| pom);
     let siblings = |o: &ide_build::maven::completion::PomCompletionOption| {
-        let edits = at.map(|at| crate::lang::jvm::build::pomcomplete::siblings(text, at, o)).unwrap_or_default();
+        let edits = at.map(|at| ide_buildfiles::pomcomplete::siblings(text, at, o)).unwrap_or_default();
         let pos = |byte: usize| utf16_pos(text, crate::lang::rust::packages::manifest::units(text, byte));
         let edit = |(r, new_text): (Range<usize>, String)| ide_core::TextEdit {
             range: ide_core::Range::new(pos(r.start), pos(r.end)),
@@ -672,7 +672,7 @@ impl CompletionProvider for Provider {
             .map(|_| text.to_string());
         let elements = self.view.upgrade().filter(|_| !only_templates && self.pom.get()).and_then(|v| {
             let unit = v.read(cx).indent.unit();
-            crate::lang::jvm::build::pomcomplete::elements(&text.to_string(), offset, &unit)
+            ide_buildfiles::pomcomplete::elements(&text.to_string(), offset, &unit)
         });
         let manifest =
             self.cargo_manifest.get().then(|| crate::lang::rust::packages::manifest::units(&text.to_string(), offset));
@@ -806,14 +806,11 @@ impl CompletionProvider for Provider {
                 if let Some((path, rope)) = makefile {
                     let whole = rope.to_string();
                     let found = tokio::task::spawn_blocking(move || {
-                        crate::lang::config::makefile::names::completion(&path, &whole, offset)
+                        ide_buildfiles::makefile_names::completion(&path, &whole, offset)
                     });
                     let items = found.await.ok().flatten().map(|(range, kind, names)| {
-                        let detail = if kind == crate::lang::config::makefile::names::Kind::Target {
-                            "target"
-                        } else {
-                            "variable"
-                        };
+                        let detail =
+                            if kind == ide_buildfiles::makefile_names::Kind::Target { "target" } else { "variable" };
                         let item =
                             |label: String| ide_buildfiles::compose::Item { insert: label.clone(), label, detail };
                         names.into_iter().map(|n| compose_item(&item(n), &rope, range.clone())).collect()
@@ -843,11 +840,11 @@ impl CompletionProvider for Provider {
                 }
                 if let Some((file, path, rope)) = expression {
                     let whole = rope.to_string();
-                    let documents = host.project(&w)?.documents.clone();
+                    let (host, w) = (host.clone(), w.clone());
                     let found = tokio::task::spawn_blocking(move || {
                         let read = |uses: &str| {
                             let used = crate::lang::config::workflows::local_file(&path, uses)?;
-                            documents.text_of(&used).or_else(|| std::fs::read_to_string(used).ok())
+                            crate::backend::text_of(&host, &w, &used).ok()
                         };
                         crate::lang::config::workflowexpr::complete(&whole, offset, file, explicit, &read)
                     });

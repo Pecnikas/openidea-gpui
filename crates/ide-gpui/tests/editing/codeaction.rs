@@ -109,7 +109,8 @@ fn alt_shift_enter_applies_the_preferred_fix_without_the_list(cx: &mut TestAppCo
 /// A provider with a fixed list, which notes the action it is asked to perform.
 struct Listed {
     name: &'static str,
-    actions: Vec<lsp_types::CodeAction>,
+    /// Its actions, or why it has none.
+    actions: Actions,
     performed: Rc<RefCell<Vec<String>>>,
 }
 
@@ -125,7 +126,7 @@ impl CodeActionProvider for Listed {
         _: &mut Window,
         _: &mut App,
     ) -> Task<Result<Vec<lsp_types::CodeAction>>> {
-        Task::ready(Ok(self.actions.clone()))
+        Task::ready(self.actions.clone().map_err(|why| ide_core::IdeError::unavailable(why).into()))
     }
 
     fn perform_code_action(
@@ -146,13 +147,14 @@ fn listed(title: &str, kind: &str, preferred: bool) -> lsp_types::CodeAction {
     lsp_types::CodeAction { title: title.into(), kind, is_preferred: Some(preferred), ..Default::default() }
 }
 
-/// A tab whose actions come from a `server` and, after it, from `ours`. Returns what the list shows after alt-enter
-/// and what alt-enter, Enter and then alt-shift-enter perform.
-fn shown_and_performed(
+type Actions = std::result::Result<Vec<lsp_types::CodeAction>, &'static str>;
+
+/// A tab whose actions come from a `server` and, after it, from `ours`, and what they are asked to perform.
+fn listing(
     cx: &mut TestAppContext,
-    server: Vec<lsp_types::CodeAction>,
-    ours: Vec<lsp_types::CodeAction>,
-) -> (Vec<String>, Vec<String>) {
+    server: Actions,
+    ours: Actions,
+) -> (common::Rig, Entity<EditorState>, Rc<RefCell<Vec<String>>>) {
     let (mut rig, _) = rig_fake(cx, &[("a.txt", b"let value = 1;\n")]);
     rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
     let file = rig.project().join("a.txt");
@@ -167,6 +169,16 @@ fn shown_and_performed(
         let provider = |name, actions| Rc::new(Listed { name, actions, performed: performed.clone() });
         s.lsp_mut().code_action_providers = vec![provider("server", server), provider("ours", ours)];
     });
+    (rig, state, performed)
+}
+
+/// Returns what the list shows after alt-enter and what alt-enter, Enter and then alt-shift-enter perform.
+fn shown_and_performed(
+    cx: &mut TestAppContext,
+    server: Vec<lsp_types::CodeAction>,
+    ours: Vec<lsp_types::CodeAction>,
+) -> (Vec<String>, Vec<String>) {
+    let (mut rig, state, performed) = listing(cx, Ok(server), Ok(ours));
     rig.cx.simulate_keystrokes("alt-enter");
     rig.until("the list", |cx| state.read_with(cx, |s, _| s.code_action_menu_state().open));
     let titles = state
@@ -206,6 +218,29 @@ fn the_servers_preferred_fix_stays_first_when_ours_is_not_preferred(cx: &mut Tes
     );
     assert_eq!(titles, ["Import the class", "Ignore the problem", "Organize imports"]);
     assert_eq!(performed, ["server: Import the class"; 2]);
+}
+
+/// alt-shift-enter where nothing is a quick fix: it performs nothing and says `message`.
+fn nothing_to_fix(cx: &mut TestAppContext, server: Actions, message: &str) {
+    let intention = listed("Flip 'if-else'", "refactor.rewrite", true);
+    let (mut rig, _, performed) = listing(cx, server, Ok(vec![intention]));
+    rig.cx.simulate_keystrokes("alt-shift-enter");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.until("an answer", |cx| {
+        !performed.borrow().is_empty() || overlay.read_with(cx, |o, _| o.log().iter().any(|n| n.text == message))
+    });
+    assert_eq!(*performed.borrow(), Vec::<String>::new());
+}
+
+#[gpui_kit::test]
+fn an_intention_is_not_applied_as_a_quick_fix(cx: &mut TestAppContext) {
+    let server = Ok(vec![listed("Organize imports", "source.organizeImports", false)]);
+    nothing_to_fix(cx, server, "No quick fixes available");
+}
+
+#[gpui_kit::test]
+fn without_a_quick_fix_the_error_of_a_provider_is_shown(cx: &mut TestAppContext) {
+    nothing_to_fix(cx, Err("the server is still starting"), "the server is still starting");
 }
 
 /// Generate leaves its filter for the list it is about to open; a quick fix asked for before that takes none of it.
