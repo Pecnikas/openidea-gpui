@@ -6,10 +6,10 @@ description: "Find the lines and functions of a crate that its tests do not run.
 `mise run coverage` runs the tests of a crate and lists what they never ran. There is no percentage to reach, and CI does not measure it: use it to see whether the branches your change adds are tested, above all those that protect files, permissions and secrets.
 
 ```sh
-mise run coverage ide-vfs                          # one crate, or several
-mise run coverage                                  # the crates your branch changes
-mise run coverage ide-vcs --test repo              # one integration test; --lib for the unit tests
-mise run coverage ide-vcs --lib --filter shelf     # only the tests whose name contains this
+mise run coverage ide-vfs                              # one crate, or several
+mise run coverage                                      # the crates your branch changes
+mise run coverage ide-host --test vcs --filter svn::   # the tests of a module; --test is a target of the crate
+mise run coverage ide-vcs --lib --filter shelf         # only the unit tests whose name contains this
 ```
 
 ```text
@@ -37,4 +37,4 @@ A line that ran is not a line that is tested: nothing may have looked at the res
 
 The task installs [cargo-llvm-cov](https://github.com/taiki-e/cargo-llvm-cov) and the `llvm-tools` component of the toolchain. It needs Python 3.9 or later, and for `ide-gpui` on Linux `xvfb-run` when there is no display.
 
-The instrumented build has a folder of its own, `target/coverage`, so the first run compiles every dependency of the crate. Test files are built and run one at a time, each binary is deleted after its run, and the number of parallel compilers follows your CPUs and memory. `--keep` keeps the binaries, which makes the next run faster and needs the disk: about 1 GB for each test file of `ide-gpui`.
+The instrumented build has a folder of its own, `target/coverage`, so the first run compiles every dependency of the crate. Test targets are built and run one at a time, every test in a process of its own as with cargo-nextest. Each binary is deleted after its run, and the number of parallel compilers follows your CPUs and memory. `--keep` keeps the binaries, which makes the next run faster and needs the disk: about 1 GB for each test target of `ide-gpui`.
