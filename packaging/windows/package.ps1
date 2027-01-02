@@ -4,9 +4,9 @@ $root = (Resolve-Path "$PSScriptRoot/../..").Path
 $target = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { "$root/target" }
 $binary = "$target/release/openidea-gpui.exe"
 if (!(Test-Path -LiteralPath $binary -PathType Leaf)) { throw "Missing $binary" }
-$manifest = Get-Content -LiteralPath "$root/crates/ide-gpui/Cargo.toml" -Raw
+$manifest = Get-Content -LiteralPath "$root/Cargo.toml" -Raw
 if ($manifest -notmatch '(?m)^version\s*=\s*"([0-9]+\.[0-9]+\.[0-9]+[-.a-zA-Z0-9]*)"') {
-    throw "Cannot read ide-gpui version"
+    throw "Cannot read the version of $root/Cargo.toml"
 }
 $version = $Matches[1]
 

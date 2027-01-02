@@ -18,7 +18,7 @@ use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
 
-/// The web's `quickDocDelay` default: the wait before a pinned window follows the caret.
+/// The wait before a pinned window follows the caret.
 const FOLLOW_DELAY: Duration = Duration::from_millis(500);
 
 #[derive(Clone, Debug, PartialEq)]

@@ -4681,7 +4681,7 @@ Rebuild them after changing a plugin, the SDK or the WIT files:
 plugins/build.sh                         # all of them
 plugins/build.sh official/solidity       # one
 plugins/build.sh --check                 # what CI runs: nothing stale, everything builds
-cargo test -p ide-host --test plugins
+cargo nextest run -p ide-host --test plugins
 ```
 
 Next to each `dist/plugin.wasm`, `dist/plugin.wasm.sources` fingerprints the

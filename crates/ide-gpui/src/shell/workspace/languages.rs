@@ -295,8 +295,8 @@ impl Workspace {
         let task = cx.background_spawn({
             let root = root.clone();
             async move {
-                let found = crate::lang::web::npm::npminstall::check(&root, changed.as_deref());
-                crate::lang::web::npm::npminstall::with_manager(found, manager.as_deref().unwrap_or_default())
+                let found = ide_buildfiles::npminstall::check(&root, changed.as_deref());
+                ide_buildfiles::npminstall::with_manager(found, manager.as_deref().unwrap_or_default())
             }
         });
         cx.spawn(async move |this, cx| {
@@ -306,15 +306,15 @@ impl Workspace {
                     return;
                 }
                 type Action = std::rc::Rc<dyn Fn(&mut Window, &mut App)>;
-                for pending in found.into_iter().filter(crate::lang::web::npm::npminstall::take_new) {
+                for pending in found.into_iter().filter(ide_buildfiles::npminstall::take_new) {
                     let ws = cx.entity().downgrade();
-                    let config = crate::lang::web::npm::npminstall::install_config(&pending.root, pending.manager);
+                    let config = ide_buildfiles::npminstall::install_config(&pending.root, pending.manager);
                     let install: Action = std::rc::Rc::new(move |_: &mut Window, cx: &mut App| {
                         ws.update(cx, |w, cx| w.run_config(config.clone(), cx)).ok();
                     });
-                    let text = crate::lang::web::npm::npminstall::message(&pending, &root);
+                    let text = ide_buildfiles::npminstall::message(&pending, &root);
                     let ignore: Action = std::rc::Rc::new(move |_: &mut Window, _: &mut App| {
-                        crate::lang::web::npm::npminstall::ignore(&pending)
+                        ide_buildfiles::npminstall::ignore(&pending)
                     });
                     let topic =
                         crate::config::mutes::Topic { key: "npm-install".into(), name: "Install npm packages".into() };
