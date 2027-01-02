@@ -77,8 +77,18 @@ fn of(language: &str) -> &'static [Pattern] {
             (AndroidId, false, r"\bR\.id\.([A-Za-z_]\w*)"),
         ])
     });
-    static XML: LazyLock<Vec<Pattern>> =
-        LazyLock::new(|| patterns(&[(AndroidId, true, r#"["']@\+id/([A-Za-z_]\w*)["']"#)]));
+    // A layout of Android, a storyboard or a xib.
+    static XML: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
+        patterns(&[
+            (AndroidId, true, r#"["']@\+id/([A-Za-z_]\w*)["']"#),
+            (Accessibility, true, r#"<accessibility\b[^>]*?\bidentifier="([^"]+)""#),
+            (
+                Accessibility,
+                true,
+                r#"<userDefinedRuntimeAttribute\b[^>]*?\bkeyPath="accessibilityIdentifier"[^>]*?\bvalue="([^"]+)""#,
+            ),
+        ])
+    });
     static DART: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
         patterns(&[
             (FlutterKey, false, r#"(?:\bbyKey|\$)\(\s*(?:const\s+)?(?:Value)?Key(?:<String>)?\(\s*["']([^"'$]+)["']"#),
@@ -88,16 +98,19 @@ fn of(language: &str) -> &'static [Pattern] {
             (FlutterSemantics, true, r#"\bidentifier\s*:\s*["']([^"'$]+)["']"#),
         ])
     });
+    // Every query of `XCUIElementTypeQueryProvider` takes an identifier in its subscript.
     static SWIFT: LazyLock<Vec<Pattern>> = LazyLock::new(|| {
         patterns(&[
-            (Accessibility, true, r#"\baccessibilityIdentifier\s*(?:\(|=)\s*"([^"\\]+)""#),
-            // `app.buttons["save"]`, `app.descendants(matching: .any)["save"]`, `.element(matching: .any, identifier: "save")`
+            (Accessibility, true, r#"\b(?:setA|a)ccessibilityIdentifier\s*(?:\(|=|:)\s*@?"([^"\\]+)""#),
+            // `app.buttons["save"]`, `app.descendants(matching: .any)["save"]`, Objective-C's `app.buttons[@"save"]`
             (
                 Accessibility,
                 false,
-                r#"\.(?:activityIndicators|alerts|buttons|cells|checkBoxes|collectionViews|datePickers|images|keys|links|menuItems|navigationBars|otherElements|pickers|pickerWheels|popUpButtons|progressIndicators|scrollViews|searchFields|secureTextFields|segmentedControls|sheets|sliders|staticTexts|steppers|switches|tabBars|tables|tabs|textFields|textViews|toggles|toolbars|webViews|windows|descendants\([^()]*\)|children\([^()]*\))\[\s*"([^"\\]+)""#,
+                r#"\.(?:activityIndicators|alerts|browsers|buttons|cells|checkBoxes|collectionViews|colorWells|comboBoxes|datePickers|decrementArrows|dialogs|disclosedChildRows|disclosureTriangles|dockItems|drawers|grids|groups|handles|helpTags|icons|images|incrementArrows|keyboards|keys|layoutAreas|layoutItems|levelIndicators|links|maps|mattes|menuBarItems|menuBars|menuButtons|menuItems|menus|navigationBars|otherElements|outlineRows|outlines|pageIndicators|pickerWheels|pickers|popUpButtons|popovers|progressIndicators|radioButtons|radioGroups|ratingIndicators|relevanceIndicators|rulerMarkers|rulers|scrollBars|scrollViews|searchFields|secureTextFields|segmentedControls|sheets|sliders|splitGroups|splitters|staticTexts|statusBars|statusItems|steppers|switches|tabBars|tabGroups|tableColumns|tableRows|tables|tabs|textFields|textViews|timelines|toggles|toolbarButtons|toolbars|touchBars|valueIndicators|webViews|windows|descendants\([^()]*\)|children\([^()]*\))\s*\[\s*@?"([^"\\]+)""#,
             ),
+            // `.matching(identifier: "save")`, `.element(matching: .any, identifier: "save")`
             (Accessibility, false, r#"\bidentifier:\s*"([^"\\]+)""#),
+            (Accessibility, false, r#"\$0\.identifier\s*==\s*"([^"\\]+)""#),
         ])
     });
     match language {
@@ -106,7 +119,7 @@ fn of(language: &str) -> &'static [Pattern] {
         "kotlin" | "java" => &KOTLIN,
         "xml" => &XML,
         "dart" => &DART,
-        "swift" => &SWIFT,
+        "swift" | "objective-c" | "objective-cpp" => &SWIFT,
         _ => &[],
     }
 }
@@ -135,7 +148,7 @@ pub fn test_id_languages(kind: TestIdKind) -> &'static [&'static str] {
         TestIdKind::ComposeTag => &["kotlin"],
         TestIdKind::AndroidId => &["kotlin", "java", "xml"],
         TestIdKind::FlutterKey | TestIdKind::FlutterSemantics => &["dart"],
-        TestIdKind::Accessibility => &["swift"],
+        TestIdKind::Accessibility => &["swift", "objective-c", "objective-cpp", "xml"],
     }
 }
 
@@ -147,7 +160,7 @@ pub fn test_id_words(kind: TestIdKind) -> &'static [&'static str] {
         TestIdKind::AndroidId => &["android:id"],
         TestIdKind::FlutterKey => &["Key", "ValueKey"],
         TestIdKind::FlutterSemantics => &["identifier"],
-        TestIdKind::Accessibility => &["accessibilityIdentifier"],
+        TestIdKind::Accessibility => &["accessibilityIdentifier", "setAccessibilityIdentifier", "accessibility"],
     }
 }
 
@@ -251,6 +264,14 @@ element(by.id('mail'));
         let swift = "Button(\"Save\") {}.accessibilityIdentifier(\"save\")\nview.accessibilityIdentifier = \"list\"\n\
                      app.buttons[\"save\"].tap()\napp.descendants(matching: .any)[\"list\"].exists";
         assert_eq!(names("swift", swift), ["has save", "has list", "finds save", "finds list"]);
+        let more = "app.cells.containing(.button, identifier: \"row\").element\napp.toggles.allElementsBoundByIndex\
+                    .first { $0.identifier == \"wifi\" }\nfield.setAccessibilityIdentifier(\"mail\")";
+        assert_eq!(names("swift", more), ["finds row", "finds wifi", "has mail"]);
+        let objc = "view.accessibilityIdentifier = @\"save\";\n[app.buttons[@\"save\"] tap];";
+        assert_eq!(names("objective-c", objc), ["has save", "finds save"]);
+        let board = r#"<accessibility key="accessibilityConfiguration" identifier="login"/>
+<userDefinedRuntimeAttribute type="string" keyPath="accessibilityIdentifier" value="title"/>"#;
+        assert_eq!(names("xml", board), ["has login", "has title"]);
         assert!(names("rust", "getByTestId('a')").is_empty());
     }
 
