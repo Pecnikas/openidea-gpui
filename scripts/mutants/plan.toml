@@ -156,9 +156,6 @@ sample = 300
 [crate.ide-formats]
 tier = "b"
 args = ["--lib", "--test=compose", "--test=fixture", "--test=formats", "--test=project"]
-# Takes 23 s, all others together 1 s.
-filter = "not test(=deep_and_random_text_neither_overflows_nor_hangs)"
-slow_args = ["--test=formats"]
 sample = 300
 [crate.ide-http]
 tier = "b"
