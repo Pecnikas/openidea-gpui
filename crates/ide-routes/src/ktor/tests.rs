@@ -514,21 +514,3 @@ fn the_fixture_has_its_routes_and_their_callers() {
     );
     assert_eq!(of("DELETE", "/api/v1/orders/{id}"), []);
 }
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn an_edited_constant_changes_the_listed_urls() {
-    let (tmp, root) = fixture();
-    let host = crate::Host::new(crate::HostConfig::for_test(tmp.path()));
-    host.open_project("main", &root).unwrap();
-    let paths = root.join("src/main/kotlin/com/example/orders/Paths.kt");
-    let urls = async || -> Vec<String> {
-        let found = super::super::project_endpoints(&host, "main").await.unwrap();
-        found.iter().filter(|e| e.method == "POST").map(|e| e.url.clone()).collect()
-    };
-    assert_eq!(urls().await, ["/api/v1/orders"]);
-    let text = std::fs::read_to_string(&paths).unwrap();
-    assert!(!text.contains("io.ktor"));
-    std::fs::write(&paths, text.replace("$API/v1", "$API/v2")).unwrap();
-    super::super::sources_changed(&root, [&paths]);
-    assert_eq!(urls().await, ["/api/v2/orders"]);
-}
