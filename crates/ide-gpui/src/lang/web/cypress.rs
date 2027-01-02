@@ -77,7 +77,8 @@ pub struct Parser {
     given: Option<String>,
     spec: Option<String>,
     suites: Vec<String>,
-    open: Option<(Vec<String>, bool)>,
+    /// The last test that started, and how it ended when that is known already.
+    open: Option<(Vec<String>, Option<Status>)>,
 }
 
 impl Parser {
@@ -133,7 +134,7 @@ impl LineParser for Parser {
             "testStarted" => {
                 let path = self.path(&name);
                 events.push(Event::Result { path: path.clone(), status: Status::Running, ms: None });
-                self.open = Some((path, false));
+                self.open = Some((path, None));
             }
             "testFailed" | "testIgnored" => {
                 let failed = kind == "testFailed";
@@ -148,13 +149,17 @@ impl LineParser for Parser {
                     let output = details.lines().map(|l| Event::Output { path: path.clone(), line: l.to_owned() });
                     events.extend(output);
                 }
-                self.open = Some((path, true));
+                self.open = Some((path, Some(status)));
             }
             "testFinished" => {
-                if let Some((path, _)) = self.open.take().filter(|(_, done)| !done) {
-                    let ms = a.get("duration").and_then(|d| d.parse().ok());
-                    events.push(Event::Result { path, status: Status::Passed, ms });
-                }
+                // The time of a test that failed comes with its end.
+                let ms = a.get("duration").and_then(|d| d.parse().ok());
+                let status = match self.open.take() {
+                    Some((path, None)) => Some((path, Status::Passed)),
+                    Some((path, Some(Status::Failed))) if ms.is_some() => Some((path, Status::Failed)),
+                    _ => None,
+                };
+                events.extend(status.map(|(path, status)| Event::Result { path, status, ms }));
             }
             _ => {}
         }
@@ -163,7 +168,7 @@ impl LineParser for Parser {
 
     /// The browser crashed inside a test.
     fn end(&mut self) -> Vec<Event> {
-        let died = self.open.take().filter(|(_, done)| !done);
+        let died = self.open.take().filter(|(_, ended)| ended.is_none());
         died.map(|(path, _)| Event::Result { path, status: Status::Failed, ms: None }).into_iter().collect()
     }
 }
@@ -214,6 +219,7 @@ mod tests {
             [
                 (format!("{spec} > cart > adds"), Status::Passed, Some(7.)),
                 (format!("{spec} > cart > coupons [x] > fails 'here'"), Status::Failed, None),
+                (format!("{spec} > cart > coupons [x] > fails 'here'"), Status::Failed, Some(0.)),
                 (format!("{spec} > cart > coupons [x] > later"), Status::Skipped, None),
                 ("login.cy.ts > hangs".to_owned(), Status::Failed, None),
             ]
