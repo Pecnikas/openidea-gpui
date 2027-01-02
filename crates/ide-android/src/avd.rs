@@ -5,7 +5,6 @@
 use crate::process;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -19,7 +18,7 @@ const CONSOLE: Duration = Duration::from_secs(10);
 const NETWORK: Duration = Duration::from_secs(30);
 
 /// One AVD of `emulator -list-avds`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Avd {
     /// What `emulator -avd` takes (`Pixel_9_API_35`).

@@ -1,5 +1,4 @@
-//! The xUnit, NUnit and MSTest classes and methods of a C# file for the gutter's run icons (upstream
-//! `features/run/csharpTargets.ts`).
+//! The xUnit, NUnit and MSTest classes and methods of a C# file for the gutter's run icons.
 
 use crate::exec::targets::{Kind, Target};
 use regex::Regex;

@@ -120,12 +120,12 @@ impl TableView {
         .detach();
     }
 
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn relations_loading(&self) -> bool {
         self.nav.loading
     }
 
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn relations_error(&self) -> Option<&str> {
         self.nav.error.as_deref()
     }

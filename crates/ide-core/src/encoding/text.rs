@@ -5,11 +5,10 @@
 //! Lines are 0-based. Conversion to/from byte offsets lives in `ide-text`.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::PathBuf;
 
 /// A 0-based line / UTF-16 column position.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Pos {
     pub line: u32,
     pub col: u32,
@@ -22,7 +21,7 @@ impl Pos {
 }
 
 /// Half-open range `[start, end)`.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 pub struct Range {
     pub start: Pos,
     pub end: Pos,
@@ -42,14 +41,13 @@ impl Range {
 
 /// A range inside a specific file, or inside a virtual document (library
 /// class contents, decompiled code…) that only a language server can provide.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Location {
     /// File path; for virtual targets the URI itself (equal to `uri`), which
     /// the UI opens as a read-only virtual document.
     pub path: crate::IpcPath,
     pub range: Range,
     /// Set for non-`file:` targets, e.g. `jdt://contents/…`.
-    #[specta(optional)]
     pub uri: Option<String>,
 }
 
@@ -72,7 +70,7 @@ impl Location {
 
 /// Replace the text in `[from, to)` (UTF-16 offsets into the document *before*
 /// the change set is applied) with `insert`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextChange {
     pub from: u32,
     pub to: u32,
@@ -81,20 +79,20 @@ pub struct TextChange {
 
 /// Ordered, non-overlapping changes, all expressed in the coordinates of the
 /// original document.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ChangeSet {
     pub changes: Vec<TextChange>,
 }
 
 /// An edit expressed in line/column coordinates (LSP `TextEdit`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TextEdit {
     pub range: Range,
     pub new_text: String,
 }
 
 /// Whole lines Rearrange Code moved: the old lines `from..end` now start at line `to`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LineMove {
     pub from: u32,
     pub end: u32,
@@ -102,23 +100,22 @@ pub struct LineMove {
 }
 
 /// The edits Rearrange Code makes, and the line runs they move (for carets inside them).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rearrangement {
     pub edits: Vec<TextEdit>,
     pub moves: Vec<LineMove>,
 }
 
 /// Edits to many files, applied atomically from the user's point of view.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceEdit {
     pub files: Vec<FileEdit>,
     /// Content fingerprints captured before presenting an edit for confirmation.
     #[serde(default)]
-    #[specta(optional)]
     pub preconditions: Vec<WorkspaceEditPrecondition>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorkspaceEditPrecondition {
     pub path: crate::IpcPath,
     pub hash: String,
@@ -185,7 +182,7 @@ impl WorkspaceEdit {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum FileEdit {
     Edit {
@@ -193,7 +190,6 @@ pub enum FileEdit {
         edits: Vec<TextEdit>,
         /// LSP TextDocumentEdit version; null/unversioned edits use content preconditions.
         #[serde(default)]
-        #[specta(optional)]
         version: Option<i32>,
     },
     Create {
@@ -211,14 +207,14 @@ pub enum FileEdit {
 }
 
 /// One file or folder move.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileMove {
     pub from: crate::IpcPath,
     pub to: crate::IpcPath,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Severity {
     Error,
@@ -227,7 +223,7 @@ pub enum Severity {
     Hint,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Diagnostic {
     pub range: Range,
     pub severity: Severity,
@@ -242,12 +238,11 @@ pub struct Diagnostic {
     /// Language server (or tool) that reported it, e.g. `basedpyright`; `source`
     /// is what the producer calls itself. Inspection profiles key on this.
     #[serde(default)]
-    #[specta(optional)]
     pub server: Option<String>,
 }
 
 /// Symbol kinds, a stable subset of LSP `SymbolKind`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SymbolKind {
     File,
@@ -290,7 +285,7 @@ impl SymbolKind {
 }
 
 /// Declared (or conventional) visibility of an outline symbol.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Visibility {
     Public,
@@ -301,7 +296,7 @@ pub enum Visibility {
 }
 
 /// A node of a document outline (Structure tool window, breadcrumbs).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OutlineItem {
     pub name: String,
     pub detail: Option<String>,
@@ -313,15 +308,12 @@ pub struct OutlineItem {
     pub children: Vec<OutlineItem>,
     /// Unknown (`None`) for language-server symbols and languages without the notion.
     #[serde(default)]
-    #[specta(optional)]
     pub visibility: Option<Visibility>,
     /// Rust `impl Trait for Type`: the trait's name in the header (its last path segment, where go-to-definition lands), from the syntax tree.
     #[serde(default)]
-    #[specta(optional)]
     pub implements: Option<Range>,
     /// Rust `impl [Trait for] Type`: the implementing type's name (its last path segment), from the syntax tree.
     #[serde(default)]
-    #[specta(optional)]
     pub self_type: Option<Range>,
 }
 

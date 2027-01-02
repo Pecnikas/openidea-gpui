@@ -1,4 +1,4 @@
-//! Pull Members Up and Push Members Down (`editor/refactor/hierarchy.ts`, `HierarchyDialog.tsx`): the language server lists
+//! Pull Members Up and Push Members Down: the language server lists
 //! the members of the class at the caret and the classes they can move to, a card over the editor picks them, the server
 //! checks the move and computes the edit, problems are confirmed first and the edit is applied as one change.
 

@@ -23,7 +23,7 @@ const MAX_SIDE: u32 = 4096;
 const MAX_BUNDLE: usize = MAX_SCREENSHOTS * MAX_SCREENSHOT + (64 << 10);
 
 /// A screenshot to show.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginScreenshot {
     pub mime: String,

@@ -2,6 +2,7 @@
 //! there): `extensions.getByType<VersionCatalogsExtension>().named("libs").findLibrary("x")`.
 
 use crate::lang::jvm::build::catalog::{self, Catalog, Entry, Section};
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::ops::Range;
 use std::path::Path;
@@ -115,8 +116,8 @@ pub fn at(text: &str, pos: usize) -> Option<Lookup> {
     });
     static RECEIVER: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"(\w+)\s*(?:\(\s*\)\s*)?\??\.\s*$").expect("a valid pattern"));
-    let line = text[..pos].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
+    let line = line_start(text, pos);
+    let end = line_end(text, pos);
     let call = CALL
         .captures_iter(&text[line..end])
         .find(|m| m.get(2).is_some_and(|alias| (line + alias.start()..=line + alias.end()).contains(&pos)))?;

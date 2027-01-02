@@ -11,7 +11,6 @@ use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_svn::WorkingCopy;
 use ide_vcs::Backend;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -37,7 +36,7 @@ fn with_working_copy<T>(
 }
 
 /// Subversion branch/line URL resolved for a working copy (preserving any subtree subpath).
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnMergeSource {
     pub name: String,
@@ -46,7 +45,7 @@ pub struct SvnMergeSource {
 }
 
 /// An eligible source revision returned to the Merge From… dialog.
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnEligibleRevision {
     pub revision: u64,
@@ -56,7 +55,7 @@ pub struct SvnEligibleRevision {
 }
 
 /// Paginated response from `svn_eligible_revisions`.
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnEligibleRevisionsPage {
     pub items: Vec<SvnEligibleRevision>,
@@ -65,7 +64,7 @@ pub struct SvnEligibleRevisionsPage {
 }
 
 /// Checkout / merge depth for Subversion commands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SvnDepth {
     Empty,
@@ -86,7 +85,7 @@ impl From<SvnDepth> for ide_svn::Depth {
 }
 
 /// Options sent from the Subversion Merge From… dialog.
-#[derive(Deserialize, Serialize, Type)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnMergeOptions {
     pub source_url: String,
@@ -108,7 +107,7 @@ pub struct SvnMergeOptions {
 }
 
 /// Result counts and output lines from `svn_merge` / `svn_revert_revision`.
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnMergeResult {
     pub updated: u32,
@@ -188,7 +187,7 @@ pub async fn svn_unlock(host: &Host, window: &str, paths: Vec<PathBuf>, force: b
 
 /// Where a working copy points (VCS › Subversion › Relocate shows the current URL), and what
 /// the Working Copies tab shows of it.
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnRepositoryInfo {
     pub url: String,
@@ -276,7 +275,7 @@ pub async fn svn_accept_incoming_delete(host: &Host, window: &str, path: PathBuf
 }
 
 /// One versioned property (`svn:ignore`, `svn:needs-lock`, or the user's own).
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnProperty {
     pub name: String,
@@ -284,7 +283,7 @@ pub struct SvnProperty {
 }
 
 /// Working copy vs `BASE` comparison of one Subversion property.
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnPropertyDiff {
     pub name: String,
@@ -292,7 +291,7 @@ pub struct SvnPropertyDiff {
     pub base_value: Option<String>,
 }
 
-#[derive(Deserialize, Serialize, Type)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnCleanupOptions {
     #[serde(default)]
@@ -305,7 +304,7 @@ pub struct SvnCleanupOptions {
     pub vacuum_pristines: bool,
 }
 
-#[derive(Deserialize, Serialize, Type)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnUpdateOptions {
     #[serde(default)]
@@ -318,7 +317,7 @@ pub struct SvnUpdateOptions {
     pub ignore_externals: bool,
 }
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnUpdateResult {
     pub revision: Option<u32>,
@@ -362,7 +361,7 @@ pub async fn svn_set_property(
 
 /// Settings › Version Control › Subversion: the svn found on `PATH` or in a usual
 /// install folder, and the version of `executable` (that one when empty).
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnVersion {
     pub detected: Option<String>,
@@ -401,7 +400,7 @@ pub async fn svn_version(host: &Host, window: &str, executable: String) -> IdeRe
 }
 
 /// One entry returned by `svn_list_url` for the Repository Browser.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnRemoteEntry {
     pub name: String,
@@ -714,7 +713,7 @@ pub async fn svn_eligible_revisions(
 }
 
 /// Incoming remote change returned by `svn_incoming`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnIncomingChange {
     pub path: String,
@@ -745,7 +744,7 @@ impl From<ide_svn::IncomingChange> for SvnIncomingChange {
 }
 
 /// Working copy metadata returned by `svn_working_copy_info`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnWorkingCopyInfo {
     pub root: String,
@@ -790,7 +789,7 @@ impl From<ide_svn::WorkingCopyInfo> for SvnWorkingCopyInfo {
 }
 
 /// One discovered branch or tag folder returned inside `SvnBranchLayout`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnBranchEntry {
     pub name: String,
@@ -801,7 +800,7 @@ pub struct SvnBranchEntry {
 }
 
 /// Repository trunk and branch/tag layout returned by `svn_branch_layout`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnBranchLayout {
     pub current_url: String,
@@ -812,7 +811,7 @@ pub struct SvnBranchLayout {
 }
 
 /// One entry returned by `svn_compare_with_url`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnBranchCompareEntry {
     pub path: String,
@@ -843,7 +842,7 @@ pub async fn svn_incoming(
 }
 
 /// A revision committed after a working copy's BASE: a row of the Incoming tab.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnIncomingRevision {
     /// The working copy it is incoming to.
@@ -855,7 +854,7 @@ pub struct SvnIncomingRevision {
     pub paths: Vec<SvnIncomingPath>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnIncomingPath {
     /// `A`, `D`, `M` or `R`.
@@ -874,14 +873,14 @@ pub struct SvnIncomingPath {
 
 /// The Incoming tab's revisions of every Subversion working copy, and the working copies that
 /// could not be read.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnIncomingRevisions {
     pub revisions: Vec<SvnIncomingRevision>,
     pub errors: Vec<SvnWorkingCopyError>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SvnWorkingCopyError {
     pub root: String,

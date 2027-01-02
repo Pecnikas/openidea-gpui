@@ -4,6 +4,8 @@
 mod native;
 pub mod webdav;
 
+pub use native::{EMMET, LIVE_TEMPLATE_OPTIONS, LIVE_TEMPLATES, POSTFIX_TEMPLATES};
+
 use crate::Host;
 use ide_core::error::ErrorKind;
 use ide_core::{IdeError, IdeResult};
@@ -11,11 +13,10 @@ use ide_vcs::settings_repo::{SettingsBranch, SettingsRepo};
 use ide_workspace::settings_sync::{self as sync, CATEGORIES, STORAGE_CATEGORIES};
 use serde::{Deserialize, Serialize};
 use serde_json::Value as Json;
-use specta::Type;
 use std::collections::BTreeMap;
 
 /// How the first sync with a repository that already holds settings treats them.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsSyncMode {
     Merge,
@@ -25,7 +26,7 @@ pub enum SettingsSyncMode {
     ReplaceRemote,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SettingsSyncResult {
     /// The repository holds settings this machine never synced with: sync again with a mode.
@@ -34,7 +35,7 @@ pub struct SettingsSyncResult {
     pub overwritten: Vec<String>,
     /// This machine's global settings changed.
     pub settings_changed: bool,
-    /// Frontend storage categories that changed here: category → all its entries now.
+    /// Categories of the client's storage that changed here: category → all its entries now.
     pub storage: BTreeMap<String, BTreeMap<String, String>>,
     /// Plugins other computers have and this one does not: id → name.
     pub plugins_elsewhere: BTreeMap<String, String>,
@@ -77,7 +78,7 @@ fn repository(host: &Host, prompts: bool) -> IdeResult<Option<(SettingsRepo, Vec
     Ok(Some((repo, CATEGORIES.into_iter().filter(|c| sync::enabled(&config, c)).collect())))
 }
 
-/// What `category` syncs of this computer's settings `layer` and frontend `storage`.
+/// What `category` syncs of this computer's settings `layer` and the client's `storage`.
 fn local_value(category: &str, layer: &Json, storage: &Storage) -> Json {
     if STORAGE_CATEGORIES.contains(&category) {
         let entries = storage.get(category).into_iter().flatten();
@@ -94,13 +95,13 @@ pub fn has_local_changes(host: &Host, storage: &Storage) -> IdeResult<bool> {
     local_changes(host, Data::Full(storage))
 }
 
-/// [`has_local_changes`] for a caller without the frontend storage: only the settings categories
+/// [`has_local_changes`] for a caller without the client's storage: only the settings categories
 /// count, as [`sync_settings_only`] syncs them.
 pub fn has_local_settings_changes(host: &Host) -> IdeResult<bool> {
     local_changes(host, Data::Settings)
 }
 
-/// GPUI supports the template files, while macros and web UI storage remain remote.
+/// [`has_local_changes`] for the desktop app: of the storage categories it has only the template files.
 pub fn has_local_native_changes(host: &Host) -> IdeResult<bool> {
     local_changes(host, Data::Native)
 }
@@ -158,7 +159,7 @@ fn local_changes(host: &Host, data: Data<'_>) -> IdeResult<bool> {
     }))
 }
 
-/// `storage`: the frontend's syncable entries by category (`templates`, `macros`, `ui`), and
+/// `storage`: the client's syncable entries by category (`templates`, `macros`, `ui`), and
 /// the installed plugins (`plugins`: id → name).
 /// `mode`: `None` unless the user answered [`SettingsSyncResult::needs_choice`].
 /// `interactive`: whether git may ask for credentials (Sync Now) or must use saved ones.
@@ -171,7 +172,7 @@ pub fn sync_now(
     run(host, Data::Full(storage), mode, interactive, None, None)
 }
 
-/// [`sync_now`] for a caller without the frontend storage: the storage categories and the plugin
+/// [`sync_now`] for a caller without the client's storage: the storage categories and the plugin
 /// list stay as the repository has them. Fails when the configured repository is no longer `repository`.
 pub fn sync_settings_only(
     host: &Host,

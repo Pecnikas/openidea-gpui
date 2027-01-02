@@ -2,10 +2,9 @@
 
 use ide_core::Range;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// One tree-sitter node.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntaxNode {
     /// Grammar node kind, e.g. `method_invocation`, `identifier`, `;`.
@@ -24,7 +23,7 @@ pub struct SyntaxNode {
 }
 
 /// Result of `node_at`: the smallest named node covering a range, with its ancestors.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NodeAt {
     pub node: SyntaxNode,
@@ -33,7 +32,7 @@ pub struct NodeAt {
 }
 
 /// Result of `expression_at` (Extract Variable / Introduce … fallback).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExpressionAt {
     /// The expression exactly matching the (whitespace-trimmed) selection, else
@@ -58,7 +57,7 @@ pub struct ExpressionAt {
     pub has_error: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SyntaxErrorKind {
     /// Text the parser could not fit into the grammar (`ERROR` node).
@@ -67,7 +66,7 @@ pub enum SyntaxErrorKind {
     Missing,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntaxError {
     pub kind: SyntaxErrorKind,
@@ -78,7 +77,7 @@ pub struct SyntaxError {
     pub message: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SyntaxErrors {
     /// In document order.
@@ -88,7 +87,7 @@ pub struct SyntaxErrors {
 }
 
 /// What a local definition declares (nvim-treesitter `@local.definition.<kind>`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LocalKind {
     Var,
@@ -103,7 +102,7 @@ pub enum LocalKind {
 }
 
 /// A variable / parameter / nested function defined in a function-level scope.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocalSymbol {
     pub name: String,
@@ -126,7 +125,7 @@ pub struct LocalSymbol {
 }
 
 /// Why an identifier is not treated as a local.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NotLocalReason {
     /// Member position (`obj.name`, `name:` labels, `foo()` method names in Java…).
@@ -140,7 +139,7 @@ pub enum NotLocalReason {
 }
 
 /// Result of `locals(pos)`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Locals {
     /// No identifier at the position.
@@ -180,7 +179,7 @@ pub struct ShorthandEdits {
 }
 
 /// An identifier-like token whose text equals the searched name.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IdentifierOccurrence {
     pub range: Range,
@@ -192,7 +191,7 @@ pub struct IdentifierOccurrence {
 }
 
 /// Structural ranges around a position (selection, move / complete statement).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructuralRanges {
     /// Extend Selection chain, innermost first (shrink = walk it backwards).
@@ -210,7 +209,7 @@ pub struct StructuralRanges {
 }
 
 /// What the structure service can do for a language.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructureSupport {
     /// A tree-sitter grammar is bundled: every query but `locals` works.
@@ -220,7 +219,7 @@ pub struct StructureSupport {
 }
 
 /// Identifier occurrences in one file (`identifiers_in_files`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileIdentifiers {
     pub path: ide_core::IpcPath,

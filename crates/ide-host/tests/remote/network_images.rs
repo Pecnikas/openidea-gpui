@@ -60,7 +60,7 @@ fn images_on_a_share_are_read_only_where_a_project_is_open() {
     // The whole share is one sign-in: a file outside the project folder is on it too.
     assert_eq!(read(beside_project.clone()).unwrap(), wanted);
     assert_eq!(read(PathBuf::from(in_project.to_str().unwrap().replace('\\', "/"))).unwrap(), wanted);
-    // The path as the webview holds it: the project root it was given, joined with `/`.
+    // The path as the window holds it: the project root it was given, joined with `/`.
     let root_in_webview = ide_core::ipc_path::to_ipc(&host.project("main").unwrap().root);
     assert_eq!(read(PathBuf::from(format!("{root_in_webview}/docs/a.png"))).unwrap(), wanted);
     assert!(read(other_server.clone()).is_err(), "read {} from a server no project is on", other_server.display());
