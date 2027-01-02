@@ -334,6 +334,95 @@ fn a_failed_comments_request_is_reported_with_a_retry(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_pull_request_that_fails_to_load_can_be_tried_again_and_left(cx: &mut TestAppContext) {
+    let (mut rig, gh, _git, panel) = open(cx, true);
+    gh.edit(|s| s["fail_view"] = json!(true));
+    idle(&mut rig, &panel, "the list", |p| !p.list().is_empty());
+    click(&mut rig, "gh-pr-row-7");
+    idle(&mut rig, &panel, "the failure", |p| p.error().is_some_and(|e| e.contains("502")));
+    click(&mut rig, "gh-pr-retry");
+    idle(&mut rig, &panel, "a second failure", |p| p.error().is_some());
+    click(&mut rig, "gh-pr-back");
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("gh-pr-row-7").is_some(), "the list is there again");
+    assert_eq!(panel.read_with(&rig.cx, |p, _| p.error().map(str::to_owned)), None);
+    click(&mut rig, "gh-pr-row-7");
+    idle(&mut rig, &panel, "the third failure", |p| p.error().is_some());
+    gh.edit(|s| s["fail_view"] = json!(false));
+    click(&mut rig, "gh-pr-retry");
+    idle(&mut rig, &panel, "#7", |p| p.details().is_some());
+}
+
+#[gpui_kit::test]
+fn the_latest_activity_is_on_top_and_merged_ones_are_not_among_the_closed(cx: &mut TestAppContext) {
+    let (mut rig, gh, _git, panel) = open(cx, true);
+    gh.edit(|s| {
+        let mut old = s["pulls"][0].clone();
+        (old["number"], old["updatedAt"]) = (3.into(), "2026-05-05T00:00:00Z".into());
+        let mut merged = old.clone();
+        (merged["number"], merged["state"]) = (4.into(), "MERGED".into());
+        let all = s["pulls"].as_array_mut().unwrap();
+        all.extend([old, merged]);
+    });
+    let listed = |p: &PullRequestsPanel| p.list().iter().map(|pr| pr.number).collect::<Vec<_>>();
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.refresh(cx)));
+    idle(&mut rig, &panel, "the list", |p| listed(p) == [3, 7]);
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("gh-pr-updated-3").is_some(), "a row says when it was updated");
+    click(&mut rig, "gh-prs-state-closed");
+    idle(&mut rig, &panel, "the closed ones", |p| listed(p) == [8]);
+}
+
+#[gpui_kit::test]
+fn a_comment_on_several_lines_reaches_the_diff_after_the_window_went_back(cx: &mut TestAppContext) {
+    let (mut rig, gh, _git, panel) = open(cx, true);
+    open_seven(&mut rig, &panel);
+    click(&mut rig, "gh-pr-file-a.txt");
+    let ws = rig.ws.clone();
+    rig.until("the review diff", |cx| {
+        ws.read_with(cx, |w, cx| w.editors().read(cx).diff_tab().is_some_and(|t| t.0.read(cx).review().is_some()))
+    });
+    let tab: Entity<DiffTab> = rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).diff_tab().unwrap().0);
+    rig.until("the diff", |cx| tab.read_with(cx, |t, cx| t.right(cx).is_some() || t.unified().is_some()));
+    idle(&mut rig, &panel, "the window", |_| true);
+    click(&mut rig, "gh-pr-back");
+    rig.cx.update(|_, cx| {
+        let at = DiffLinePosition::new("a.txt", DiffSide::Modified, 3);
+        tab.update(cx, |t, cx| t.start_comment_from(1, at, cx))
+    });
+    rig.cx.run_until_parked();
+    let draft = tab.read_with(&rig.cx, |t, _| t.review_input(None)).expect("the field");
+    type_into(&mut rig, &draft, "All of it.");
+    rig.cx.update(|window, cx| tab.update(cx, |t, cx| t.post_review(None, window, cx)));
+    rig.until("the thread", |cx| tab.read_with(cx, |t, _| t.review().unwrap().threads().len() == 2));
+    let thread = tab.read_with(&rig.cx, |t, _| t.review().unwrap().threads()[1].clone());
+    assert_eq!((thread.start, thread.line), (Some(1), Some(3)), "read back with both ends");
+    let sent = gh.read()["review_comments"]["7"][1].clone();
+    assert_eq!((sent["start_line"].as_u64(), sent["start_side"].as_str()), (Some(1), Some("RIGHT")));
+}
+
+#[gpui_kit::test]
+fn what_github_would_refuse_is_not_offered(cx: &mut TestAppContext) {
+    let (mut rig, gh, _git, panel) = open(cx, true);
+    gh.edit(|s| (s["pulls"][0]["isDraft"], s["pulls"][0]["author"]["login"]) = (json!(true), json!("alice")));
+    open_seven(&mut rig, &panel);
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("gh-pr-merge-merge").is_none(), "a draft is not merged");
+    assert!(rig.cx.debug_bounds("gh-pr-merge-blocked").is_some(), "and the window says why");
+    assert!(rig.cx.debug_bounds("gh-pr-approve").is_none(), "nobody approves their own");
+    assert!(rig.cx.debug_bounds("gh-pr-comment").is_some());
+    gh.edit(|s| {
+        (s["pulls"][0]["isDraft"], s["pulls"][0]["mergeStateStatus"]) = (json!(false), json!("BLOCKED"));
+        s["pulls"][0]["author"]["login"] = json!("bob");
+    });
+    rig.cx.update(|_, cx| panel.update(cx, |p, cx| p.reload(cx)));
+    idle(&mut rig, &panel, "the rules", |p| p.details().is_some_and(|d| d.merge_state_status == "BLOCKED"));
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("gh-pr-merge-merge").is_none());
+    assert!(rig.cx.debug_bounds("gh-pr-approve").is_some());
+}
+
+#[gpui_kit::test]
 fn a_diff_tab_keeps_the_threads_of_its_own_pull_request(cx: &mut TestAppContext) {
     let (mut rig, gh, _git, panel) = open(cx, true);
     gh.edit(|s| {

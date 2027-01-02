@@ -25,6 +25,8 @@ impl EventEmitter<Changed> for Review {}
 pub struct Draft {
     pub path: String,
     pub new_side: bool,
+    /// The first line it is about; `line` is the last.
+    pub start: u32,
     pub line: u32,
 }
 
@@ -140,6 +142,7 @@ impl Review {
         let draft = Draft {
             path: range.path().to_string(),
             new_side: range.end_side() == DiffSide::Modified,
+            start: if range.side() == range.end_side() { range.start().min(range.end()) } else { range.end() } as u32,
             line: range.end() as u32,
         };
         self.comment_on(draft, window, cx);
@@ -168,7 +171,7 @@ impl Review {
             cx.notify();
             return;
         };
-        let position = ide_gitlab::position_for(&file, &refs, draft.new_side, draft.line);
+        let position = ide_gitlab::position_for(&file, &refs, draft.new_side, draft.start, draft.line);
         let iid = self.mr.iid;
         let task = self.gitlab.read(cx).with_project_as(cx, self.key.clone(), move |client, link| async move {
             client.create_discussion(&link.project, iid, &body, Some(&position)).await.map(drop)

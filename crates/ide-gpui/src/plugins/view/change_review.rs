@@ -60,6 +60,7 @@ fn threads(review: &DiffReview, path: &str, ids: &mut Vec<String>) -> Vec<Review
             side: side(t.side),
             start: Some(t.start + 1),
             comments: t.comments.iter().enumerate().map(comment).collect(),
+            whole_file: false,
             can_reply: t.can_reply,
             can_resolve: t.can_resolve,
             can_edit: false,

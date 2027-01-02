@@ -2,7 +2,44 @@
 //! removed line, the new line of an added one and both for an unchanged line, so the line the
 //! user clicked on one side is looked up in the file's hunks.
 
-use crate::model::{DiffRefs, FileDiff, Position};
+use crate::model::{DiffRefs, FileDiff, LineRange, Position, RangeEnd};
+use sha1::{Digest as _, Sha1};
+
+/// Where a diff line stands on both sides: for a line that one side lacks, the next one it has.
+fn places(diff: &str, pair: LinePair) -> (u32, u32) {
+    let (mut old, mut new) = (0, 0);
+    for text in diff.lines() {
+        if let Some((o, n)) = text.strip_prefix("@@").and_then(parse_header) {
+            (old, new) = (o, n);
+            continue;
+        }
+        let first = text.as_bytes().first();
+        match (pair.old, pair.new) {
+            (None, Some(line)) if first == Some(&b'+') && new == line => return (old, new),
+            (Some(line), None) if first == Some(&b'-') && old == line => return (old, new),
+            _ => {}
+        }
+        match first {
+            Some(b'+') => new += 1,
+            Some(b'-') => old += 1,
+            Some(b'\\') => {}
+            _ => (old, new) = (old + 1, new + 1),
+        }
+    }
+    (pair.old.unwrap_or(0), pair.new.unwrap_or(0))
+}
+
+fn range_end(file: &FileDiff, pair: LinePair) -> RangeEnd {
+    let (old, new) = places(&file.diff, pair);
+    let path = if file.new_path.is_empty() { &file.old_path } else { &file.new_path };
+    let digest: String = Sha1::digest(path.as_bytes()).iter().map(|b| format!("{b:02x}")).collect();
+    let kind = match (pair.old, pair.new) {
+        (None, Some(_)) => Some("new".to_owned()),
+        (Some(_), None) => Some("old".to_owned()),
+        _ => None,
+    };
+    RangeEnd { line_code: Some(format!("{digest}_{old}_{new}")), kind, old_line: pair.old, new_line: pair.new }
+}
 
 /// The line on each side of a diff line (`None` where it does not exist).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,9 +111,13 @@ fn parse_header(header: &str) -> Option<(u32, u32)> {
     Some((start(old)?, start(new)?))
 }
 
-/// The position of a new comment on `line` of the new side (`new_side`) or the old side of `file`.
-pub fn position_for(file: &FileDiff, refs: &DiffRefs, new_side: bool, line: u32) -> Position {
+/// The position of a new comment on the lines `start` to `line` of the new side (`new_side`) or the old side of `file`.
+pub fn position_for(file: &FileDiff, refs: &DiffRefs, new_side: bool, start: u32, line: u32) -> Position {
     let pair = line_pair(&file.diff, new_side, line);
+    let line_range = (start < line).then(|| LineRange {
+        start: range_end(file, line_pair(&file.diff, new_side, start)),
+        end: range_end(file, pair),
+    });
     Position {
         base_sha: refs.base_sha.clone(),
         start_sha: refs.start_sha.clone(),
@@ -86,6 +127,7 @@ pub fn position_for(file: &FileDiff, refs: &DiffRefs, new_side: bool, line: u32)
         new_path: Some(file.new_path.clone()),
         old_line: pair.old,
         new_line: pair.new,
+        line_range,
     }
 }
 
@@ -116,6 +158,22 @@ mod tests {
     use super::*;
 
     const DIFF: &str = "@@ -10,4 +10,5 @@ fn main() {\n a\n-b\n+B\n+C\n c\n@@ -30,2 +31,2 @@\n x\n-y\n+Y\n";
+
+    #[test]
+    fn a_comment_on_several_lines_names_both_ends() {
+        let file =
+            FileDiff { old_path: "a.rs".into(), new_path: "a.rs".into(), diff: DIFF.into(), ..Default::default() };
+        let refs = DiffRefs::default();
+        let p = position_for(&file, &refs, true, 11, 13);
+        let range = p.line_range.expect("a range");
+        // echo -n a.rs | sha1sum
+        let sha = "0973b0b779533bb9fb584987e16ebcddbfe706f1";
+        let end = |e: &RangeEnd| (e.line_code.clone().unwrap(), e.kind.clone(), e.old_line, e.new_line);
+        assert_eq!(end(&range.start), (format!("{sha}_12_11"), Some("new".into()), None, Some(11)), "an added line");
+        assert_eq!(end(&range.end), (format!("{sha}_12_13"), None, Some(12), Some(13)), "an unchanged one");
+        assert_eq!((p.old_line, p.new_line), (Some(12), Some(13)));
+        assert_eq!(position_for(&file, &refs, true, 11, 11).line_range, None);
+    }
 
     #[test]
     fn lines_map_through_the_hunks() {

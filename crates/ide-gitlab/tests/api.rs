@@ -118,6 +118,7 @@ async fn review_writes_send_what_the_api_expects() {
     s.on("POST", &format!("{mr}/approve"), 201, "{}");
     s.on("POST", &format!("{mr}/unapprove"), 201, "{}");
     s.on("PUT", &format!("{mr}/merge"), 200, r#"{"id":1,"iid":7,"project_id":1,"title":"t","state":"opened","source_branch":"f","target_branch":"main","merge_when_pipeline_succeeds":true}"#);
+    s.on("POST", &format!("{mr}/cancel_merge_when_pipeline_succeeds"), 201, r#"{"status":"success"}"#);
     s.on("PUT", mr, 200, r#"{"id":1,"iid":7,"project_id":1,"title":"Draft: t","state":"opened","source_branch":"f","target_branch":"main","draft":true}"#);
     let c = client(&s, pat());
     let position = Position {
@@ -129,6 +130,7 @@ async fn review_writes_send_what_the_api_expects() {
         new_path: Some("a.rs".into()),
         old_line: None,
         new_line: Some(3),
+        line_range: None,
     };
     let d = c.create_discussion("g/p", 7, "Inline", Some(&position)).await.unwrap();
     c.reply("g/p", 7, &d.id, "reply").await.unwrap();
@@ -149,6 +151,7 @@ async fn review_writes_send_what_the_api_expects() {
         .await
         .unwrap();
     assert!(merged.merge_when_pipeline_succeeds);
+    c.cancel_auto_merge("g/p", 7).await.expect("the answer is no merge request");
     assert!(c.set_draft("g/p", 7, "t", true).await.unwrap().draft);
     assert!(c.create_discussion("g/p", 7, "  ", None).await.is_err(), "an empty comment is refused locally");
 

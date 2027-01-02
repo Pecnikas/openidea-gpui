@@ -36,6 +36,8 @@ pub struct ReviewThread {
     pub side: DiffSide,
     /// The first line of a comment on several; `line` is the last.
     pub start: Option<u32>,
+    /// It is about the whole file, and has no line.
+    pub whole_file: bool,
     pub comments: Vec<ReviewComment>,
     pub can_reply: bool,
     pub can_resolve: bool,
@@ -69,7 +71,8 @@ pub fn threads_of(comments: &[ide_github::PrReviewComment]) -> Vec<ReviewThread>
                     line: c.line,
                     original_line: c.original_line,
                     side: if c.side.eq_ignore_ascii_case("LEFT") { DiffSide::Original } else { DiffSide::Modified },
-                    start: None,
+                    start: c.start_line,
+                    whole_file: c.whole_file,
                     comments: vec![comment],
                     can_reply: true,
                     can_resolve: false,
@@ -863,7 +866,11 @@ fn render_note(note: &Note, me: WeakEntity<DiffTab>, posting: bool, error: Optio
         }
         Note::Outdated(threads) => frame("review-outdated".into())
             .children(threads.iter().map(|t| {
-                let line = t.original_line.map(|l| format!("Outdated, line {l}")).unwrap_or_else(|| "Outdated".into());
+                let line = match t.original_line {
+                    _ if t.whole_file => crate::app::locale::text("On the whole file").to_string(),
+                    Some(l) => format!("Outdated, line {l}"),
+                    None => "Outdated".into(),
+                };
                 div()
                     .flex()
                     .flex_col()
@@ -897,6 +904,8 @@ mod tests {
             path: path.into(),
             line,
             original_line: Some(3),
+            start_line: None,
+            whole_file: false,
             side: side.into(),
             body: format!("c{id}"),
             author: "alice".into(),

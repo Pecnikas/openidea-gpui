@@ -69,6 +69,10 @@ impl MrPanel {
         {
             let running = d.mr.head_pipeline.as_ref().is_some_and(|p| ide_gitlab::is_active_status(&p.status));
             self.merge_form.when_pipeline_succeeds = running;
+            // What the merge request says, until it is changed here.
+            self.merge_form.squash = d.mr.squash || d.mr.squash_on_merge;
+            self.merge_form.remove_source_branch =
+                d.mr.should_remove_source_branch.or(d.mr.force_remove_source_branch).unwrap_or(false);
         }
         cx.notify();
     }

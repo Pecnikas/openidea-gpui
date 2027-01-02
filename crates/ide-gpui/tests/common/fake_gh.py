@@ -14,6 +14,7 @@ FAKE_GH_STATE names the file:
             `pr checkout` (git checkout of headRefName) and the merge endpoint change them
   review_comments: {number: [rest review comment]}; the comment endpoints add to them
   squash_message: {title, body} GitHub proposes for a merge; none answers as a server without the field
+  fail_view, fail_comments: `pr view`, or reading the review comments, fails
   calls:    every call is appended here (argv and the account it ran as)
 The account is the one whose token (`tok-<login>`) is in GH_TOKEN, else the active one.
 """
@@ -313,10 +314,19 @@ def pulls(state, me, args):
                           "viewerPermission": "WRITE"}))
     elif args[:2] == ["pr", "list"]:
         wanted = (flag(args, "--state") or "open").upper()
-        search = (flag(args, "--search") or "").lower()
-        shown = [p for p in prs if wanted == "ALL" or p.get("state", "OPEN") == wanted]
+        words = (flag(args, "--search") or "").lower().split()
+        search = " ".join(w for w in words if ":" not in w)
+        # As `gh`: the closed ones have the merged ones among them, and the newest number is first.
+        states = ("CLOSED", "MERGED") if wanted == "CLOSED" else (wanted,)
+        shown = [p for p in prs if wanted == "ALL" or p.get("state", "OPEN") in states]
+        if "is:unmerged" in words:
+            shown = [p for p in shown if p.get("state") != "MERGED"]
+        by = (lambda p: p["updatedAt"]) if "sort:updated-desc" in words else (lambda p: p["number"])
+        shown.sort(key=by, reverse=True)
         print(json.dumps([p for p in shown if search in p["title"].lower()]))
     elif args[:2] == ["pr", "view"]:
+        if state.get("fail_view"):
+            fail("HTTP 502: Bad Gateway")
         print(json.dumps(find(args[2])))
     elif args[:2] == ["pr", "review"]:
         pr = find(args[2])
@@ -371,6 +381,8 @@ def pull_api(state, me, endpoint, method, fields):
         comment = {"id": new_id, "in_reply_to_id": reply, "path": root["path"] if root else fields["path"],
                    "line": root["line"] if root else int(fields["line"]),
                    "side": root["side"] if root else fields.get("side", "RIGHT"),
+                   "start_line": None if root else fields.get("start_line"),
+                   "start_side": None if root else fields.get("start_side"),
                    "commit_id": fields.get("commit_id"), "body": fields["body"], "user": {"login": me},
                    "created_at": NOW, "html_url": "", "diff_hunk": ""}
         comments.append(comment)

@@ -96,7 +96,28 @@ fn list_arguments() {
     let joined = args.join(" ");
     assert!(joined.starts_with("pr list --json number,title"));
     assert!(joined.contains("--limit 500 --state merged --author @me"));
-    assert_eq!(args.last().map(String::as_str), Some("review-requested:@me fix login"));
+    assert_eq!(args.last().map(String::as_str), Some("sort:updated-desc review-requested:@me fix login"));
+
+    let search = |state, text: &str| {
+        let q = PrListQuery { state, author_me: false, search: text.into(), review_requested: false, ..q.clone() };
+        list_args(&q).pop().unwrap()
+    };
+    assert_eq!(search(PrStateFilter::Open, ""), "sort:updated-desc", "the latest activity first");
+    assert_eq!(search(PrStateFilter::Closed, ""), "sort:updated-desc is:unmerged", "merged ones have their own tab");
+    assert_eq!(search(PrStateFilter::Open, "sort:created-asc"), "sort:created-asc", "the user's order wins");
+}
+
+#[test]
+fn a_comment_knows_its_first_line_and_whether_it_is_about_the_file() {
+    let comments = parse_review_comments(
+        r#"[{"id":1,"path":"a","line":43,"start_line":41,"side":"RIGHT","start_side":"RIGHT","created_at":"1"},
+            {"id":2,"path":"a","line":null,"subject_type":"file","created_at":"2"},
+            {"id":3,"path":"a","line":5,"start_line":9,"side":"RIGHT","start_side":"LEFT","created_at":"3"},
+            {"id":4,"path":"a","line":null,"original_line":7,"subject_type":"line","created_at":"4"}]"#,
+    )
+    .unwrap();
+    let told: Vec<_> = comments.iter().map(|c| (c.start_line, c.line, c.whole_file)).collect();
+    assert_eq!(told, [(Some(41), Some(43), false), (None, None, true), (None, Some(5), false), (None, None, false)]);
 }
 
 #[test]

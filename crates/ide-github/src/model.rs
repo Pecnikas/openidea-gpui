@@ -181,6 +181,12 @@ pub struct PrReviewComment {
     /// 1-based line in the current diff; `None` when the comment is outdated.
     pub line: Option<u32>,
     pub original_line: Option<u32>,
+    /// The first line of a comment on several; `line` is the last.
+    #[serde(default)]
+    pub start_line: Option<u32>,
+    /// It is about the whole file: it has no line, and is not outdated.
+    #[serde(default)]
+    pub whole_file: bool,
     /// `LEFT` (base) or `RIGHT` (head).
     pub side: String,
     pub body: String,
@@ -493,6 +499,9 @@ struct RawReviewComment {
     path: String,
     line: Option<u32>,
     original_line: Option<u32>,
+    start_line: Option<u32>,
+    start_side: Option<String>,
+    subject_type: Option<String>,
     side: Option<String>,
     body: String,
     user: Option<RawActor>,
@@ -523,6 +532,9 @@ pub fn parse_review_comments(text: &str) -> serde_json::Result<Vec<PrReviewComme
             path: c.path,
             line: c.line,
             original_line: c.original_line,
+            // Lines from one side to the other have no common numbering.
+            start_line: c.start_line.filter(|_| c.start_side.is_none() || c.start_side == c.side),
+            whole_file: c.subject_type.as_deref() == Some("file"),
             side: c.side.unwrap_or_else(|| "RIGHT".into()),
             body: c.body,
             author: c.user.map(|u| u.login).unwrap_or_else(|| "ghost".into()),
