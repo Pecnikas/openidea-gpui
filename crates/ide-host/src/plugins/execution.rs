@@ -31,6 +31,9 @@ pub(super) enum OperationKind {
     Terminal { key: String, command: ide_plugin::ProcessCommand },
 }
 
+/// How long a plugin may take to answer a button of its content tab; the action is forgotten after that.
+pub const CONTENT_ANSWER_LIMIT: Duration = Duration::from_secs(15);
+
 const MAX_RUN_OUTPUT_CHUNK_BYTES: usize = 16 * 1024;
 const MAX_PENDING_RUN_OUTPUT_CHUNKS: usize = 64;
 
@@ -289,7 +292,7 @@ impl PluginHost {
         validate_label(&action.request_id, 128).map_err(|e| IdeError::invalid(e.to_string()))?;
         drop(tabs);
         let mut pending = self.shared.content_requests.lock();
-        pending.retain(|_, (_, created)| created.elapsed() < Duration::from_secs(15));
+        pending.retain(|_, (_, created)| created.elapsed() < CONTENT_ANSWER_LIMIT);
         if pending.keys().filter(|(p, w, _)| p == plugin && w == client).count() >= 32 {
             return Err(IdeError::invalid("too many pending content actions"));
         }

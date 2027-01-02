@@ -10,6 +10,7 @@ use futures::StreamExt as _;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_core::folders::in_output_dir;
 use ide_core::{IdeEvent, IdeResult, Pos, RequestId};
 use ide_host::ops::{self, Channel, search::SearchEvent};
 use ide_search::{ProjectFileSet, SearchContext, SearchQuery, SearchScope};
@@ -128,7 +129,8 @@ const FLUSH_AFTER: Duration = Duration::from_millis(150);
 const RESCAN_AFTER: Duration = Duration::from_millis(600);
 /// More changed files than this scan the whole project again.
 const MAX_INCREMENTAL: usize = 200;
-const IGNORED: [&str; 8] = [".git", "node_modules", "target", "dist", "build", ".idea", ".gradle", "__pycache__"];
+/// Folders whose changes are not looked at, besides build output.
+const IGNORED: [&str; 5] = [".git", "node_modules", ".idea", ".gradle", "__pycache__"];
 
 /// The file sets of the Scope Based tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -377,8 +379,7 @@ impl TodoPanel {
                     this.refresh(cx);
                 }
                 if let BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) = event {
-                    let keep =
-                        |p: &&ide_core::IpcPath| !p.components().any(|c| IGNORED.iter().any(|i| c.as_os_str() == *i));
+                    let keep = |p: &&ide_core::IpcPath| !p.iter().any(|part| IGNORED.iter().any(|name| part == *name));
                     let changed = created.iter().chain(modified).filter(keep).map(|p| p.to_path_buf()).collect();
                     let gone = removed.iter().filter(keep).map(|p| p.to_path_buf()).collect();
                     this.queue_rescan(changed, gone, RESCAN_AFTER, cx);
@@ -694,13 +695,33 @@ impl TodoPanel {
         self.removed.extend(removed);
         self.rescan_task = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(delay).await;
-            this.update(cx, |this, cx| this.rescan(cx)).ok();
+            let taken = this.update(cx, |this, _| {
+                (this.backend.host.project_root(&this.backend.window).ok(), this.changed.clone())
+            });
+            let Ok((root, mut changed)) = taken else { return };
+            // Telling build output from a package of that name reads folders.
+            let changed = cx
+                .background_spawn(async move {
+                    changed.retain(|path| !root.as_ref().is_some_and(|root| in_output_dir(root, path)));
+                    changed
+                })
+                .await;
+            // A change that came meanwhile has replaced this task, so the set is still the one it took.
+            this.update(cx, |this, cx| {
+                this.changed = changed;
+                this.rescan(cx);
+            })
+            .ok();
         }));
     }
 
     fn rescan(&mut self, cx: &mut Context<Self>) {
         let paths: Vec<PathBuf> = std::mem::take(&mut self.changed).into_iter().collect();
-        let gone: Vec<PathBuf> = std::mem::take(&mut self.removed).into_iter().collect();
+        let gone = std::mem::take(&mut self.removed);
+        let lost = |g: &Group| g.path.ancestors().any(|at| gone.contains(at));
+        if paths.is_empty() && !self.groups.iter().any(lost) {
+            return;
+        }
         let whole = paths.len() > MAX_INCREMENTAL
             || self.scope.is_some()
             || (self.current_file && paths.iter().any(|p| Some(p) == self.scanned_file.as_ref()));
@@ -711,10 +732,10 @@ impl TodoPanel {
             return;
         }
         if self.running || self.patching.is_some() {
-            return self.queue_rescan(paths, gone, Duration::from_secs(1), cx);
+            return self.queue_rescan(paths, gone.into_iter().collect(), Duration::from_secs(1), cx);
         }
         let before = self.groups.len();
-        self.groups.retain(|g| !gone.iter().any(|r| g.path.starts_with(r)));
+        self.groups.retain(|g| !lost(g));
         if paths.is_empty() {
             if self.groups.len() != before {
                 cx.notify();
@@ -952,7 +973,7 @@ impl Render for TodoPanel {
                     })),
             );
         let menus = [self.options_menu(cx), self.row_menu(cx)];
-        let root = self.backend.host.project(&self.backend.window).ok().map(|p| p.root.clone());
+        let root = self.backend.host.project_root(&self.backend.window).ok();
         let dirs = if self.by_directory { by_directory(files) } else { vec![(None, files)] };
         let deeper = if self.by_directory { px(16.) } else { px(0.) };
         let mut rows = Vec::new();

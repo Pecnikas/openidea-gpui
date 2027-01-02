@@ -22,6 +22,7 @@ pub(crate) fn link_options(adapter: &str) -> ide_jdwp::LinkOptions {
 
 pub struct SourceMirror {
     dir: tempfile::TempDir,
+    project: PathBuf,
     paths: HashMap<PathBuf, PathBuf>,
     copies: Vec<(PathBuf, PathBuf)>,
     /// Folders scanned for sources, and whether each one's subfolders are source sets
@@ -55,14 +56,15 @@ impl SourceMirror {
             return Err(IdeError::invalid("Kotlin source mirror must be outside the project"));
         }
         let dir = tempfile::Builder::new().prefix("openidea-kotlin-").tempdir_in(base)?;
-        let mut mirror = Self { dir, paths: HashMap::new(), copies: Vec::new(), source_dirs, roots: HashMap::new() };
+        let (project, paths, roots) = (project.to_owned(), HashMap::new(), HashMap::new());
+        let mut mirror = Self { dir, project, paths, copies: Vec::new(), source_dirs, roots };
         mirror.scan_all()?;
         Ok(mirror)
     }
 
     fn scan_all(&mut self) -> IdeResult<()> {
-        for (dir, _) in self.source_dirs.clone() {
-            self.scan(&dir)?;
+        for (dir, source_sets) in self.source_dirs.clone() {
+            self.scan(&dir, !source_sets)?;
         }
         Ok(())
     }
@@ -71,17 +73,15 @@ impl SourceMirror {
         self.dir.path()
     }
 
-    fn scan(&mut self, dir: &Path) -> IdeResult<()> {
+    /// `source_root`: the build model named the folder, so all below it is source, be it in `build/generated`.
+    fn scan(&mut self, dir: &Path, source_root: bool) -> IdeResult<()> {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
             let path = entry.path();
             let kind = entry.file_type()?;
             if kind.is_dir() {
-                if !matches!(
-                    entry.file_name().to_str(),
-                    Some(".git" | ".gradle" | "build" | "target" | "node_modules" | ".idea" | ".openidea")
-                ) {
-                    self.scan(&path)?;
+                if source_root || ide_core::folders::is_searched_dir(&self.project, &path) {
+                    self.scan(&path, source_root)?;
                 }
             } else if matches!(path.extension().and_then(|s| s.to_str()), Some("kt" | "java")) {
                 self.add(&path)?;
@@ -244,6 +244,31 @@ mod tests {
         let project = tempfile::tempdir().unwrap();
         let mirror = SourceMirror::create(project.path()).unwrap();
         assert!(!mirror.root().to_string_lossy().starts_with(r"\\?\"));
+    }
+    #[test]
+    fn packages_named_like_output_folders_are_mirrored() {
+        let project = tempfile::tempdir().unwrap();
+        let file = |rel: &str, package: &str| {
+            let path = project.path().join(rel);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(&path, format!("package {package}\nclass A\n")).unwrap();
+            path
+        };
+        fs::write(project.path().join("build.gradle"), "").unwrap();
+        let flat = file("kotlin/com/acme/target/A.kt", "com.acme.target");
+        let output = file("build/generated/com/acme/A.kt", "com.acme");
+        let mirror = SourceMirror::create(project.path()).unwrap();
+        assert!(mirror.adapter_path(&flat).is_some() && mirror.adapter_path(&output).is_none());
+
+        let source = file("src/main/kotlin/com/acme/build/A.kt", "com.acme.build");
+        let mirror = SourceMirror::create(project.path()).unwrap();
+        assert!(mirror.adapter_path(&source).is_some());
+
+        // The build model names a generated source root.
+        let generated = project.path().join("build/generated");
+        file("build/generated/com/acme/out/A.kt", "com.acme.out");
+        let mirror = SourceMirror::for_source_roots(project.path(), std::slice::from_ref(&generated)).unwrap();
+        assert!(mirror.adapter_path(&generated.join("com/acme/out/A.kt")).is_some());
     }
     #[test]
     fn copies_refresh_after_save() {
