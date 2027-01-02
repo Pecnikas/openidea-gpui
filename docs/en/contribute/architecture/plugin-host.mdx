@@ -103,7 +103,7 @@ When a window opens a remote project, the desktop sends its enabled code plugins
 
 ```sh
 plugins/build.sh                         # rebuild the checked-in components
-plugins/build.sh --check                 # what CI runs: nothing stale, everything builds
+plugins/build.sh --check                 # nothing stale, everything builds; CI runs --stale, which builds nothing
 cargo nextest run -p ide-host --test plugins
 ```
 
