@@ -53,6 +53,8 @@ struct Machine {
     restart: Arc<AtomicBool>,
     down: Arc<AtomicBool>,
     before_move: BeforeMove,
+    /// The server's own host.
+    host: Arc<Mutex<Option<Arc<Host>>>>,
 }
 
 /// Runs once, when the request to move files reaches the server.
@@ -112,7 +114,8 @@ impl Machine {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().unwrap();
         let (connections, restart) = (Arc::<Mutex<Vec<_>>>::default(), Arc::new(AtomicBool::new(false)));
         let (down, before_move) = (Arc::new(AtomicBool::new(false)), BeforeMove::default());
-        let moving = before_move.clone();
+        let (moving, current) = (before_move.clone(), Arc::<Mutex<Option<Arc<Host>>>>::default());
+        let serves = current.clone();
         let socket = base.join("server.sock");
         let port = runtime.block_on(async {
             let listener = tokio::net::UnixListener::bind(&socket).unwrap();
@@ -128,6 +131,7 @@ impl Machine {
                     }
                     // As the daemon does when the window before is gone.
                     host.client_disconnected();
+                    *serves.lock().unwrap() = Some(host.clone());
                     let slot = Arc::new(OnceLock::new());
                     *CURRENT.lock().unwrap() = Some(slot.clone());
                     let (r, w) = stream.into_split();
@@ -157,7 +161,7 @@ impl Machine {
             })
             .await
         });
-        Self { runtime, port, connections, restart, down, before_move }
+        Self { runtime, port, connections, restart, down, before_move, host: current }
     }
 
     fn drop_connections(&self) {
@@ -534,6 +538,43 @@ fn save_as_writes_the_text_on_the_other_machine(cx: &mut TestAppContext) {
     });
     assert_eq!(std::fs::read_to_string(&target).unwrap(), "one text\n");
     assert_eq!(std::fs::read_to_string(folder.join("note.txt")).unwrap(), "text\n");
+    machine.runtime.shutdown_background();
+}
+
+/// The connection is lost after the open file changed and before the server could say that the refactoring is done.
+#[gpui_kit::test]
+fn undo_works_after_the_connection_was_lost_during_a_refactoring(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let view = open_at(&mut rig, &folder, "note.txt", "text");
+    let (ws, backend) = rig.ws.read_with(&rig.cx, |w, _| (rig.ws.clone(), w.backend().clone()));
+    let server = machine.host.lock().unwrap().clone().unwrap();
+    let (release, held) = std::sync::mpsc::channel();
+    server.projects()[0].documents.test_hold_report_until(held);
+    let range = ide_core::Range::new(ide_core::Pos::new(0, 0), ide_core::Pos::new(0, 4));
+    let edits = vec![ide_core::TextEdit { range, new_text: "word".into() }];
+    let file = ide_core::FileEdit::Edit { path: folder.join("note.txt").into(), edits, version: None };
+    let edit = ide_core::WorkspaceEdit { files: vec![file], preconditions: Vec::new() };
+    let task = rig.cx.update(|_, cx| {
+        backend.call(cx, move |host, w| async move { ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await })
+    });
+    rig.cx.update(|_, cx| cx.spawn(async move |_| drop(task.await)).detach());
+    let text = |cx: &VisualTestContext| view.read_with(cx, |v, cx| v.text(cx));
+    rig.until("the change", |cx| text(cx) == "word\n");
+
+    machine.drop_connections();
+    rig.until("the notice", |cx| {
+        ws.read_with(cx, |w, cx| matches!(w.remote().unwrap().read(cx).state(), State::Waiting(_)))
+    });
+    release.send(()).unwrap();
+    rig.settle(Duration::from_millis(300));
+    click(&mut rig.cx, "remote-reconnect");
+    rig.until("the reconnect", |cx| ws.read_with(cx, |w, cx| w.remote().unwrap().read(cx).is_connected()));
+    rig.settle(Duration::from_millis(500));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.simulate_keystrokes(common::UNDO);
+    rig.until("the undo", |cx| text(cx) == "text\n");
     machine.runtime.shutdown_background();
 }
 

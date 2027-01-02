@@ -210,6 +210,8 @@ impl EditorArea {
 
     pub(super) fn remove_tab(&mut self, view: &Entity<DocView>, cx: &mut Context<Self>) {
         let Some(i) = self.tabs.iter().position(|t| t == view) else { return };
+        let of_file = self.views_of(view.read(cx).doc, &view.read(cx).path, cx);
+        self.file_move_undo |= of_file.iter().any(|v| v.read(cx).file_move_undo_asked());
         let gone = self.tabs.remove(i);
         gone.update(cx, |v, _| v.recovery_discard());
         let doc = gone.read(cx).doc;
