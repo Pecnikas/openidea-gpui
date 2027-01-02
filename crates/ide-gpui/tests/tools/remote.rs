@@ -12,12 +12,14 @@ use ide_gpui::backend::{Backend, Dirs};
 use ide_gpui::edit::editor::DocView;
 use ide_gpui::infra::remote::{Port, State};
 use ide_gpui::shell::workspace::{ToolId, Workspace};
+use ide_gpui::vcs::git::CommitRequest;
 use ide_host::{Host, HostConfig, rpc};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite, AsyncWriteExt as _};
 
 const RELAY: &str = "OPENIDEA_TEST_RELAY";
 
@@ -50,6 +52,31 @@ struct Machine {
     /// The next connection finds a server started afresh.
     restart: Arc<AtomicBool>,
     down: Arc<AtomicBool>,
+    before_move: BeforeMove,
+    /// The server's own host.
+    host: Arc<Mutex<Option<Arc<Host>>>>,
+}
+
+/// Runs once, when the request to move files reaches the server.
+type BeforeMove = Arc<Mutex<Option<Box<dyn FnOnce() + Send>>>>;
+
+/// Passes what the window sends on to the server, and calls `before` ahead of a move of files.
+async fn pass_on(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unpin, before: BeforeMove) {
+    const MOVE: &[u8] = b"refactor_move_files";
+    let (mut buffer, mut seen) = (vec![0; 65536], Vec::new());
+    while let Ok(n @ 1..) = from.read(&mut buffer).await {
+        // A name may come in two parts.
+        seen.drain(..seen.len().saturating_sub(MOVE.len()));
+        seen.extend_from_slice(&buffer[..n]);
+        if seen.windows(MOVE.len()).any(|w| w == MOVE)
+            && let Some(before) = before.lock().unwrap().take()
+        {
+            before();
+        }
+        if to.write_all(&buffer[..n]).await.is_err() {
+            return;
+        }
+    }
 }
 
 type Server = (Arc<Host>, Arc<OnceLock<ide_jsonrpc::Peer>>);
@@ -85,7 +112,9 @@ impl Machine {
     fn start(base: &Path) -> Self {
         let runtime = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build().unwrap();
         let (connections, restart) = (Arc::<Mutex<Vec<_>>>::default(), Arc::new(AtomicBool::new(false)));
-        let down = Arc::new(AtomicBool::new(false));
+        let (down, before_move) = (Arc::new(AtomicBool::new(false)), BeforeMove::default());
+        let (moving, current) = (before_move.clone(), Arc::<Mutex<Option<Arc<Host>>>>::default());
+        let serves = current.clone();
         let socket = base.join("server.sock");
         let port = runtime.block_on(async {
             let listener = tokio::net::UnixListener::bind(&socket).unwrap();
@@ -101,10 +130,14 @@ impl Machine {
                     }
                     // As the daemon does when the window before is gone.
                     host.client_disconnected();
+                    *serves.lock().unwrap() = Some(host.clone());
                     let slot = Arc::new(OnceLock::new());
                     *CURRENT.lock().unwrap() = Some(slot.clone());
                     let (r, w) = stream.into_split();
-                    let serving = tokio::spawn(rpc::serve(host.clone(), rpc::Dispatcher::standard(), slot, r, w));
+                    let (passed, r_host) = tokio::io::duplex(65536);
+                    let serve = rpc::serve(host.clone(), rpc::Dispatcher::standard(), slot, r_host, w);
+                    let pass = pass_on(r, passed, moving.clone());
+                    let serving = tokio::spawn(async move { tokio::join!(serve, pass) });
                     held.lock().unwrap().push(serving.abort_handle());
                 }
             });
@@ -127,7 +160,7 @@ impl Machine {
             })
             .await
         });
-        Self { runtime, port, connections, restart, down }
+        Self { runtime, port, connections, restart, down, before_move, host: current }
     }
 
     fn drop_connections(&self) {
@@ -507,6 +540,74 @@ fn save_as_writes_the_text_on_the_other_machine(cx: &mut TestAppContext) {
     machine.runtime.shutdown_background();
 }
 
+/// The connection is lost after the open file changed and before the server could say that the refactoring is done.
+#[gpui_kit::test]
+fn undo_works_after_the_connection_was_lost_during_a_refactoring(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let view = open_at(&mut rig, &folder, "note.txt", "text");
+    let (ws, backend) = rig.ws.read_with(&rig.cx, |w, _| (rig.ws.clone(), w.backend().clone()));
+    let server = machine.host.lock().unwrap().clone().unwrap();
+    let (release, held) = std::sync::mpsc::channel();
+    server.projects()[0].documents.test_hold_report_until(held);
+    let range = ide_core::Range::new(ide_core::Pos::new(0, 0), ide_core::Pos::new(0, 4));
+    let edits = vec![ide_core::TextEdit { range, new_text: "word".into() }];
+    let file = ide_core::FileEdit::Edit { path: folder.join("note.txt").into(), edits, version: None };
+    let edit = ide_core::WorkspaceEdit { files: vec![file], preconditions: Vec::new() };
+    let task = rig.cx.update(|_, cx| {
+        backend.call(cx, move |host, w| async move { ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit).await })
+    });
+    rig.cx.update(|_, cx| cx.spawn(async move |_| drop(task.await)).detach());
+    let text = |cx: &VisualTestContext| view.read_with(cx, |v, cx| v.text(cx));
+    rig.until("the change", |cx| text(cx) == "word\n");
+
+    machine.drop_connections();
+    rig.until("the notice", |cx| {
+        ws.read_with(cx, |w, cx| matches!(w.remote().unwrap().read(cx).state(), State::Waiting(_)))
+    });
+    release.send(()).unwrap();
+    rig.settle(Duration::from_millis(300));
+    click(&mut rig.cx, "remote-reconnect");
+    rig.until("the reconnect", |cx| ws.read_with(cx, |w, cx| w.remote().unwrap().read(cx).is_connected()));
+    rig.settle(Duration::from_millis(500));
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    state.update_in(&mut rig.cx, |s, window, cx| s.focus(window, cx));
+    rig.cx.simulate_keystrokes(common::UNDO);
+    rig.until("the undo", |cx| text(cx) == "text\n");
+    machine.runtime.shutdown_background();
+}
+
+/// The two machines of these tests share a disk, so the file is out of sight until the server is asked to move it: the
+/// window must not look for it on its own computer.
+#[gpui_kit::test]
+fn a_file_of_the_other_machine_is_renamed_and_moved_in_the_tree(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[("sub/keep.txt", "")]);
+    let (tree, overlay) = rig.ws.read_with(&rig.cx, |w, _| (w.tree().clone(), w.overlay().clone()));
+    let away = folder.parent().unwrap().join("away.txt");
+    for (rename, from, answer, to) in
+        [(true, "note.txt", "new.txt", "new.txt"), (false, "new.txt", "sub", "sub/new.txt")]
+    {
+        let (from, to) = (folder.join(from), folder.join(to));
+        rig.cx.update(|window, cx| {
+            tree.update(cx, |t, cx| {
+                t.select(from.clone(), cx);
+                if rename { t.rename_selected(window, cx) } else { t.run_command(16, window, cx) }
+            });
+        });
+        let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned().unwrap());
+        rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value(answer.to_owned(), window, cx)));
+        std::fs::rename(&from, &away).unwrap();
+        let (hidden, back) = (away.clone(), from.clone());
+        *machine.before_move.lock().unwrap() = Some(Box::new(move || std::fs::rename(hidden, back).unwrap()));
+        let button = if rename { "Rename" } else { "Refactor" };
+        rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose(button, window, cx)));
+        rig.until("the file in its new place", |_| to.is_file() && !from.exists());
+        assert_eq!(std::fs::read_to_string(&to).unwrap(), "text\n");
+    }
+    machine.runtime.shutdown_background();
+}
+
 #[gpui_kit::test]
 fn find_usages_lists_those_on_the_other_machine(cx: &mut TestAppContext) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -641,6 +742,52 @@ fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_cancelled_commit_and_push_stops_on_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp();
+    let (bare, started) = (dir.path().join("origin.git"), dir.path().join("started"));
+    let folder = project(dir.path());
+    common::git_cli(dir.path(), &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.name", "Tester"],
+        &["config", "user.email", "t@example.com"],
+        &["config", "commit.gpgsign", "false"],
+        &["add", "-A"],
+        &["commit", "-q", "-m", "first"],
+        &["remote", "add", "origin", bare.to_str().unwrap()],
+        &["push", "-q", "-u", "origin", "main"],
+    ] {
+        common::git_cli(&folder, args);
+    }
+    // The hook would let the commit through: what stops it is the cancel.
+    let hook = folder.join(".git/hooks/pre-commit");
+    std::fs::write(&hook, format!("#!/bin/sh\necho > '{}'\nsleep 3\n", started.display())).unwrap();
+    common::make_executable(&hook);
+    std::fs::write(folder.join("note.txt"), "changed\n").unwrap();
+    let machine = Machine::start(dir.path());
+    let host = format!("dev@127.0.0.1:{}", machine.port);
+    let mut rig = connect(cx, dir, &host, Some("secret"), &folder);
+
+    let git = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
+    rig.until("the change", |cx| git.read_with(cx, |g, _| !g.changes.is_empty()));
+    let request = CommitRequest {
+        message: "second".into(),
+        include: Some(vec![folder.join("note.txt")]),
+        push: true,
+        ..Default::default()
+    };
+    git.update(&mut rig.cx, |g, cx| g.commit_with(request, cx));
+    rig.until("the hook to start", |_| started.exists());
+    git.update(&mut rig.cx, |g, cx| g.cancel_commit(cx));
+    // Longer than the hook takes: a commit that goes on would be made, and pushed, by then.
+    rig.settle(Duration::from_secs(5));
+    assert_eq!(common::git_cli(&folder, &["log", "--format=%s"]).trim(), "first", "nothing is committed");
+    assert_eq!(common::git_cli(&bare, &["log", "--format=%s", "main"]).trim(), "first", "nor pushed");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
 #[ignore = "needs python3"]
 fn the_python_console_runs_on_the_other_machine(cx: &mut TestAppContext) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
@@ -655,6 +802,49 @@ fn the_python_console_runs_on_the_other_machine(cx: &mut TestAppContext) {
     rig.until("the driver", |cx| {
         console.read_with(cx, |c, _| c.status == ide_gpui::lang::py::pyconsole::Status::Idle && c.header.is_some())
     });
+    machine.runtime.shutdown_background();
+}
+
+/// Saves the pattern `$e$.unwrap()` as the inspection `name` in a window on a project with the settings `settings`; what
+/// the panel says then.
+fn save_inspection(cx: &mut TestAppContext, settings: &str, name: &'static str) -> (Machine, PathBuf, Rig, String) {
+    let files = [("a.rs", "fn f() { g().unwrap(); }\n"), (".openidea/settings.toml", settings)];
+    let (machine, folder, mut rig) = remote(cx, &files);
+    open_at(&mut rig, &folder, "a.rs", "g()");
+    rig.cx.dispatch_action(ide_gpui::code::analysis::structural::ReplaceStructurally);
+    rig.cx.run_until_parked();
+    let panel = rig.ws.read_with(&rig.cx, |w, cx| w.inspection().read(cx).analysis.clone().expect("the panel"));
+    panel.update_in(&mut rig.cx, |p, window, cx| {
+        p.pattern.update(cx, |s, cx| s.set_value("$e$.unwrap()", window, cx));
+        p.rule.update(cx, |s, cx| s.set_value(name, window, cx));
+    });
+    rig.cx.run_until_parked();
+    panel.update(&mut rig.cx, |p, cx| p.save(cx));
+    let mut said = String::new();
+    rig.until("the answer", |cx| {
+        said = panel.read_with(cx, |p, _| p.error.clone().unwrap_or_else(|| p.summary().to_owned()));
+        said.starts_with("Saved") || said.contains("profile")
+    });
+    (machine, folder, rig, said)
+}
+
+#[gpui_kit::test]
+fn an_inspection_is_saved_where_the_other_machine_looks_for_it(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, rig, said) = save_inspection(cx, "[inspections]\nprofile = \"project\"\n", "No unwrap");
+    assert!(said.starts_with("Saved No unwrap"), "{said}");
+    assert!(std::fs::read_to_string(folder.join(".openidea/settings.toml")).unwrap().contains("structural:No unwrap"));
+    drop(rig);
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn an_inspection_is_not_saved_to_the_user_settings_of_this_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, _, rig, said) = save_inspection(cx, "", "No unwrap");
+    assert!(said.contains("profile of this project"), "{said}");
+    let here = std::fs::read_to_string(rig.dir.path().join("local/config/settings.toml")).unwrap_or_default();
+    assert!(!here.contains("No unwrap"), "{here}");
     machine.runtime.shutdown_background();
 }
 
@@ -742,6 +932,78 @@ fn a_real_server_in_a_wsl_distribution(cx: &mut TestAppContext) {
         }
     };
     walk(&mut rig, &folder, &folder, cut, true);
+}
+
+/// A real server that sees the project and its home at paths this machine does not have: what a window takes from its own
+/// disk instead of asking is missing here, where the other tests of this file share one disk with their server.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+#[ignore = "needs OPENIDEA_SERVER_BINARY and user namespaces"]
+fn a_project_at_a_path_that_only_the_other_machine_has(cx: &mut TestAppContext) {
+    assert!(std::env::var_os("OPENIDEA_SERVER_BINARY").is_some(), "OPENIDEA_SERVER_BINARY is not set");
+    if !ide_core::needs::works("user-namespaces", "unshare", &["-rm", "mount", "-t", "tmpfs", "none", "/mnt"]) {
+        return;
+    }
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp();
+    let (here, server_home) = (project(dir.path()), dir.path().join("server-home"));
+    std::fs::create_dir(&server_home).unwrap();
+    std::fs::create_dir(here.join("acme")).unwrap();
+    std::fs::write(here.join("main.py"), "import acme.gone\nimport requests\n").unwrap();
+    let (folder, home) = (Path::new("/mnt/there"), Path::new("/mnt/home"));
+    // Every command of the "distribution" gets a `/mnt` of its own; the folders behind it are the test's.
+    let special = format!(
+        r#"export HOME='{}' OPENIDEA_SERVER_IDLE_TIMEOUT_SECONDS=5
+exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home && mount --bind "$0" /mnt/there \
+  && mount --bind "$1" /mnt/home && shift && exec "$@"' '{}' '{}' "$@""#,
+        home.display(),
+        here.display(),
+        server_home.display(),
+    );
+    stand_in_for_wsl(dir.path(), &special);
+    let mut rig = open_in_wsl(cx, dir, folder);
+    let _server = Daemon(home.to_owned());
+    assert!(!folder.exists() && !home.exists(), "the paths exist on this machine, too");
+
+    let view = open(&mut rig, &folder.join("note.txt"));
+    type_at_start(&mut rig, &view, "one ");
+    save(&mut rig, &view, &here.join("note.txt"), "one text\n");
+
+    // The project's own package is not offered from PyPI, another one is.
+    let view = open_at(&mut rig, folder, "main.py", "import acme");
+    let unresolved = |module: &str| ide_core::Diagnostic {
+        range: ide_core::Range::default(),
+        severity: ide_core::Severity::Warning,
+        message: format!("Import \"{module}\" could not be resolved"),
+        source: Some("basedpyright".into()),
+        code: Some("reportMissingImports".into()),
+        unnecessary: false,
+        deprecated: false,
+        server: None,
+    };
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let problems = vec![unresolved("acme.gone"), unresolved("requests")];
+    intel.update(&mut rig.cx, |i, cx| i.publish(folder.join("main.py"), "test", problems, cx));
+    rig.cx.simulate_keystrokes("alt-enter");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let offered = |cx: &VisualTestContext| -> Vec<String> {
+        state.read_with(cx, |s, _| {
+            let items = s.code_action_menu_state().items.iter().map(|i| i.action.title.clone());
+            items.filter(|title| title.starts_with("Install package")).collect()
+        })
+    };
+    rig.until_clocked("the offer", |cx| !offered(cx).is_empty());
+    assert_eq!(offered(&rig.cx), ["Install package requests"]);
+    rig.cx.simulate_keystrokes("escape");
+
+    // A generated request goes to the scratch files over there.
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.generate_url_request("http://host.test/a", window, cx)));
+    rig.until("the request", |cx| {
+        let view = ws.read_with(cx, |w, cx| w.active_editor(cx));
+        view.is_some_and(|v| v.read_with(cx, |v, cx| v.path.starts_with(home) && v.text(cx).contains("host.test/a")))
+    });
+    assert!(!home.exists(), "nothing was written here");
 }
 
 /// The same against the system's sshd and a built `openidea-server`, which it installs on the host.

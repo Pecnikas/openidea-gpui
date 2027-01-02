@@ -611,8 +611,11 @@ pub struct Tree {
     scroll: UniformListScrollHandle,
     /// The most folders kept pinned over the list while it scrolls; `None` with Sticky Folders off.
     sticky: Option<usize>,
-    /// The last rename (`refactor_move_files`), which Undo takes back with the references it updated.
-    renamed: Option<Renamed>,
+    /// The renames and moves (`refactor_move_files`), the latest last, which Undo takes back with the references they
+    /// updated: as many as the host keeps.
+    renamed: Vec<Renamed>,
+    /// The host takes one of them back.
+    undoing: bool,
     _plugin_marks: Subscription,
     _subscription: Subscription,
     _area: Subscription,
@@ -625,6 +628,8 @@ struct Renamed {
     /// The folders whose listing the move (and its undo) changes, and the item Undo selects.
     reload: Vec<PathBuf>,
     restored: PathBuf,
+    /// The files whose tabs closed for a move that is taken back at once: Undo opens them again.
+    closed: Vec<PathBuf>,
 }
 
 impl Tree {
@@ -800,7 +805,8 @@ impl Tree {
             backend,
             scroll: UniformListScrollHandle::new(),
             sticky: sticky_setting(cx),
-            renamed: None,
+            renamed: Vec::new(),
+            undoing: false,
             _subscription: subscription,
             _plugin_marks: crate::plugins::editor::decorations::observe(cx, |_, cx| cx.notify()),
             _area: area,
@@ -819,6 +825,7 @@ impl Tree {
         self.multi.clear();
         self.inline = None;
         self.root = root.clone();
+        self.renamed.clear();
         self.roots.clear();
         self.extras.clear();
         self.libs = None;

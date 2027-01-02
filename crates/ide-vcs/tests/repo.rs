@@ -4005,7 +4005,9 @@ fn the_commit_of_a_merge_says_when_local_changes_did_not_come_back() {
         assert!(repo.branch_info().unwrap().operation.is_none(), "committed");
         let notes = notes.into_inner();
         if clash {
-            assert!(matches!(&notes[..], [CommitNote::ChangesNotBack(why)] if !why.is_empty()), "{notes:?}");
+            let text = std::fs::read_to_string(fx.path("mine")).unwrap();
+            assert!(text.contains("local\n") && text.contains("<<<<<<<"), "{text}");
+            assert!(matches!(&notes[..], [CommitNote::ChangesInConflict(copy)] if !copy.is_empty()), "{notes:?}");
         } else {
             assert!(notes.is_empty(), "{notes:?}");
             assert_eq!(std::fs::read_to_string(fx.path("mine")).unwrap(), "local\n");

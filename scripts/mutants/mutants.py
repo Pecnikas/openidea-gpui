@@ -63,12 +63,14 @@ def sample(mutants, limit, seed):
     return [m for m in mutants if m["key"] in kept]
 
 
-def config(plan, crate, only=None, matrix=False, args="args"):
+def config(plan, crate, only=None, matrix=False, args="args", first=None):
     """The settings of cargo-mutants for a crate, as TOML: JSON strings and lists are TOML too."""
     # The first failure decides, so the tests beside it need not end.
     tests = ["--no-fail-fast"] if matrix else ["--max-fail=1:immediate"]
-    if args == "args" and "filter" in crate:
-        tests += ["-E", crate["filter"]]
+    # The report reads the tests that passed, which .config/nextest.toml leaves out.
+    tests.append("--status-level=pass")
+    if args == "args" and (first or "filter" in crate):
+        tests += ["-E", first or crate["filter"]]
     settings = {
         "test_tool": "nextest",
         "additional_cargo_args": crate.get(args, plan["args"]),
@@ -110,6 +112,10 @@ def check(plan):
               if not (REPO / "crates" / name).is_dir()]
     if stale:
         sys.exit("scripts/mutants/plan.toml names what is not there any more:\n  " + "\n  ".join(stale))
+    workspace = {p.name for p in (REPO / "crates").iterdir() if (p / "Cargo.toml").is_file()}
+    if forgotten := sorted(workspace - plan["crate"].keys() - plan["left_out"].keys()):
+        sys.exit("In no list of scripts/mutants/plan.toml: " + ", ".join(forgotten)
+                 + "\nGive each a [crate.…] with a tier, or a line with the reason in [left_out].")
 
 
 def silent_targets(crate, name):
@@ -124,10 +130,6 @@ def command_plan(args):
     plan, out = load("plan.toml"), Path(args.out)
     check(plan)
     crates = plan["crate"]
-    workspace = {p.name for p in (REPO / "crates").iterdir() if (p / "Cargo.toml").is_file()}
-    forgotten = sorted(workspace - crates.keys() - plan["left_out"].keys())
-    if forgotten:
-        print("In no list of scripts/mutants/plan.toml: " + ", ".join(forgotten))
 
     diff = out / "changes.diff"
     if args.select == "diff":
@@ -171,7 +173,7 @@ def command_plan(args):
     listing = "".join(m["key"] + "\n" for m in chosen)
     (out / "mutants.txt").write_text(listing)
     (out / "plan.json").write_text(json.dumps({
-        "select": args.select, "files": args.files, "matrix": args.matrix, "seed": plan["seed"], "counts": counts,
+        "select": args.select, "files": args.files, "matrix": args.matrix, "first": args.first, "seed": plan["seed"], "counts": counts,
         "list": digest(listing)[:16], "mutants": chosen,
     }))
     needs = [crates[name].get("memory_gb", plan["memory_gb"]) for name in names if counts[name]["planned"]]
@@ -335,14 +337,18 @@ def command_work(args):
 
     for name in dict.fromkeys(m["crate"] for m in share):
         waiting = [m for m in share if m["crate"] == name]
-        missed = judge(plan, todo, files, name, waiting, "args", env, write)
+        missed = waiting
+        if todo.get("first"):
+            missed = judge(plan, todo, files, name, missed, "args", env, write, todo["first"])
+            print(f"{name}: {len(missed)} survivors go to all its tests")
+        missed = judge(plan, todo, files, name, missed, "args", env, write)
         # What the quick tests miss, the slow ones judge again. Their record comes later and counts.
         if missed and "slow_args" in plan["crate"][name]:
             print(f"{name}: {len(missed)} survivors go to the slow tests")
             judge(plan, todo, files, name, missed, "slow_args", env, write)
 
 
-def judge(plan, todo, files, name, waiting, tests, env, write):
+def judge(plan, todo, files, name, waiting, tests, env, write, first=None):
     missed = set()
     everything = waiting
     while waiting:
@@ -353,7 +359,7 @@ def judge(plan, todo, files, name, waiting, tests, env, write):
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir()
         Path("/results/mutants.toml").write_text(
-            config(plan, plan["crate"][name], [m["name"] for m in batch], todo["matrix"], tests))
+            config(plan, plan["crate"][name], [m["name"] for m in batch], todo["matrix"], tests, first))
         command = ["cargo", "mutants", "--in-place", "--package", name, "--config", "/results/mutants.toml",
                    "--output", str(out), "--colors", "never", "--no-times"]
         began, stopped, code = time.time(), False, None
@@ -515,6 +521,7 @@ p.add_argument("--select", required=True)
 p.add_argument("--files", default="")
 p.add_argument("--sample", type=int)
 p.add_argument("--matrix", action="store_true")
+p.add_argument("--first")
 p = commands.add_parser("build")
 p.add_argument("--threads", type=int, required=True)
 commands.add_parser("copy")
