@@ -60,6 +60,7 @@ mod symbols;
 mod sync;
 mod templates;
 mod view;
+mod waiting;
 
 pub use area::{AreaEvent, EditorArea, ExtraTab, TabMark, ViewTab};
 use format::{TypedFormat, same_prefix, touch};
@@ -67,12 +68,10 @@ pub use format::{apply_format, formatted_lines, formatted_message};
 pub(crate) use format::{apply_text_edits, shift_through};
 use saving::save_cleaning;
 pub(crate) use saving::{SaveStep, is_script_language, organize_imports_action, save_step};
+pub use waiting::HostText;
 
 /// Pause in typing after which a Rust file is saved for the external linter (Run external linter on the fly).
 const IDLE_SAVE: Duration = Duration::from_millis(1000);
-
-/// Between two looks at whether the host has the text of the editor ([`DocView::sync_state`]).
-pub(crate) const HOST_TEXT_POLL: Duration = Duration::from_millis(10);
 
 pub enum DocEvent {
     /// The text changed: lists of places in the file follow.
@@ -429,6 +428,8 @@ pub struct DocView {
     save_auto: bool,
     /// The wanted automatic save is the idle one: it skips the actions on save so the text stays as typed.
     save_idle: bool,
+    /// Who waits for the host to have the text ([`DocView::host_has`]).
+    waiting: Vec<waiting::Waiter>,
     /// Runs the idle save of a Rust file; a new edit or an explicit save drops it.
     idle_task: Option<Task<()>>,
     /// The next edit event is the editor's own (restored text): it does not start the pause.
@@ -1147,6 +1148,7 @@ impl DocView {
             save_wanted: false,
             save_auto: false,
             save_idle: false,
+            waiting: Vec::new(),
             idle_task: None,
             idle_skip: false,
             idle_refused: false,
