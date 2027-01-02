@@ -742,11 +742,25 @@ impl CompletionProvider for Provider {
             .upgrade()
             .filter(|v| !only_templates && crate::lang::py::django::applies(&v.read(cx).language))
             .map(|v| (v.read(cx).path.clone(), text.clone(), v.read(cx).language.clone()));
-        let sql = self
-            .view
-            .upgrade()
-            .filter(|v| !only_templates && crate::database::sqlstrings::applies(&v.read(cx).language))
-            .map(|v| (text.clone(), v.read(cx).language.clone()));
+        let sql = self.view.upgrade().filter(|_| !only_templates).and_then(|v| {
+            let v = v.read(cx);
+            if !crate::database::sqlstrings::applies(&v.language) {
+                return None;
+            }
+            let (state, language) = (v.state.clone(), v.language.clone());
+            let (tell, likely) = futures::channel::oneshot::channel();
+            // The editor asks from inside its own update, where its syntax tree cannot be read.
+            cx.spawn({
+                let language = language.clone();
+                async move |cx| {
+                    let may =
+                        |cx: &mut App| crate::database::sqlstrings::may_complete(&language, state.read(cx), offset);
+                    tell.send(cx.update(may)).ok();
+                }
+            })
+            .detach();
+            Some((text.clone(), language, likely))
+        });
         let requirements = self
             .view
             .upgrade()
@@ -825,7 +839,8 @@ impl CompletionProvider for Provider {
                     let items = found.iter().map(|o| django_item(o, &rope, from..offset)).collect();
                     return Ok((ide_lsp::types::CompletionList { is_incomplete: false, items }, false));
                 }
-                if let Some((rope, language)) = sql
+                if let Some((rope, language, likely)) = sql
+                    && likely.await.unwrap_or(true)
                     && let Some((range, names)) =
                         crate::database::sqlstrings::complete(&host, &w, &language, &rope.to_string(), offset).await
                 {
