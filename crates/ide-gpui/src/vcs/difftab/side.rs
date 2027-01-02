@@ -269,7 +269,7 @@ impl Side {
 
     fn colour_brackets(&mut self, look: rainbow::Look, generation: u32, cx: &mut App) {
         // The tree of a large file comes after its text.
-        let parsed = self.state.read(cx).syntax_nodes(&[0..1], 1).is_some();
+        let parsed = self.state.read(cx).syntax_nodes(&[], 1).is_some();
         let now = (self.texts, generation, look, parsed);
         if self.coloured == Some(now) {
             return;

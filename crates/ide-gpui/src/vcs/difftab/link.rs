@@ -77,7 +77,7 @@ impl Link {
     }
 
     /// The line of a side that is line `line` of the document.
-    pub fn from_live(&self, side: DiffSide, line: usize) -> Option<usize> {
+    pub fn of_live(&self, side: DiffSide, line: usize) -> Option<usize> {
         let mut shift = 0isize;
         for h in &self.maps[super::merged::index(side)] {
             if h.new.contains(&line) {
@@ -248,14 +248,12 @@ fn is_arrow(kind: &MarkKind) -> bool {
     matches!(kind, MarkKind::Implemented(_) | MarkKind::Overrides(_))
 }
 
+/// The document, its line, and the arrows there with their place among all icons of the line.
+type OnLine = (Entity<DocView>, usize, Vec<(usize, MarkKind)>);
+
 impl Arrows {
     /// The arrows of a row, with their place among all icons of the document's line.
-    fn of(
-        link: &Shared,
-        places: &Places,
-        row: usize,
-        cx: &App,
-    ) -> Option<(Entity<DocView>, usize, Vec<(usize, MarkKind)>)> {
+    fn of(link: &Shared, places: &Places, row: usize, cx: &App) -> Option<OnLine> {
         let link = link.borrow();
         let doc = link.doc.clone()?;
         let (side, line) = places.borrow().place(row)?;
@@ -357,7 +355,7 @@ pub(super) fn occurrences(side: &mut Side, link: &Shared, cx: &mut Context<DiffT
                 .filter_map(|h| {
                     let line = h.range.start.line as usize;
                     let row = [DiffSide::Modified, DiffSide::Original].into_iter().find_map(|side| {
-                        let row = rows.row_of(side, link.from_live(side, line)?);
+                        let row = rows.row_of(side, link.of_live(side, line)?);
                         // A side with one version knows the lines of that one only.
                         rows.place(row).is_some_and(|(shown, _)| shown == side).then_some(row)
                     })?;
@@ -647,7 +645,7 @@ mod tests {
         let link = Link { maps, ..Link::default() };
         let old = DiffSide::Original;
         assert_eq!([0, 1, 2, 3].map(|l| link.to_live(old, l)), [Some(1), None, Some(3), Some(4)]);
-        assert_eq!([0, 1, 2, 3, 4].map(|l| link.from_live(old, l)), [None, Some(0), None, Some(2), Some(3)]);
+        assert_eq!([0, 1, 2, 3, 4].map(|l| link.of_live(old, l)), [None, Some(0), None, Some(2), Some(3)]);
         assert_eq!(link.to_live(DiffSide::Modified, 2), Some(2), "the same text");
     }
 }

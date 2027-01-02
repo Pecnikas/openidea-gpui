@@ -532,36 +532,27 @@ impl DiffTab {
             let Some(note) = self.note(key) else { continue };
             let (me, measured) = (cx.entity().downgrade(), cx.entity().downgrade());
             let (posting, error) = (review.posting, review.error.clone());
-            out.push((key, top, note, me, measured, posting, error));
+            out.push((key, top, rows, note, me, measured, posting, error));
         }
         let mut drawn: Vec<AnyElement> = Vec::new();
-        for (key, top, note, me, measured, posting, error) in out {
-            drawn.push(
-                div()
-                    .absolute()
-                    .top(px(top))
-                    .left(left)
-                    .right_0()
-                    .block_mouse_except_scroll()
-                    .child(render_note(&note, me, posting, error, cx))
-                    .child(
-                        canvas(
-                            move |bounds, _, cx| {
-                                let height = bounds.size.height;
-                                let measured = measured.clone();
-                                cx.defer(move |cx| {
-                                    measured.update(cx, |t, cx| t.note_drawn(key, height, cx)).ok();
-                                });
-                            },
-                            |_, _, _, _| (),
-                        )
-                        .absolute()
-                        .top_0()
-                        .left_0()
-                        .size_full(),
-                    )
-                    .into_any_element(),
+        for (key, top, rows, note, me, measured, posting, error) in out {
+            let measure = canvas(
+                move |bounds, _, cx| {
+                    let height = bounds.size.height;
+                    let measured = measured.clone();
+                    cx.defer(move |cx| {
+                        measured.update(cx, |t, cx| t.note_drawn(key, height, cx)).ok();
+                    });
+                },
+                |_, _, _, _| (),
             );
+            let body = div()
+                .relative()
+                .child(render_note(&note, me, posting, error, cx))
+                .child(measure.absolute().top_0().left_0().size_full());
+            // All of its rows are its own: the colour of a change around it does not show between them.
+            let place = div().absolute().top(px(top)).left(left).right_0().min_h(px(rows));
+            drawn.push(place.bg(theme::code_background(cx)).block_mouse_except_scroll().child(body).into_any_element());
         }
         drawn.extend(self.add_button(state, side, cx));
         drawn

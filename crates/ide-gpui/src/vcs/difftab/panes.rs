@@ -26,7 +26,7 @@ const ABOVE: usize = 3;
 
 pub(super) enum Right {
     Live(Entity<DocView>),
-    Side(Side),
+    Side(Box<Side>),
 }
 
 pub(super) struct Panes {
@@ -372,7 +372,7 @@ impl DiffTab {
         let right = self.new_side(Shown::Version(DiffSide::Modified, &new), window, cx);
         let right_fill = right.fill.clone();
         let subs = vec![cx.observe(&left.state, Self::pane_moved), cx.observe(&right.state, Self::pane_moved)];
-        self.panes = Some(Panes { left, right: Right::Side(right), right_fill, _subs: subs });
+        self.panes = Some(Panes { left, right: Right::Side(Box::new(right)), right_fill, _subs: subs });
         self.mounted(window, cx);
     }
 
@@ -1219,7 +1219,7 @@ impl DiffTab {
                         let text = number.to_string();
                         let run = TextRun {
                             len: text.len(),
-                            font: Font { family: font.clone().into(), ..Font::default() },
+                            font: Font { family: font.clone(), ..Font::default() },
                             color,
                             background_color: None,
                             underline: None,
