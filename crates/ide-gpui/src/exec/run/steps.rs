@@ -18,9 +18,8 @@ impl Run {
         // What a run needs is on the project's machine, which says so itself when something is missing.
         let elsewhere = self.backend.is_remote();
         if elsewhere && config.kind == "rustc" {
-            return Err(format!(
-                "'{name}' is compiled on this computer: it cannot run in a window on another machine."
-            ));
+            let why = "'{name}' is compiled on this computer: it cannot run in a window on another machine.";
+            return Err(crate::app::locale::message(why, "name", name));
         }
         rustc_found(config, || self.rustc().is_some())?;
         let has_sh = || elsewhere || runtypes::finds_sh(config, &root);
