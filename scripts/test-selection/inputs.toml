@@ -17,7 +17,7 @@ paths = [
   ".github/workflows/pr-check.yml", ".github/workflows/windows.yml",
   # Started by hand, by the nightly run or by the hooks, never by ci.yml.
   "deny.toml", "vendor/README.md", "testenv/**", "scripts/mutants/**", "scripts/flaky-hunt.py",
-  "scripts/fuzz.py", "fuzz/Cargo.*", "fuzz/plan.toml", "fuzz/.git*", "fuzz/fuzz_targets/**",
+  "scripts/coverage.py", "scripts/fuzz.py", "fuzz/Cargo.*", "fuzz/plan.toml", "fuzz/.git*", "fuzz/fuzz_targets/**",
   "scripts/check-contribution.pl", "scripts/selfhost-runner/**",
 ]
 
