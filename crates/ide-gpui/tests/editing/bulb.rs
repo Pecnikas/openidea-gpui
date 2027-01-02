@@ -29,6 +29,21 @@ fn the_bulb_floats_left_of_the_text_and_a_click_opens_the_fixes(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn the_bulb_comes_when_the_server_has_loaded_without_a_move_of_the_caret(cx: &mut TestAppContext) {
+    let (mut rig, log) = rig_fake(cx, &[("loading.fk", b"let value = 1;\n")]);
+    let file = rig.project().join("loading.fk");
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.open_file(file, None, window, cx)));
+    let ws = rig.ws.clone();
+    rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
+    let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
+    rig.until_clocked("the bulb", |cx| {
+        cx.update(|window, _| window.refresh());
+        view.read_with(cx, |v, _| v.bulb() == Some(0))
+    });
+    assert_eq!(common::asked_in(&log, "textDocument/codeAction"), 2, "the answer without actions, then the bulb");
+}
+
+#[gpui_kit::test]
 fn cmd_click_in_the_text_puts_the_caret_there_and_goes_to_the_definition(cx: &mut TestAppContext) {
     use gpui_kit::component::input::DefinitionProvider;
     use std::{cell::RefCell, rc::Rc};
