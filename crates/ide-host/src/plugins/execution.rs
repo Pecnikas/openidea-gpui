@@ -258,7 +258,7 @@ impl PluginHost {
             if !operations.get(id).is_some_and(|op| op.client == client) {
                 return false;
             }
-            operations.remove(id).unwrap()
+            operations.remove(id).expect("found above under this lock")
         };
         let event = match operation.kind {
             OperationKind::Run { config, .. } => {
@@ -337,9 +337,9 @@ pub(super) fn configurations_declaration(
         ide_extension::check_relative(std::path::Path::new(file), "files")?;
     }
     Ok(ide_extension::UiDecl::new(
-        serde_json::to_string(&decl.files).unwrap(),
+        serde_json::to_string(&decl.files).map_err(|e| e.to_string())?,
         "Run configurations",
-        serde_json::to_value(decl).unwrap(),
+        serde_json::to_value(decl).map_err(|e| e.to_string())?,
     ))
 }
 
@@ -420,7 +420,10 @@ impl PluginHost {
         let project = root.to_path_buf();
         let invocation = ide_plugin::Invocation { workspace_root: Some(project.clone()), ..Default::default() };
         let result = self.code_call(plugin, invocation, "run-configurations", |rt, ctx| {
-            rt.run_configurations(ctx.workspace_root.unwrap().to_string_lossy().into_owned(), Duration::from_secs(2))
+            rt.run_configurations(
+                ctx.workspace_root.expect("set above").to_string_lossy().into_owned(),
+                Duration::from_secs(2),
+            )
         });
         let Ok(items) = result else { return };
         if let Err(error) = validate_configurations(root, &items) {
@@ -873,7 +876,7 @@ fn parse_plugin_stop_command(line: &str) -> IdeResult<(String, Vec<String>)> {
                     if let Some(&next) = chars.peek()
                         && matches!(next, '"' | '\\')
                     {
-                        current.push(chars.next().unwrap());
+                        current.push(chars.next().expect("peeked"));
                     } else {
                         current.push('\\');
                     }

@@ -5,8 +5,13 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
+
 [dependencies]
 dunce.workspace = true
+heck.workspace = true
 ide-core.workspace = true
 ide-extension.workspace = true
 ide-text.workspace = true
