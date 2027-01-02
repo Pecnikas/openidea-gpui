@@ -20,14 +20,16 @@ GLEAM=${GLEAM:-1.20.0}
 ODIN=${ODIN:-2026-12}
 ZIG=${ZIG:-0.17.1}
 RAILS=${RAILS:-8.1.4.1}
-# Every gem with its version, dependencies too: the tests resolve `Gemfile`s against what is installed.
+# Every gem with its version, dependencies too: the tests resolve `Gemfile`s against what is installed. simplecov 1
+# needs Ruby 3.4, and Ubuntu has 3.2.
 GEMS=${GEMS:-"bundler:4.1.4
   ast:2.4.3 debug:1.13.3 diff-lcs:1.6.2 drb:2.3.2 erb:6.1.0 io-console:0.9.6 irb:1.19.0 json:3.3.2
   language_server-protocol:3.17.0.6 lint_roller:1.1.0 logger:1.7.0 minitest:6.1.0 parallel:1.28.0 parser:3.3.14.0
   pp:0.6.4 prettyprint:0.2.1 prism:1.9.0 racc:1.8.1 rainbow:3.1.1 rake:13.4.2 rbs:4.1.3 rdoc:8.2.0
   regexp_parser:2.14.2 reline:0.8.0 rspec:3.13.2 rspec-core:3.13.8 rspec-expectations:3.13.7 rspec-mocks:3.13.10
-  rspec-support:3.13.9 rubocop:1.93.0 rubocop-ast:1.54.0 ruby-lsp:0.26.11 ruby-progressbar:1.13.0 simplecov:1.4.0
-  tsort:0.2.0 unicode-display_width:3.3.0 unicode-emoji:4.3.0"}
+  rspec-support:3.13.9 rubocop:1.93.0 rubocop-ast:1.54.0 ruby-lsp:0.26.11 ruby-progressbar:1.13.0 tsort:0.2.0
+  docile:1.4.1 simplecov:0.22.0 simplecov-html:0.13.2 simplecov_json_formatter:0.1.4
+  unicode-display_width:3.3.0 unicode-emoji:4.3.0"}
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
