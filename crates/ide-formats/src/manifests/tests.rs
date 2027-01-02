@@ -666,7 +666,10 @@ fn files_are_known_by_their_names() {
     }
 }
 
-/// The longest files that come up are read on a keystroke. The limit is far from what it takes, for slow machines.
+/// Tells a reading that is quadratic, which takes minutes here, from a busy machine: one took 2 s for what takes 0.4 s.
+const READ_LIMIT: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// The longest files that come up are read on a keystroke.
 #[test]
 fn thousands_of_lines_are_read_at_once() {
     let sums: String =
@@ -683,7 +686,7 @@ fn thousands_of_lines_are_read_at_once() {
         assert!(manifest.paints(&text).len() >= least, "{manifest:?}");
         let took = start.elapsed();
         println!("{manifest:?}: {} KB in {took:?}", text.len() / 1024);
-        assert!(took.as_secs() < 2, "{manifest:?}: {took:?}");
+        assert!(took < READ_LIMIT, "{manifest:?}: {took:?}");
     }
     // Nothing that is never closed makes the reading quadratic.
     for (manifest, text) in [
@@ -694,6 +697,6 @@ fn thousands_of_lines_are_read_at_once() {
     ] {
         let start = std::time::Instant::now();
         manifest.paints(&text);
-        assert!(start.elapsed().as_secs() < 2, "{manifest:?}: {:?}", start.elapsed());
+        assert!(start.elapsed() < READ_LIMIT, "{manifest:?}: {:?}", start.elapsed());
     }
 }
