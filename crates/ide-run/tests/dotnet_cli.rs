@@ -24,8 +24,7 @@ fn dotnet(dir: &Path, args: &[&str]) -> String {
 #[tokio::test]
 #[ignore = "needs the .NET SDK"]
 async fn fsharp_and_vb_configurations_build_run_and_resolve_their_assembly() {
-    if !Command::new("dotnet").arg("--version").output().is_ok_and(|o| o.status.success()) {
-        eprintln!("skipped: no dotnet SDK");
+    if !ide_core::needs::works("dotnet", "dotnet", &["--version"]) {
         return;
     }
     let temp = tempfile::tempdir().unwrap();

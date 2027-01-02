@@ -1,15 +1,14 @@
 //! Module-scoped Maven menu builds (`Build Project` on a multi-module reactor, #4078).
 //!
-//! A project build used to run every linked reactor from end to end; only the
-//! all-or-nothing up-to-date check could skip it, so one edited file anywhere
-//! paid a full reactor build. This module narrows the scope: per-module input
+//! One edited file must not cost a build of every linked reactor from end to
+//! end, so this module narrows the scope: per-module input
 //! fingerprints recorded after the last successful build tell which modules'
 //! sources, resources, POM chain or outputs changed, the module dependency graph
 //! spreads that to the modules depending on them, and the reactor runs
 //! `mvn -pl <modules> -am` over just that set. Maven still decides what
 //! recompiles inside the selected modules; `-am` keeps the upstream modules a
 //! changed module was built against. Reactors without a usable record, and any
-//! analysis that cannot resolve its inputs, build everything as before.
+//! analysis that cannot resolve its inputs, build everything.
 
 use super::Narrowing;
 use crate::compile::fingerprint;
@@ -199,7 +198,7 @@ pub fn record_module_build(
         for project in reactor_projects(m, top) {
             let Ok(Some(fingerprint)) = fingerprint::module_fingerprint(root, project, cancel) else { continue };
             // Edited while the build ran: it may not be in the outputs.
-            if fingerprint.edited_since(started) {
+            if fingerprint.edited_since(root, started) {
                 continue;
             }
             let outputs = ["target/classes", "target/test-classes"]

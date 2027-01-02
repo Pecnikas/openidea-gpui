@@ -2,11 +2,10 @@
 //! groups. The fields hang off `Settings` in `settings.rs`.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
 /// Version Control (main page) and its sub-pages.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct VcsSettings {
     /// Colour folders that contain changed files (project tree, tabs).
@@ -38,7 +37,7 @@ pub struct VcsSettings {
 
 /// Settings › Version Control › Subversion (`vcs.svn`).
 /// Branch and tag URL layout configured for one Subversion repository.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SvnBranchConfig {
     /// Trunk URL (e.g. `https://svn.example.com/repos/project/trunk`).
@@ -48,7 +47,7 @@ pub struct SvnBranchConfig {
 }
 
 /// Settings › Version Control › Subversion (`vcs.svn`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SvnSettings {
     /// Path to the svn executable; empty = auto-detect.
@@ -86,7 +85,7 @@ impl Default for SvnSettings {
 }
 
 /// Settings › Version Control › GitHub (`vcs.github`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GithubSettings {
     /// GitHub CLI (`gh`) account login on `github.com` explicitly chosen for this project.
@@ -96,7 +95,7 @@ pub struct GithubSettings {
 
 /// Directory Mappings on top of repository detection. Paths are relative to the project
 /// root (`.` for the root itself) or absolute outside it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct VcsMappings {
     /// Detected repositories the IDE leaves alone: no Git or Commit integration, files stay.
@@ -143,7 +142,7 @@ impl Default for VcsSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EmptyCherryPickAction {
     #[default]
@@ -151,7 +150,7 @@ pub enum EmptyCherryPickAction {
     CreateEmpty,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StashDiffTarget {
     #[default]
@@ -159,7 +158,7 @@ pub enum StashDiffTarget {
     Parent,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GitSaveChangesPolicy {
     #[default]
@@ -167,7 +166,7 @@ pub enum GitSaveChangesPolicy {
     Stash,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FetchTagsMode {
     #[default]
@@ -177,7 +176,7 @@ pub enum FetchTagsMode {
     Never,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GitAnnotateMovement {
     #[default]
@@ -186,7 +185,7 @@ pub enum GitAnnotateMovement {
     AcrossFiles,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GitAnnotateSettings {
     pub ignore_whitespace: bool,
@@ -199,7 +198,7 @@ impl Default for GitAnnotateSettings {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GitSettings {
     /// Git integration on: off, the IDE finds no repositories and runs no git at all
@@ -301,7 +300,7 @@ impl Default for GitSettings {
 }
 
 /// Version Control › Commit: commit checks and commit-message inspections.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CommitSettings {
     /// Commit from the Commit tool window; off = Local Changes in the Git tool
@@ -334,7 +333,6 @@ pub struct CommitSettings {
     ///
     /// No `skip_serializing_if`: an unset value must still appear in
     /// `Settings::default()`, or `SettingsStore::set` rejects the key as unknown.
-    #[specta(optional)]
     pub double_click_opens_diff: Option<bool>,
     /// Team conventions for Generate Commit Message with Agent, added to its prompt.
     pub agent_instructions: String,
@@ -384,7 +382,7 @@ impl Default for CommitSettings {
 }
 
 /// Version Control › Confirmation.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct VcsConfirmationSettings {
     /// A file the user created in the IDE and Git sees as new: `ask` | `silently` (add it) | `never`.
@@ -411,7 +409,7 @@ impl Default for VcsConfirmationSettings {
 }
 
 /// Tools › Diff & Merge › External Diff Tools: a program that shows two files' differences.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ExternalDiffSettings {
     /// Offer Show Diff in External Tool in diff viewers.
@@ -429,14 +427,14 @@ impl Default for ExternalDiffSettings {
 }
 
 /// Version Control › Shelf.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ShelfSettings {
     /// Initial state of Unshelve's "Remove successfully applied files from the shelf".
     pub remove_applied: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct IssueLink {
     /// Regular expression matched in commit messages.
@@ -448,7 +446,7 @@ pub struct IssueLink {
 /// Per-level colours for console log lines: a line whose level is detected
 /// (`ERROR`, `WARN`, …) takes the level's colour; ANSI colours the program
 /// prints itself win over it. Values are CSS colours, usually scheme tokens.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LogLevelColors {
     pub enabled: bool,
@@ -473,18 +471,16 @@ impl Default for LogLevelColors {
 }
 
 /// Database settings: Data Editor and Viewer, Query Execution and SQL Resolution Scopes.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DatabaseSettings {
     /// Data grids shade every second row.
     pub alternate_row_colors: bool,
     /// Data grids shade numeric cells by value.
     #[serde(deserialize_with = "crate::settings::or_default")]
-    #[specta(type = TableColorMapping)]
     pub table_color_mapping: TableColorMapping,
     /// The range a value is placed in for Table Color Mapping.
     #[serde(deserialize_with = "crate::settings::or_default")]
-    #[specta(type = TableColorMappingScope)]
     pub table_color_mapping_scope: TableColorMappingScope,
     /// Table Color Mapping also shades the cells of boolean columns.
     pub color_boolean_columns: bool,
@@ -513,7 +509,7 @@ impl Default for DatabaseSettings {
 }
 
 /// How data grids shade numeric cells by value.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TableColorMapping {
     #[default]
@@ -525,7 +521,7 @@ pub enum TableColorMapping {
 }
 
 /// The range a value is placed in for Table Color Mapping.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TableColorMappingScope {
     /// The value's own column.
@@ -536,7 +532,7 @@ pub enum TableColorMappingScope {
 }
 
 /// Database › Query Output: where SQL results open.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DatabaseOutputDestination {
     #[default]
@@ -545,7 +541,7 @@ pub enum DatabaseOutputDestination {
 }
 
 /// One row of SQL Resolution Scopes.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SqlResolutionScope {
     /// Project-relative file or folder, `/`-separated; empty for the whole project.
@@ -557,7 +553,7 @@ pub struct SqlResolutionScope {
 }
 
 /// Build, Execution, Deployment › Compiler.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BuildSettings {
     /// When to open the Build tool window: `always` | `onError` | `never`.
@@ -565,7 +561,6 @@ pub struct BuildSettings {
     /// When to focus the Build tool window: `always` | `onError` | `never`.
     pub focus_tool_window: String,
     /// Maximum heap (MB) of the IDE's resident javac server. Unset keeps the project's JVM options.
-    #[specta(optional)]
     pub javac_heap_mb: Option<u32>,
     /// JVM options for the IDE's resident javac server, after the project's `.mvn/jvm.config`.
     pub javac_vm_options: String,
@@ -591,7 +586,7 @@ impl Default for BuildSettings {
 }
 
 /// Build, Execution, Deployment › Console.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ConsoleSettings {
     pub soft_wrap: bool,
@@ -625,7 +620,7 @@ impl Default for ConsoleSettings {
 }
 
 /// Whether compiled classes are reloaded into running Java debug sessions after compilation.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HotSwapPolicy {
     #[default]
@@ -635,7 +630,7 @@ pub enum HotSwapPolicy {
 }
 
 /// Build, Execution, Deployment › Debugger (+ Data Views, Stepping, Python Debugger).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DebuggerSettings {
     pub show_on_breakpoint: bool,
@@ -702,7 +697,7 @@ impl Default for DebuggerSettings {
 }
 
 /// Debugger › Stepping for Java: what Step Into steps over.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SteppingSettings {
     /// Do not step into the classes of `skip_classes`.
@@ -729,7 +724,7 @@ impl Default for SteppingSettings {
 }
 
 /// Python Debugger (debugpy launch options).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PythonDebuggerSettings {
     pub attach_subprocess: bool,
@@ -744,7 +739,7 @@ impl Default for PythonDebuggerSettings {
 }
 
 /// C/C++ debugger executables. Empty paths use automatic discovery.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CppDebuggerSettings {
     pub gdb_executable: String,
@@ -752,7 +747,7 @@ pub struct CppDebuggerSettings {
 }
 
 /// Run/Debug configuration behaviour.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RunSettings {
     /// Target for configurations without an explicit target. Empty = local.
@@ -781,7 +776,7 @@ impl Default for RunSettings {
 }
 
 /// Tools › Terminal.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TerminalSettings {
     /// Empty = project root; relative paths resolve against it.
@@ -817,7 +812,7 @@ pub struct TerminalSettings {
     /// `block` | `underline` | `bar`.
     pub cursor_shape: String,
     pub cursor_blink: bool,
-    /// Cap PTY→xterm paint rate: `unlimited` | `60` | `30` | `15` | `10`.
+    /// Cap of the paint rate of terminal output: `unlimited` | `60` | `30` | `15` | `10`.
     pub max_fps: String,
     pub use_editor_font: bool,
     pub font_family: String,
@@ -870,7 +865,7 @@ impl Default for TerminalSettings {
 }
 
 /// Tools › Actions on Save (Reformat code is `editor.formatOnSave`).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ActionsOnSaveSettings {
     pub optimize_imports: bool,
@@ -881,7 +876,7 @@ pub struct ActionsOnSaveSettings {
 }
 
 /// Editor › TODO: the patterns the TODO tool window looks for in comments.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TodoSettings {
     pub patterns: Vec<TodoPattern>,
@@ -903,7 +898,7 @@ impl Default for TodoSettings {
 }
 
 /// One TODO pattern: a regular expression (`\bTODO\b`) and the icon its items show.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TodoPattern {
     pub pattern: String,
@@ -912,7 +907,7 @@ pub struct TodoPattern {
 }
 
 /// Tools › External Tools entry.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ExternalTool {
     pub id: String,
@@ -946,7 +941,7 @@ impl Default for ExternalTool {
 }
 
 /// Tools › Agents: Command Execution Policy (whitelist and blacklist patterns).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentSecuritySettings {
     /// Commands or patterns (`git status*`, `pwd`) automatically approved without prompting.

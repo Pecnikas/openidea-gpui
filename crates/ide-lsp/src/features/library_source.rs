@@ -9,6 +9,7 @@
 use ide_core::{Pos, Range};
 use ide_vfs::LoadedText;
 use percent_encoding::{AsciiSet, CONTROLS, percent_decode_str, utf8_percent_encode};
+use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// An entry of an archive named by a `jar:` URI.
@@ -70,19 +71,25 @@ pub(crate) fn read_entry(jar: &Path, entry: &str, encoding: Option<&str>) -> Opt
 }
 
 /// The library source for a class entry: its `.kt` / `.java` file in the
-/// artifact's sources jar, as `(uri, text)`.
-pub(crate) fn class_source(uri: &str, encoding: Option<&str>) -> Option<(String, LoadedText)> {
+/// artifact's sources jar, as `(uri, text)`. `member`: the declaration looked for, which tells
+/// the files of a Kotlin multi-file class apart.
+pub(crate) fn class_source(uri: &str, member: Option<&str>, encoding: Option<&str>) -> Option<(String, LoadedText)> {
     let jar = parse(uri)?;
     let class = jar.entry.strip_suffix(".class")?;
     for sources in sources_jars(&jar.jar) {
-        if let Some((entry, text)) = source_entry(&sources, class, encoding) {
+        if let Some((entry, text)) = source_entry(&sources, class, member, encoding) {
             return Some((jar.uri_of(&sources, &entry), text));
         }
     }
     None
 }
 
-pub(crate) fn source_in_archive(uri: &str, sources: &Path, encoding: Option<&str>) -> Option<(String, LoadedText)> {
+pub(crate) fn source_in_archive(
+    uri: &str,
+    sources: &Path,
+    member: Option<&str>,
+    encoding: Option<&str>,
+) -> Option<(String, LoadedText)> {
     let jar = if uri.starts_with("jdt://contents/") {
         let path = uri.split('?').next()?.strip_prefix("jdt://contents/")?;
         let parts: Vec<_> = path.split('/').collect();
@@ -99,7 +106,7 @@ pub(crate) fn source_in_archive(uri: &str, sources: &Path, encoding: Option<&str
         parse(uri)?
     };
     let class = jar.entry.strip_suffix(".class")?;
-    let (entry, text) = source_entry(sources, class, encoding)?;
+    let (entry, text) = source_entry(sources, class, member, encoding)?;
     Some((jar.uri_of(sources, &entry), text))
 }
 
@@ -143,39 +150,119 @@ fn artifact_files(file: &Path, name: &str) -> Vec<PathBuf> {
     out
 }
 
-/// The source file of `class` (`pkg/Name`, `pkg/Outer$Inner`, `pkg/FileKt`) in `sources`.
-fn source_entry(sources: &Path, class: &str, encoding: Option<&str>) -> Option<(String, LoadedText)> {
-    let zip = zip::ZipArchive::new(std::fs::File::open(sources).ok()?).ok()?;
+/// The source file of `class` (`pkg/Name`, `pkg/Outer$Inner`, `pkg/FileKt`) in `sources`, and of
+/// the files of a Kotlin multi-file class the one that declares `member`.
+fn source_entry(
+    sources: &Path,
+    class: &str,
+    member: Option<&str>,
+    encoding: Option<&str>,
+) -> Option<(String, LoadedText)> {
     let (package, name) = class.rsplit_once('/').unwrap_or(("", class));
     let outer = name.split('$').next().unwrap_or(name);
     let dir = if package.is_empty() { String::new() } else { format!("{package}/") };
-    let mut candidates = vec![format!("{dir}{outer}.java"), format!("{dir}{outer}.kt")];
-    // Top-level Kotlin declarations compile to a `<File>Kt` facade class.
-    if let Some(file) = outer.strip_suffix("Kt").filter(|f| !f.is_empty()) {
-        candidates.push(format!("{dir}{file}.kt"));
-    }
-    let read = |entry: &str| read_entry(sources, entry, encoding);
-    for entry in &candidates {
-        if let Some(text) = read(entry) {
-            return Some((entry.clone(), text));
-        }
-    }
-    // A facade renamed with `@file:JvmName("…")`, or a class declared in a file named otherwise
-    // (`UserDto` in `Models.kt`).
-    let kotlin_files: Vec<String> = zip
-        .file_names()
-        .filter_map(|n| n.ok().map(|n| n.into_owned()))
-        .filter(|n| n.ends_with(".kt") && n.strip_prefix(&dir).is_some_and(|rest| !rest.contains('/')))
-        .collect();
-    let jvm_name = format!("@file:JvmName(\"{outer}\")");
-    for entry in kotlin_files {
-        if let Some(text) = read(&entry)
-            && (text.text.contains(&jvm_name) || declares_type(&text.text, outer))
-        {
+    for entry in [format!("{dir}{outer}.java"), format!("{dir}{outer}.kt")] {
+        if let Some(text) = read_entry(sources, &entry, encoding) {
             return Some((entry, text));
         }
     }
-    None
+    // The compiler names the parts of a multi-file class `<Facade>__<File>Kt`. Generated classes have two
+    // underscores as well (`Foo__Factory`), and are not in the source of `Foo`.
+    let part = outer.split_once("__").filter(|(_, part)| part.ends_with("Kt"));
+    let (facade, part) = part.map_or((outer, None), |(facade, part)| (facade, Some(part)));
+    let file = part.unwrap_or(facade);
+    // Top-level Kotlin declarations compile to a `<File>Kt` facade class.
+    let file = file.strip_suffix("Kt").filter(|f| !f.is_empty()).unwrap_or(file);
+
+    let mut zip = zip::ZipArchive::new(std::fs::File::open(sources).ok()?).ok()?;
+    let mut entries: Vec<String> = zip
+        .file_names()
+        .filter_map(|n| n.ok().map(|n| n.into_owned()))
+        .filter(|n| n.ends_with(".kt") || n.ends_with(".java"))
+        .collect();
+    let in_package = |entry: &str| entry.strip_prefix(&dir).is_some_and(|rest| !rest.contains('/'));
+    entries.sort_by_cached_key(|entry| {
+        let stem = entry.rsplit('/').next().and_then(|n| n.rsplit_once('.')).map_or("", |(stem, _)| stem);
+        (!in_package(entry), stem != outer && stem != file, source_set_rank(entry), entry.clone())
+    });
+    // The first file of the class that does not declare `member`, one that names the class before one only named
+    // like it: `Flow.kt` may have nothing but types, and the functions of `FlowKt` be in files that say so.
+    let (mut stated, mut named_like) = (None, None);
+    let mut found = None;
+    for entry in entries {
+        // Read from the one open archive: a multiplatform jar may take hundreds of files.
+        let Some(text) = zip_text(&mut zip, &entry) else { continue };
+        // A source set's folders may leave out the package (`commonMain/flow/Flow.kt`), or only its
+        // first part: the file says what it declares.
+        if !in_package(&entry) && declared_package(&text).replace('.', "/") != package {
+            continue;
+        }
+        let declares_member = member.is_some_and(|m| find_declaration(&text, m).0.is_some());
+        let (sure, kept) = match origin(&entry, &text, facade, file) {
+            Origin::Other => continue,
+            Origin::Stated => (member.is_none() || !text.contains("JvmMultifileClass"), &mut stated),
+            Origin::NamedLike => (false, &mut named_like),
+        };
+        if sure || declares_member {
+            found = Some(entry);
+            break;
+        }
+        kept.get_or_insert(entry);
+    }
+    let entry = found.or(stated).or(named_like)?;
+    let text = read_entry(sources, &entry, encoding)?;
+    Some((entry, text))
+}
+
+/// The order of the source sets of a multiplatform sources jar (its top folders, `jvmMain`): the
+/// platform's own, where the `actual` declarations are, before those shared by some platforms and
+/// the common ones. The archives served here are on a JVM or Android classpath.
+fn source_set_rank(entry: &str) -> u8 {
+    match entry.split('/').next().and_then(|set| set.strip_suffix("Main")) {
+        Some("jvm" | "android") => 0,
+        Some(set) if set.to_ascii_lowercase().contains("common") => 2,
+        _ => 1,
+    }
+}
+
+/// Entries larger than this are not searched whole. The generated `_Arrays.kt` of the Kotlin standard
+/// library has about 1 MB.
+const MAX_ENTRY: u64 = 8 << 20;
+
+fn zip_text(zip: &mut zip::ZipArchive<std::fs::File>, entry: &str) -> Option<String> {
+    let mut bytes = Vec::new();
+    zip.by_name(entry).ok()?.take(MAX_ENTRY).read_to_end(&mut bytes).ok()?;
+    ide_vfs::decode_text(&bytes, None)
+}
+
+/// What a source file has to do with a class.
+enum Origin {
+    /// It declares the type (`UserDto` in `Models.kt`), or a facade with `@file:JvmName("…")`.
+    Stated,
+    /// The facade of its top-level declarations, if it has any, is the class.
+    NamedLike,
+    Other,
+}
+
+fn origin(entry: &str, text: &str, class: &str, file: &str) -> Origin {
+    if declares_type(text, class) {
+        return Origin::Stated;
+    }
+    if !entry.ends_with(".kt") {
+        return Origin::Other;
+    }
+    // Also `@file:kotlin.jvm.JvmName("…")` and `@file:[JvmName("…") JvmMultifileClass]`.
+    let jvm_name = text
+        .lines()
+        .map(str::trim_start)
+        .take_while(|line| !line.starts_with("package "))
+        .filter(|line| line.starts_with("@file:"))
+        .find_map(|line| line.split_once("JvmName(\"")?.1.split('"').next());
+    match jvm_name {
+        Some(name) if name == class => Origin::Stated,
+        None if class.ends_with("Kt") && entry.rsplit('/').next() == Some(&format!("{file}.kt")) => Origin::NamedLike,
+        _ => Origin::Other,
+    }
 }
 
 /// Whether `text` declares a type called `name` (`class`, `interface`, `object`, `typealias`):
@@ -198,16 +285,44 @@ fn declares_type(text: &str, name: &str) -> bool {
     })
 }
 
+/// Whether the word after `head`, which has a declaration's keyword, is a parameter, a type or part
+/// of the value of a Kotlin function or property (`fun take(`, `fun size(): `, `val all = `), not its name.
+fn inside_declaration(head: &str) -> bool {
+    let Some(at) = ["fun ", "val ", "var "].iter().filter_map(|k| head.rfind(k)).max() else { return false };
+    // Type parameters with bounds (`<T : Any>`) and a receiver's function type come before the name.
+    let (mut depth, mut previous) = (0i32, ' ');
+    for c in head[at..].chars() {
+        match c {
+            '(' | '<' => depth += 1,
+            '>' if previous == '-' => {}
+            ')' | '>' => depth -= 1,
+            '=' | '{' | ':' if depth == 0 => return true,
+            _ => {}
+        }
+        previous = c;
+    }
+    depth > 0
+}
+
 /// Where `name` is declared in a Kotlin or Java source `text` (the start of the
 /// name), else the start of the file.
 pub(crate) fn declaration_range(text: &str, name: &str) -> Range {
+    let (declaration, mention) = find_declaration(text, name);
+    declaration.or(mention).unwrap_or_default()
+}
+
+/// Where `text` declares `name`, and where a declaration of something else first mentions it (the
+/// name of a parameter, say).
+fn find_declaration(text: &str, name: &str) -> (Option<Range>, Option<Range>) {
     const KEYWORDS: [&str; 9] = ["fun", "class", "interface", "object", "val", "var", "typealias", "enum", "record"];
     let is_ident = |c: char| c.is_alphanumeric() || c == '_' || c == '$';
     let mut fallback = None;
     let mut field = None;
+    let mut mention = None;
+    let mut variable = None;
     let mut block_comment = false;
     if name.is_empty() {
-        return Range::default();
+        return (None, None);
     }
     for (line_no, line) in text.lines().enumerate() {
         let trimmed = line.trim_start();
@@ -241,7 +356,15 @@ pub(crate) fn declaration_range(text: &str, name: &str) -> Range {
             };
             // Kotlin: `fun <T> Foo.name(`, `class Name`; Java: `… Type name(`.
             if words.iter().any(|w| KEYWORDS.contains(w)) {
-                return range;
+                if inside_declaration(head) {
+                    mention.get_or_insert(range);
+                } else if head.starts_with(char::is_whitespace) && matches!(words.last(), Some(&"val" | &"var")) {
+                    // A property, or a local variable of a function before the one of that name.
+                    variable.get_or_insert(range);
+                } else {
+                    return (Some(range), None);
+                }
+                continue;
             }
             let java_member = after == Some('(')
                 && !head.trim_end().ends_with('.')
@@ -264,10 +387,8 @@ pub(crate) fn declaration_range(text: &str, name: &str) -> Range {
             }
         }
     }
-    if let Some(range) = fallback.or(field) {
-        return range;
-    }
-    accessor_field(name).map(|field| declaration_range(text, &field)).unwrap_or_default()
+    let declaration = variable.or(fallback).or(field).or_else(|| find_declaration(text, &accessor_field(name)?).0);
+    (declaration, mention)
 }
 
 /// The field a Lombok/bean accessor stands for (`getName`/`setName` → `name`,
@@ -330,11 +451,12 @@ const MAX_SOURCE: u64 = 1 << 20;
 
 /// The files of the project's source trees: build output and ignored files are skipped.
 fn walk_sources(root: &Path) -> impl Iterator<Item = ignore::DirEntry> {
+    let project = root.to_path_buf();
     ignore::WalkBuilder::new(root)
-        .filter_entry(|e| {
-            let output = matches!(e.file_name().to_str(), Some("target" | "build" | "out" | "node_modules"));
-            // A package may be named `build`: only outside source trees is it output.
-            !output || e.path().components().any(|c| c.as_os_str() == "src")
+        .filter_entry(move |e| {
+            e.file_type().is_none_or(|t| !t.is_dir())
+                || e.depth() == 0
+                || ide_core::folders::is_searched_dir(&project, e.path())
         })
         .build()
         .flatten()
@@ -434,6 +556,95 @@ mod tests {
         assert_eq!(parse("jar:///no/entry.jar"), None);
     }
 
+    /// Entries of the sources jars of kotlin-stdlib 2.2, kotlinx-serialization and kotlinx-coroutines: the
+    /// folders of a source set have the whole package, or none of it.
+    const MULTIPLATFORM: &[(&str, &str)] = &[
+        (
+            "commonMain/generated/_Collections.kt",
+            "@file:kotlin.jvm.JvmMultifileClass\n@file:kotlin.jvm.JvmName(\"CollectionsKt\")\n\npackage kotlin.collections\n\npublic fun <T> Iterable<T>.count(): Int = 0\n",
+        ),
+        (
+            "commonMain/kotlin/collections/Collections.kt",
+            "@file:kotlin.js.JsFileName(\"CollectionsKt\")\n@file:kotlin.jvm.JvmMultifileClass\n@file:kotlin.jvm.JvmName(\"CollectionsKt\")\n\npackage kotlin.collections\n\npublic fun <T> build(count: Int): List<T> = listOf()\npublic fun <T> listOf(vararg elements: T): List<T> = elements.asList()\n",
+        ),
+        (
+            "jvmMain/jdk8/kotlin/collections/Collections.kt",
+            "@file:JvmName(\"CollectionsJDK8Kt\")\npackage kotlin.collections.jdk8\n\nfun <T> listOf() {}\n",
+        ),
+        (
+            "jvmMain/kotlin/collections/CollectionsJVM.kt",
+            "@file:JvmMultifileClass\n@file:JvmName(\"CollectionsKt\")\n\npackage kotlin.collections\n\npublic fun <T> java.util.Enumeration<T>.toList(): List<T> = list(this)\n",
+        ),
+        ("jvmMain/kotlin/Collections.kt", "package kotlin.collections\n\npublic expect interface List<out E>\n"),
+        ("commonMain/kotlin/String.kt", "package kotlin\n\npublic expect class String\n"),
+        ("jvmMain/kotlin/String.kt", "package kotlin\n\npublic actual class String\n"),
+        ("commonMain/kotlinx/serialization/Serializers.kt", "package kotlinx.serialization\n\nfun serializer() {}\n"),
+        ("commonMain/flow/Flow.kt", "package kotlinx.coroutines.flow\n\npublic interface Flow<out T>\n"),
+        (
+            "commonMain/flow/operators/Transform.kt",
+            "@file:JvmMultifileClass\n@file:JvmName(\"FlowKt\")\n\npackage kotlinx.coroutines.flow\n\npublic inline fun <T, R> Flow<T>.map(\n",
+        ),
+        (
+            "commonMain/Builders.common.kt",
+            "@file:JvmMultifileClass\n@file:JvmName(\"BuildersKt\")\npackage kotlinx.coroutines\n\npublic fun CoroutineScope.launch(\n",
+        ),
+        (
+            "jvmMain/Builders.kt",
+            "@file:[JvmMultifileClass JvmName(\"BuildersKt\")]\npackage kotlinx.coroutines\n\npublic fun <T> runBlocking(\n",
+        ),
+    ];
+
+    #[test]
+    fn finds_declarations_in_multiplatform_sources() {
+        let tmp = tempfile::tempdir().unwrap();
+        let version = tmp.path().join("caches/modules-2/files-2.1/org.jetbrains.kotlin/kotlin-stdlib/2.2.0");
+        let binary = version.join("aaa/kotlin-stdlib-2.2.0.jar");
+        jar(&binary, &[]);
+        jar(&version.join("bbb/kotlin-stdlib-2.2.0-sources.jar"), MULTIPLATFORM);
+        let found = |class: &str, member: Option<&str>| {
+            let uri = format!("jar://{}!/{class}.class", binary.to_string_lossy().replace('\\', "/"));
+            class_source(&uri, member, None).map(|(uri, _)| parse(&uri).unwrap().entry)
+        };
+        for (class, member, entry) in [
+            ("kotlin/collections/CollectionsKt", Some("listOf"), "commonMain/kotlin/collections/Collections.kt"),
+            ("kotlin/collections/CollectionsKt", Some("count"), "commonMain/generated/_Collections.kt"),
+            ("kotlin/collections/CollectionsKt", Some("toList"), "jvmMain/kotlin/collections/CollectionsJVM.kt"),
+            // Without a declaration to look for, or with one nobody declares: the file named like the class.
+            ("kotlin/collections/CollectionsKt", None, "commonMain/kotlin/collections/Collections.kt"),
+            ("kotlin/collections/CollectionsKt", Some("nowhere"), "commonMain/kotlin/collections/Collections.kt"),
+            ("kotlin/collections/CollectionsKt___CollectionsKt", None, "commonMain/generated/_Collections.kt"),
+            (
+                "kotlin/collections/CollectionsKt__CollectionsJVMKt",
+                None,
+                "jvmMain/kotlin/collections/CollectionsJVM.kt",
+            ),
+            ("kotlin/String", None, "jvmMain/kotlin/String.kt"),
+            (
+                "kotlinx/serialization/SerializersKt",
+                Some("serializer"),
+                "commonMain/kotlinx/serialization/Serializers.kt",
+            ),
+            ("kotlinx/coroutines/flow/Flow", Some("Flow"), "commonMain/flow/Flow.kt"),
+            ("kotlinx/coroutines/flow/FlowKt", Some("map"), "commonMain/flow/operators/Transform.kt"),
+            ("kotlinx/coroutines/BuildersKt", Some("launch"), "commonMain/Builders.common.kt"),
+            ("kotlinx/coroutines/BuildersKt", Some("runBlocking"), "jvmMain/Builders.kt"),
+        ] {
+            assert_eq!(found(class, member).as_deref(), Some(entry), "{class} {member:?}");
+        }
+        assert_eq!(found("kotlin/collections/FlowKt", None), None, "of another package");
+        assert_eq!(found("kotlin/String__Factory", None), None, "a generated class without a source");
+    }
+
+    #[test]
+    fn a_kotlin_declaration_is_not_a_parameter_a_type_or_a_value() {
+        let text = "fun <T> take(count: Int): count = count(1)\nval all = count()\nfun <T : Comparable<T>> Map<T, (T) -> Int>.count(): Int = 0\n";
+        assert_eq!(declaration_range(text, "count").start, Pos::new(2, 43));
+        let local = "fun all() {\n    var count = 0\n}\nfun count() = 0\n";
+        assert_eq!(declaration_range(local, "count").start, Pos::new(3, 4));
+        assert_eq!(declaration_range("class A {\n    val count = 0\n}\n", "count").start, Pos::new(1, 8));
+        assert_eq!(declaration_range("fun take(count: Int) {}", "count").start, Pos::new(0, 9), "a named argument");
+    }
+
     #[test]
     fn opens_selected_archives_for_jdt_and_jar_classes() {
         let tmp = tempfile::tempdir().unwrap();
@@ -444,12 +655,12 @@ mod tests {
             "jdt://contents/lib-1.jar/p/Lib.java?=project/escaped-jar-path",
             "jar:file:///m2/g/lib/1/lib-1.jar!/p/Lib$Inner.class",
         ] {
-            let (uri, text) = source_in_archive(uri, &sources, None).unwrap();
+            let (uri, text) = source_in_archive(uri, &sources, None, None).unwrap();
             assert!(uri.ends_with("library%20sources.zip!/p/Lib.java"), "{uri}");
             assert!(text.text.contains("class Lib"));
         }
-        assert!(source_in_archive("jdt://contents/lib.jar/p/Missing.class", &sources, None).is_none());
-        assert!(source_in_archive("csharp:/p/App.csproj/decompiled/Lib.cs", &sources, None).is_none());
+        assert!(source_in_archive("jdt://contents/lib.jar/p/Missing.class", &sources, None, None).is_none());
+        assert!(source_in_archive("csharp:/p/App.csproj/decompiled/Lib.cs", &sources, None, None).is_none());
     }
 
     #[test]
@@ -492,7 +703,7 @@ mod tests {
                 ("Root.class", "Root.java"),
             ] {
                 let (source_uri, text) =
-                    class_source(&uri(class), None).unwrap_or_else(|| panic!("{class} in {binary:?}"));
+                    class_source(&uri(class), None, None).unwrap_or_else(|| panic!("{class} in {binary:?}"));
                 let dir = class.rsplit_once('/').map_or(String::new(), |(p, _)| format!("{p}/"));
                 assert!(source_uri.ends_with(&format!("-sources.jar!/{dir}{file}")), "{source_uri}");
                 assert_eq!(
@@ -500,13 +711,19 @@ mod tests {
                     Some(text.text.clone())
                 );
             }
-            assert!(class_source(&uri("org/springframework/boot/Missing.class"), None).is_none());
-            assert!(class_source(&uri("org/springframework/boot/NotMe.class"), None).is_none(), "only in a comment");
+            assert!(class_source(&uri("org/springframework/boot/Missing.class"), None, None).is_none());
+            assert!(
+                class_source(&uri("org/springframework/boot/NotMe.class"), None, None).is_none(),
+                "only in a comment"
+            );
         }
         // No sources jar: nothing to show from here.
         let lone = tmp.path().join("lone/x-1.jar");
         jar(&lone, &[]);
-        assert!(class_source(&format!("jar://{}!/X.class", lone.to_string_lossy().replace('\\', "/")), None).is_none());
+        assert!(
+            class_source(&format!("jar://{}!/X.class", lone.to_string_lossy().replace('\\', "/")), None, None)
+                .is_none()
+        );
     }
 
     /// The reported case: a library source file saved as GBK bytes, not UTF-8.
@@ -574,7 +791,7 @@ mod tests {
         for (class, text) in
             [("example/encoding/EncodingSample.class", GBK_SAMPLE), ("example/encoding/SampleUtils.class", facade)]
         {
-            let (source_uri, loaded) = class_source(&uri(class), None).unwrap_or_else(|| panic!("{class}"));
+            let (source_uri, loaded) = class_source(&uri(class), None, None).unwrap_or_else(|| panic!("{class}"));
             assert!(
                 source_uri.ends_with("-sources.jar!/example/encoding/EncodingSample.java")
                     || source_uri.ends_with("-sources.jar!/example/encoding/Renamed.kt")
@@ -583,12 +800,24 @@ mod tests {
             assert_eq!(loaded.encoding, "gbk", "{class}");
             // The manually attached archive path decodes the same way.
             let jdt = "jdt://contents/encoding-sample-1.0.0.jar/example.encoding/EncodingSample.class?=project/x";
-            let (_, attached) = source_in_archive(jdt, &m2.join("encoding-sample-1.0.0-sources.jar"), None).unwrap();
+            let (_, attached) =
+                source_in_archive(jdt, &m2.join("encoding-sample-1.0.0-sources.jar"), None, None).unwrap();
             assert_eq!((attached.text.as_str(), attached.encoding.as_str()), (GBK_SAMPLE, "gbk"));
         }
         // Reload with an explicit encoding re-reads the same source.
-        let (_, reloaded) = class_source(&uri("example/encoding/EncodingSample.class"), Some("gbk")).unwrap();
+        let (_, reloaded) = class_source(&uri("example/encoding/EncodingSample.class"), None, Some("gbk")).unwrap();
         assert_eq!((reloaded.text.as_str(), reloaded.encoding.as_str()), (GBK_SAMPLE, "gbk"));
+    }
+
+    #[test]
+    fn output_of_a_project_below_a_folder_called_src_is_no_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("src/app");
+        let output = root.join("target/generated-sources/acme");
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(root.join("pom.xml"), "").unwrap();
+        std::fs::write(output.join("Db.kt"), "package acme\n\nclass Db\n").unwrap();
+        assert_eq!(project_class_source(&root, "acme", "Db"), None);
     }
 
     #[test]

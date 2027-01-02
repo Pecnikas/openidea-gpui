@@ -15,9 +15,9 @@ use tokio::io::duplex;
 /// Drives the real Claude Code adapter (needs `npx`, network and a signed-in `claude`):
 /// `OPENIDEA_AGENT_E2E=1 cargo test -p ide-agent real_claude -- --ignored --nocapture`.
 #[tokio::test(flavor = "multi_thread")]
-#[ignore]
+#[ignore = "needs npx, the network and a signed-in claude"]
 async fn real_claude_task_in_a_worktree() {
-    if std::env::var_os("OPENIDEA_AGENT_E2E").is_none() {
+    if ide_core::needs::variable("OPENIDEA_AGENT_E2E", "claude").is_none() {
         return;
     }
     let tmp = tempfile::tempdir().unwrap();
@@ -216,6 +216,42 @@ async fn deleting_a_worktree_task_refuses_when_its_files_changed_after_the_previ
     mgr.delete(&task.id, Some(listed), false).await.unwrap();
     assert!(!task.cwd.0.exists());
     assert!(mgr.task_snapshot(&task.id).is_none());
+    mgr.shutdown();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn accepting_takes_only_the_chosen_files_of_an_idle_worktree_task() {
+    let repo = Checkout::new(Eol::Lf);
+    repo.write("chosen.txt", "original\n");
+    repo.write("other.txt", "original\n");
+    repo.commit("initial");
+    let mgr = manager(&repo.dir, Arc::default());
+    let create = |isolation| {
+        mgr.create(NewAgentTask {
+            prompt: text("Edit"),
+            provider: "claude".into(),
+            isolation,
+            idle: true,
+            ..Default::default()
+        })
+    };
+    let read = |name: &str| std::fs::read_to_string(repo.dir.join(name)).unwrap();
+    let task = create(Isolation::Worktree).await.unwrap();
+    for name in ["chosen.txt", "other.txt"] {
+        std::fs::write(task.cwd.0.join(name), "by the agent\n").unwrap();
+    }
+
+    mgr.task(&task.id).unwrap().state.lock().busy = true;
+    assert!(mgr.accept_changes(&task.id, None).await.is_err(), "the agent may still be writing");
+    assert_eq!(read("chosen.txt"), "original\n");
+    mgr.task(&task.id).unwrap().state.lock().busy = false;
+
+    let outcome = mgr.accept_changes(&task.id, Some(vec!["chosen.txt".into()])).await.unwrap();
+    assert_eq!(outcome.accepted, ["chosen.txt"]);
+    assert_eq!((read("chosen.txt").as_str(), read("other.txt").as_str()), ("by the agent\n", "original\n"));
+
+    let local = create(Isolation::Local).await.unwrap();
+    assert!(mgr.accept_changes(&local.id, None).await.is_err(), "its files are in the checkout already");
     mgr.shutdown();
 }
 

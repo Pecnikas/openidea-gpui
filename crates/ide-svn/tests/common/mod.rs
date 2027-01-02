@@ -1,7 +1,7 @@
 //! Shared by the integration tests (each declares `mod common;`).
 #![allow(dead_code)]
 
-use ide_core::CancellationToken;
+use ide_core::{CancellationToken, needs};
 use ide_svn::{Settings, SvnContext, WorkingCopy};
 use ide_vcs::{Backend, ChangeKind, CommitOptions, LogQuery, TextEncoding};
 use std::path::{Path, PathBuf};
@@ -16,18 +16,9 @@ pub fn which(name: &str) -> Option<PathBuf> {
         .find(|p| p.is_file())
 }
 
-/// Whether `tools` (`svn`, `svnadmin`, `svnserve`) are installed. Locally a test without
-/// them is skipped; in CI (`CI` set) it fails, so a runner without svn cannot pass silently.
+/// Whether `tools` (`svn`, `svnadmin`, `svnserve`) are installed; says so where the test has to skip itself.
 pub fn have(tools: &[&str]) -> bool {
-    let missing: Vec<&str> = tools.iter().copied().filter(|t| which(t).is_none()).collect();
-    if missing.is_empty() {
-        return true;
-    }
-    // Windows CI runners have no Subversion from a trusted source: the tests skip there.
-    if !cfg!(windows) && std::env::var_os("CI").is_some_and(|v| !v.is_empty() && v != "false") {
-        panic!("CI must install {missing:?} for the Subversion tests");
-    }
-    false
+    tools.iter().all(|t| needs::on_path(t).is_some())
 }
 
 /// `path` as a `file://` URL: `file:///srv/repo`, `file:///C:/srv/repo` on Windows.
@@ -98,6 +89,10 @@ pub fn repo() -> Option<Repo> {
     Some(repo)
 }
 
+/// English messages, and names of every script even where the machine that runs the tests has no locale set.
+pub const TERMINAL_LOCALE: [(&str, &str); 2] =
+    [("LC_MESSAGES", "C"), ("LC_CTYPE", if cfg!(target_os = "macos") { "en_US.UTF-8" } else { "C.UTF-8" })];
+
 impl Repo {
     /// Runs svn for setup, the way a user in a terminal would.
     pub fn svn(&self, cwd: &Path, args: &[&str]) -> String {
@@ -107,8 +102,8 @@ impl Repo {
             .arg("--config-dir")
             .arg(config_dir())
             .current_dir(cwd)
+            .envs(TERMINAL_LOCALE)
             .env_remove("LC_ALL")
-            .env("LC_MESSAGES", "C")
             .output()
             .unwrap();
         assert!(out.status.success(), "svn {args:?}: {}", String::from_utf8_lossy(&out.stderr));

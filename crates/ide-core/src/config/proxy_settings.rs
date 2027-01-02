@@ -3,12 +3,12 @@
 //! request asks [`proxy`] (the HTTP client, `curl` downloads, the updater), and with a
 //! manual proxy child processes get `HTTP_PROXY` / `HTTPS_PROXY` / `NO_PROXY`.
 
+use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::ffi::OsString;
-use std::sync::{Arc, RwLock};
+use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProxyMode {
     /// Every connection goes direct.
@@ -20,7 +20,7 @@ pub enum ProxyMode {
     Manual,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProxyKind {
     #[default]
@@ -45,7 +45,7 @@ impl ProxyKind {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProxySettings {
     pub mode: ProxyMode,
@@ -313,12 +313,12 @@ static CURRENT: RwLock<Option<Arc<ProxySettings>>> = RwLock::new(None);
 
 /// Makes `settings` (password filled in) the proxy of every later connection and child process.
 pub fn set_proxy(settings: ProxySettings) {
-    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = Some(Arc::new(settings));
+    *CURRENT.write() = Some(Arc::new(settings));
 }
 
 /// The current proxy configuration (the default, auto-detect, until [`set_proxy`]).
 pub fn proxy() -> Arc<ProxySettings> {
-    CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
+    CURRENT.read().clone().unwrap_or_default()
 }
 
 #[cfg(test)]

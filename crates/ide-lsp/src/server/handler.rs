@@ -7,6 +7,7 @@ use crate::protocol::uri::uri_to_path;
 use crate::server::{Progress, Server};
 use ide_core::event::{LspRefreshKind, NotifyLevel};
 use ide_core::json::merge;
+use ide_core::redact::PROGRAM_OUTPUT;
 use ide_core::{IdeEvent, TaskId};
 use ide_jsonrpc::{Handler, codes};
 use lsp_types as lsp;
@@ -409,7 +410,7 @@ impl ClientHandler {
         if let Some(body) = crate::languages::kotlin::debug_server::gradle_out_of_memory(text)
             && mgr.first_message(&self.server.name, "Gradle ran out of memory")
         {
-            tracing::warn!(server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name);
+            tracing::warn!(target: PROGRAM_OUTPUT, server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name);
             mgr.sink().emit(IdeEvent::Notify {
                 level: NotifyLevel::Warning,
                 title: "Gradle ran out of memory".into(),
@@ -430,7 +431,7 @@ impl ClientHandler {
         {
             return;
         }
-        tracing::warn!(server = ?self.server.id, generation = self.generation, "[{}] {body}", self.server.name);
+        ide_core::warn_with_output!(body, "{}: the import of the Kotlin project failed", self.server.name);
         mgr.sink().emit(IdeEvent::Notify {
             level: NotifyLevel::Warning,
             title: "Kotlin project import failed".into(),
@@ -651,14 +652,14 @@ impl ClientHandler {
         // rust-analyzer built from source reports its own slow main-loop turns as errors, meant for
         // its developers (`poke_rust_analyzer_developer`); nothing for the user to act on.
         if text.starts_with("overly long loop turn") {
-            tracing::warn!("[{}] {text}", self.server.name);
+            tracing::warn!(target: PROGRAM_OUTPUT, "[{}] {text}", self.server.name);
             return;
         }
         let level = match params.get("type").and_then(Value::as_u64) {
             Some(1) => NotifyLevel::Error,
             Some(2) => NotifyLevel::Warning,
             _ => {
-                tracing::info!("[{}] {text}", self.server.name);
+                tracing::info!(target: PROGRAM_OUTPUT, "[{}] {text}", self.server.name);
                 return;
             }
         };
@@ -724,7 +725,7 @@ impl ClientHandler {
         if !crate::server::reports_expired_license(text) {
             return false;
         }
-        tracing::warn!(server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name);
+        tracing::warn!(target: PROGRAM_OUTPUT, server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name);
         self.server.report_expired_while_running(self.generation, mgr.sink());
         true
     }
@@ -1009,7 +1010,7 @@ impl Handler for ClientHandler {
                 self.expired_license(&mgr, text);
                 let live = self.server.is_live(self.generation);
                 if self.server.config.tsserver_project && tsserver_ran_out_of_memory(text) {
-                    tracing::warn!(server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name);
+                    tracing::warn!(target: PROGRAM_OUTPUT, server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name);
                     // The tasks of the dead tsserver never see their `end`: end them now
                     // instead of letting them sit as zombies until the stale window, and
                     // stop holding queries back — the restarted instance re-reports.
@@ -1052,11 +1053,11 @@ impl Handler for ClientHandler {
                 }
                 match params.get("type").and_then(Value::as_u64) {
                     Some(1) if live && self.server.name == "jdtls" && text.contains(crate::languages::java::jdtls::reserved_names::IMPORT_FAILURE) => {
-                        tracing::warn!(server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name);
+                        tracing::warn!(target: PROGRAM_OUTPUT, server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name);
                         mgr.report_import_failure(self.server.root.clone(), text.to_owned());
                     }
-                    Some(1) => tracing::warn!(server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name),
-                    Some(2 | 3) => tracing::info!(server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name),
+                    Some(1) => tracing::warn!(target: PROGRAM_OUTPUT, server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name),
+                    Some(2 | 3) => tracing::info!(target: PROGRAM_OUTPUT, server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name),
                     _ => tracing::debug!(server = ?self.server.id, generation = self.generation, "[{}] {text}", self.server.name),
                 }
             }

@@ -237,7 +237,7 @@ fn reject_dead_shim(binary: PathBuf, search: &OsStr, root: &Path) -> Option<Path
     }
     let stderr = stderr.to_lowercase();
     if DEAD_SHIM_MESSAGES.iter().any(|m| stderr.contains(m)) {
-        tracing::info!("{} is a version-manager shim without the tool: {}", binary.display(), stderr.trim());
+        ide_core::warn_with_output!(stderr.trim(), "{} is a version-manager shim without the tool", binary.display());
         None
     } else {
         Some(binary)
@@ -554,7 +554,7 @@ mod proxy_tests {
 
     /// Exercises the real machine setup when a broken rustup proxy is present.
     #[test]
-    #[ignore]
+    #[ignore = "needs rustup's proxy of rust-analyzer in ~/.cargo/bin and a toolchain that has it"]
     fn broken_rustup_proxy_falls_back_to_a_toolchain() {
         let home = PathBuf::from(std::env::var_os("HOME").unwrap());
         let proxy = home.join(".cargo/bin/rust-analyzer");

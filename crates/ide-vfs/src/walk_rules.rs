@@ -10,9 +10,10 @@ use ide_core::ignored::inside_git_repo;
 use ide_core::project_roots::{is_linked_worktree, repository_git_dir};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use ignore::{IncrementalIgnore, Match, WalkBuilder};
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 /// What a walk does with a folder.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,7 +101,7 @@ impl WalkRules {
         }
         match self.above.as_mut().map(|above| above.enter(dir)) {
             Some(Entry::Repository) => {
-                let mut built = self.built.lock().unwrap();
+                let mut built = self.built.lock();
                 let rules = built.entry(dir.to_owned()).or_insert_with(|| matcher(WalkBuilder::new(dir).hidden(false)));
                 self.matchers.push((dir.to_owned(), rules.clone()));
                 Folder::Shown(self.matchers.len() - 1)

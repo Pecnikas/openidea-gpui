@@ -203,7 +203,7 @@ mod tests {
     /// The init script against a real Gradle build of `fixtures/kotlin-gradle`: needs Gradle and
     /// network access to Maven Central. `cargo test -p ide-sdk kotlin_compiler -- --ignored`.
     #[test]
-    #[ignore]
+    #[ignore = "needs Gradle and Maven Central"]
     fn the_compiler_gets_the_settings() {
         let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/kotlin-gradle");
         let dir = tempfile::tempdir().unwrap();

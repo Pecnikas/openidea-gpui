@@ -121,7 +121,7 @@ impl Normalizer {
                     _ => update.get("data"),
                 };
                 let Some(data) = data.and_then(Value::as_str) else { return Vec::new() };
-                let text = String::from_utf8_lossy(&base64(data)).into_owned();
+                let text = String::from_utf8_lossy(&crate::model::base64(data)).into_owned();
                 if kind == "terminal_update" {
                     terminal.output = text;
                 } else {
@@ -332,28 +332,4 @@ fn tail(text: &mut String) {
         }
         text.replace_range(..cut, "");
     }
-}
-
-/// Standard base64 (padding optional); invalid characters are skipped.
-pub(crate) fn base64(data: &str) -> Vec<u8> {
-    let mut out = Vec::with_capacity(data.len() * 3 / 4);
-    let (mut acc, mut bits) = (0u32, 0u32);
-    for b in data.bytes() {
-        let v = match b {
-            b'A'..=b'Z' => b - b'A',
-            b'a'..=b'z' => b - b'a' + 26,
-            b'0'..=b'9' => b - b'0' + 52,
-            b'+' | b'-' => 62,
-            b'/' | b'_' => 63,
-            _ => continue,
-        };
-        acc = (acc << 6) | u32::from(v);
-        bits += 6;
-        if bits >= 8 {
-            bits -= 8;
-            out.push((acc >> bits) as u8);
-            acc &= (1 << bits) - 1;
-        }
-    }
-    out
 }

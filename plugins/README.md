@@ -4568,10 +4568,10 @@ once.
 - **Troubleshooting:** `openidea-plugin check` says why a package would be
   refused. Settings › Plugins shows each plugin's state, why it failed if it
   did, and its call stats (§3, _Sandbox and limits_). `host::log` lines go to
-  the IDE log (Help › _Show Log in Finder_ / _Explorer_ / _Files_) tagged with
+  the IDE log (_Show Log_ in Find Action) tagged with
   the plugin id; debug and trace lines are written when the IDE is started
-  with `RUST_LOG=info,ide_plugin=trace`. `eprintln!` output is logged as
-  well, and a panic's message is shown with the crash.
+  with `RUST_LOG=info,ide_plugin=trace`. `eprintln!` output is logged
+  then as well, and a panic's message is shown with the crash.
 
 ## 8. Distribution
 
@@ -4672,7 +4672,7 @@ plugins that extend it depend on it
 
 ## 9. Testing the host
 
-The host's integration tests (`crates/ide-host/tests/plugins.rs`) load the
+The host's integration tests (`crates/ide-host/tests/plugins/plugins.rs`) load the
 checked-in components of the official plugins and of the test fixtures
 (`crates/ide-plugin/tests/fixtures/`).
 Rebuild them after changing a plugin, the SDK or the WIT files:
@@ -4680,8 +4680,8 @@ Rebuild them after changing a plugin, the SDK or the WIT files:
 ```sh
 plugins/build.sh                         # all of them
 plugins/build.sh official/solidity       # one
-plugins/build.sh --check                 # what CI runs: nothing stale, everything builds
-cargo test -p ide-host --test plugins
+plugins/build.sh --check                 # nothing stale, everything builds; CI runs --stale, which builds nothing
+cargo nextest run -p ide-host --test plugins
 ```
 
 Next to each `dist/plugin.wasm`, `dist/plugin.wasm.sources` fingerprints the
@@ -4755,15 +4755,16 @@ A new host function touches:
 | `wit/*.wit`, copied to `sdk/rust/openidea-plugin/wit`     | `api_compat.rs::the_sdk_carries_the_hosts_wit` |
 | `crates/ide-plugin/src/wit_host.rs`: binding, capability  | the compiler (bindgen's traits)                |
 | `crates/ide-plugin/src/runtime.rs`: `HostApi` method      | the compiler                                   |
-| `crates/ide-host/src/plugins/api.rs`: implementation      | the compiler (desktop and `openidea-server`)   |
+| `crates/ide-host/src/plugins/api/`: implementation        | the compiler (desktop and `openidea-server`)   |
 | SDK `src/host.rs`: the wasm and the mock `imp`            | the compiler (CI builds both targets)          |
 | SDK public wrapper                                        | SDK `tests/wit_coverage.rs`                    |
 | Capability: `ide-extension/src/capability.rs`, consent UI | review; a test that a missing grant is denied  |
 | The API table above                                       | review                                         |
 
-Then run `plugins/build.sh`; CI's `plugins` job runs `plugins/build.sh --check`
-plus fmt, clippy (host and wasm) and the tests of the SDK, the official
-plugins and the fixtures.
+Then run `plugins/build.sh`; CI runs the tests of the SDK and the plugins
+(`.github/scripts/plugin-tests.sh`) and looks for stale components
+(`plugins/build.sh --stale`), but does not build them, nor run fmt or clippy:
+run `plugins/build.sh --check` and those yourself.
 
 ### File selection (API 1.16)
 

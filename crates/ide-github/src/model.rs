@@ -1,10 +1,9 @@
 //! IPC types for pull requests and their parsers from `gh … --json` output.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// Whether pull requests can be shown for the project, and why not.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum GhAvailability {
     Ready {
@@ -27,7 +26,7 @@ pub enum GhAvailability {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhRepo {
     /// `owner/name`.
@@ -42,7 +41,7 @@ pub struct GhRepo {
     pub viewer_permission: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PrState {
     Open,
@@ -60,7 +59,7 @@ impl PrState {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrLabel {
     pub name: String,
@@ -68,7 +67,7 @@ pub struct PrLabel {
     pub color: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestSummary {
     pub number: u32,
@@ -88,7 +87,7 @@ pub struct PullRequestSummary {
     pub deletions: u32,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CheckStatus {
     Pending,
@@ -99,7 +98,7 @@ pub enum CheckStatus {
     Neutral,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrCheck {
     pub name: String,
@@ -109,7 +108,7 @@ pub struct PrCheck {
     pub url: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrReviewer {
     pub login: String,
@@ -117,7 +116,7 @@ pub struct PrReviewer {
     pub state: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrCommit {
     pub oid: String,
@@ -127,7 +126,7 @@ pub struct PrCommit {
     pub date: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrFile {
     pub path: String,
@@ -138,7 +137,7 @@ pub struct PrFile {
 }
 
 /// A conversation comment or a submitted review (the timeline).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrTimelineItem {
     pub author: String,
@@ -149,7 +148,7 @@ pub struct PrTimelineItem {
     pub url: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PullRequestDetails {
     pub summary: PullRequestSummary,
@@ -173,7 +172,7 @@ pub struct PullRequestDetails {
 }
 
 /// An inline review comment on a diff line.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PrReviewComment {
     pub id: u64,
@@ -190,8 +189,6 @@ pub struct PrReviewComment {
     pub url: String,
     pub diff_hunk: String,
 }
-
-// ---- raw gh shapes ----
 
 #[derive(Deserialize, Default)]
 #[serde(default)]

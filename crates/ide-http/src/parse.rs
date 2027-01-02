@@ -26,13 +26,12 @@
 
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 pub const METHODS: &[&str] =
     &["GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE", "CONNECT", crate::grpc::METHOD];
 
 /// One request of a file, as shown by the gutter and the Run All list.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HttpRequestBlock {
     /// 0-based index among the file's requests.
@@ -652,6 +651,11 @@ fn inline_rest(line: &str, marker: char) -> Option<&str> {
     rest.strip_prefix(char::is_whitespace)?.trim_start().strip_prefix("{%")
 }
 
+/// The byte offset in `line` behind the `{%` that `marker` opens; its end without one.
+fn script_start(line: &str, marker: char) -> usize {
+    line.len() - inline_rest(line, marker).unwrap_or_default().len()
+}
+
 /// `< path` in the preamble, but not the opening of `< {%`.
 fn pre_file_path(line: &str) -> Option<String> {
     let rest = line.trim_start().strip_prefix("< ")?;
@@ -665,7 +669,7 @@ fn pre_file_path(line: &str) -> Option<String> {
 /// Where the inline script opened by `marker` on `lines[from]` closes: the line and the byte
 /// offset of the first `%}`, as in IntelliJ IDEA. `lines` are those of one block.
 fn inline_end(lines: &[&str], from: usize, marker: char) -> Option<(usize, usize)> {
-    let open = lines[from].len() - inline_rest(lines[from], marker).unwrap().len();
+    let open = script_start(lines[from], marker);
     lines.iter().enumerate().skip(from).find_map(|(row, line)| {
         let begin = if row == from { open } else { 0 };
         line[begin..].find("%}").map(|at| (row, begin + at))
@@ -710,7 +714,7 @@ fn take_inline(lines: &[&str], at: &mut usize, marker: char) -> String {
     let end = inline_end(lines, from, marker);
     let (last, col) = end.unwrap_or_else(|| (lines.len() - 1, lines[lines.len() - 1].len()));
     *at = last + 1;
-    let open = lines[from].len() - inline_rest(lines[from], marker).unwrap().len();
+    let open = script_start(lines[from], marker);
     let mut source = String::new();
     for (row, line) in lines.iter().enumerate().take(last + 1).skip(from) {
         let begin = if row == from { open } else { 0 };
@@ -802,9 +806,9 @@ fn body_and_handlers(
     }
     let leading = out.iter().take_while(|(_, part)| matches!(part, BodyPart::Text(t) if t.trim().is_empty())).count();
     out.drain(..leading);
-    let inline_range = if !out.is_empty() && out.iter().all(|(_, p)| matches!(p, BodyPart::Text(_))) {
-        let start = out.first().unwrap().0;
-        let end = out.last().unwrap().0;
+    let inline_range = if let (Some(&(start, _)), Some(&(end, _))) = (out.first(), out.last())
+        && out.iter().all(|(_, p)| matches!(p, BodyPart::Text(_)))
+    {
         (end - start + 1 == out.len() as u32).then_some((start, end))
     } else {
         None

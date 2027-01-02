@@ -19,10 +19,11 @@ On Debian or Ubuntu the system packages are:
 sudo apt-get install build-essential pkg-config libxkbcommon-dev libxkbcommon-x11-dev libwayland-dev libvulkan-dev libx11-xcb-dev libxcb1-dev libfontconfig-dev libfreetype-dev
 ```
 
+The tests need [cargo-nextest](https://nexte.st), which starts a process for each test: `.github/scripts/install-nextest.sh` installs the version CI uses, `cargo install --locked cargo-nextest` builds the newest. The tests of `ide-host` and `ide-gpui` change environment variables and disturb each other under `cargo test`.
+
 Optional, only for the parts you work on:
 
 - `rustup target add wasm32-wasip2` — building plugins and the plugin SDK (`plugins/build.sh`).
-- `cargo install cargo-nextest` — the test runner (`cargo test` also works).
 - The language servers, debuggers and toolchains of a language, for its [smoke tests](/en/contribute/testing/smoke).
 
 You don't need a JDK to build: the Java extension bundles in `toolkits/` are checked in as jars and embedded at build time.
@@ -44,8 +45,9 @@ Other everyday commands:
 | `cargo build --release -p ide-gpui -p ide-host --bin openidea-gpui --bin openidea-server` | Builds the app and its companion server for packaging. |
 | `packaging/macos/bundle.sh [--dmg]`                      | Wraps the release build into `dist/OpenIDEA GPUI.app`.  |
 | `cargo build -p ide-host --bin openidea-server`          | The remote development server.                          |
-| `cargo test -p <crate> --test <file>`                    | The tests you need. The unit tests of `ide-gpui` take over 8 GB of memory to build, the whole workspace 32 GB. GPUI tests open windows: use `xvfb-run` on Linux without a display. |
-| `mise run flaky <crate>:<test file> <test>` | Runs a test ten times alone and ten times under load: to reproduce a flaky test, and to show that it is stable afterwards (`scripts/flaky-hunt.py --help`). |
+| `cargo nextest run -p <crate> --test <file>`             | The tests you need. In `ide-host` and `ide-gpui` a test binary is a folder of `tests/` and a file a module of it: `--test <folder> <file>::<test>`. The unit tests of `ide-gpui` take about 11 GB of memory to build, the whole workspace 32 GB. GPUI tests open windows: use `xvfb-run` on Linux without a display. |
+| `mise run flaky <crate>:<test binary> <test>` | Runs a test ten times alone and ten times under load: to reproduce a flaky test, and to show that it is stable afterwards. With `--only pinned` the test and its threads share one CPU (Linux): a test that does not wait for a background thread then often fails every time (`scripts/flaky-hunt.py --help`). |
+| `mise run check:windows` | Type-checks the workspace and its tests for Windows, from Linux or macOS: CI runs on Windows only at night. Needs mingw-w64 and a Rust target, and says how to install what is missing. About 17 minutes the first time. |
 
 ## Worktrees
 

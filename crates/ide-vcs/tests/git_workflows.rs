@@ -1679,6 +1679,24 @@ fn push_can_skip_a_failing_pre_push_hook() {
     assert_eq!(fx.head(), fx.git(&["rev-parse", "origin/main"]));
 }
 
+/// A hook in Java refuses file names that the character set of its locale lacks; Git's own messages stay English.
+#[cfg(target_os = "linux")]
+#[test]
+fn hooks_run_with_a_utf8_character_set() {
+    let Some(locale) = ide_core::needs::on_path("locale") else { return };
+    let fx = Fixture::new();
+    let hook = fx.path(".git/hooks/pre-commit");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, format!("#!/bin/sh\n{} >seen\n{0} charmap >>seen\n", locale.display())).unwrap();
+    ide_core::script::make_executable(&hook);
+    fx.write("отчёт.txt", "a\n");
+    fx.git(&["add", "отчёт.txt"]);
+    fx.repo().commit("Отчёт", false, false).unwrap();
+    let seen = std::fs::read_to_string(fx.path("seen")).unwrap();
+    assert!(seen.ends_with("UTF-8\n"), "{seen}");
+    assert!(seen.contains("LANG=C\n") && seen.contains("LC_MESSAGES=\"C\"\n"), "{seen}");
+}
+
 #[test]
 fn force_push_without_lease_overwrites_a_remote_that_moved() {
     let (fx, bare) = Fixture::with_origin();
@@ -3491,6 +3509,20 @@ fn rollback_branch_creation_restores_the_checkout_and_overwritten_branch() {
 }
 
 #[test]
+fn undoing_a_new_branch_is_refused_after_a_switch_to_another_one() {
+    let fx = Fixture::new();
+    fx.write("a.txt", "base\n");
+    let base = fx.commit_all("base");
+    let repo = fx.repo();
+    let before = ide_vcs::HistoryTip { branch: Some("main".into()), commit: base };
+    let created = repo.create_branch_recorded("topic", None, true, false, None).unwrap();
+    fx.git(&["switch", "-q", "-c", "elsewhere"]);
+    assert!(repo.undo_branch_creation("topic", &created, Some(&before)).is_err());
+    assert_eq!(repo.branch_info().unwrap().head.as_deref(), Some("elsewhere"));
+    assert_eq!(fx.git(&["rev-parse", "topic"]), created.tip);
+}
+
+#[test]
 fn new_branch_smart_checkout_preserves_local_edits_in_both_directions() {
     let fx = Fixture::new();
     fx.write("f.txt", "1\n2\n3\n4\n5\n");
@@ -3687,6 +3719,27 @@ fn shelve_and_unshelve_new_and_modified_files() {
 }
 
 #[test]
+fn a_shelf_whose_description_is_damaged_is_still_listed_and_restored() {
+    let fx = Fixture::new();
+    fx.write("a.txt", "1\n");
+    fx.commit_all("base");
+    fx.write("a.txt", "shelved\n");
+    let shelf = fx.tmp.path().join("shelf");
+    let repo = fx.repo();
+    let id = repo.shelve(&shelf, "wip", &[fx.path("a.txt")]).unwrap().id;
+    let description = shelf.join(&id).join("shelf.json");
+    assert!(description.is_file());
+    std::fs::write(description, "{ cut sho").unwrap();
+
+    let entries = shelf::list(&shelf).unwrap();
+    let [entry] = entries.as_slice() else { panic!("{entries:?}") };
+    assert_eq!(entry.id, id);
+    assert_eq!(entry.files.iter().map(|file| file.path.as_str()).collect::<Vec<_>>(), ["a.txt"]);
+    repo.unshelve(&shelf, &id, true).unwrap();
+    assert_eq!(fx.read("a.txt"), "shelved\n");
+}
+
+#[test]
 fn cherry_pick_and_revert_refuse_merge_commits() {
     let fx = Fixture::new();
     fx.write("a.txt", "1\n");
@@ -3819,6 +3872,59 @@ fn rebase_restores_its_shelf_after_garbage_collection_and_a_settings_change() {
     assert_eq!(fx.git(&["show", ":local.txt"]), "staged");
     assert!(shelf::list(&shelf_dir).unwrap().is_empty());
     assert!(!fx.exists(".git/openidea-saved-changes"));
+}
+
+/// The record of a single shelf entry, which has its own copy of the objects. The IDE reads it and writes another one.
+#[test]
+fn a_saved_changes_record_of_a_single_shelf_is_still_restored() {
+    for edited in [false, true] {
+        let fx = Fixture::new();
+        fx.write("shared.txt", "base\n");
+        fx.write("local.txt", "base\n");
+        fx.commit_all("base");
+        fx.git(&["switch", "-qc", "other"]);
+        fx.write("shared.txt", "other\n");
+        fx.commit_all("other edit");
+        fx.git(&["switch", "-q", "main"]);
+        fx.write("shared.txt", "main\n");
+        fx.commit_all("main edit");
+        fx.write("local.txt", "staged\n");
+        fx.git(&["add", "local.txt"]);
+        let repo = fx.repo();
+        let shelf_dir = fx.path(".openidea/shelf");
+        repo.set_automatic_shelf(Some(shelf_dir.clone()), None);
+        let (cancel, out) = quiet();
+        assert!(repo.rebase("other").is_err());
+
+        let record = ".git/openidea-saved-changes";
+        let saved: serde_json::Value = serde_json::from_str(&fx.read(record)).unwrap();
+        let text = |value: &serde_json::Value| value.as_str().unwrap().to_owned();
+        let (entry, snapshot) = (text(&saved["entries"][0]), text(&saved["snapshot"]));
+        let dir = shelf_dir.join(&entry);
+        std::fs::rename(shelf_dir.join(text(&saved["archive"])), dir.join("snapshot.pack")).unwrap();
+        let digest = text(&std::fs::read_to_string(dir.join("snapshot")).unwrap().split_once('\n').unwrap().1.into());
+        std::fs::write(dir.join("snapshot"), format!("{snapshot}\n{digest}")).unwrap();
+        fx.write(
+            record,
+            &serde_json::json!({ "directory": shelf_dir, "entry": entry, "snapshot": snapshot }).to_string(),
+        );
+        if edited {
+            // No longer what the snapshot has: the patch is what counts.
+            let patch = dir.join("shelved.patch");
+            let text = std::fs::read_to_string(&patch).unwrap();
+            assert!(text.contains("+staged"), "{text}");
+            std::fs::write(&patch, text.replace("+staged", "+edited")).unwrap();
+        }
+        fx.git(&["gc", "--prune=now"]);
+
+        fx.repo().skip_operation(&cancel, &out).unwrap();
+        assert_eq!(fx.read("local.txt"), if edited { "edited\n" } else { "staged\n" });
+        if !edited {
+            assert_eq!(fx.git(&["show", ":local.txt"]), "staged");
+        }
+        assert!(shelf::list(&shelf_dir).unwrap().is_empty(), "edited: {edited}");
+        assert!(!fx.exists(record));
+    }
 }
 
 fn pause_rebase_with_grouped_shelves() -> (Fixture, PathBuf) {

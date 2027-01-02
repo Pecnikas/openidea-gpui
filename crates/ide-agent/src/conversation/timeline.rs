@@ -420,7 +420,7 @@ impl Timeline {
                     Ok(parsed) => Some(parsed),
                     // Keep the last known context when the agent sends a malformed one.
                     Err(error) => {
-                        tracing::warn!("subagent {id}: ignoring malformed context {v}: {error}");
+                        tracing::warn!("subagent {id}: ignoring malformed context: {error}");
                         *context
                     }
                 }

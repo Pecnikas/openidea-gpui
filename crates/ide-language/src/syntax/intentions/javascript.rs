@@ -68,8 +68,10 @@ fn intentions(root: Node, text: &str, caret: usize, unit: &str) -> Vec<Intention
     };
     let replace = |from: &str, to: &str| format!("Replace '{from}' with '{to}'");
     add("Flip 'if-else'".into(), s.flip_if(caret));
-    if let Some((change, symbol)) = s.de_morgan(caret) {
-        add(replace(symbol, opposite(symbol).unwrap()), Some(change));
+    if let Some((change, symbol)) = s.de_morgan(caret)
+        && let Some(other) = opposite(symbol)
+    {
+        add(replace(symbol, other), Some(change));
     }
     add(replace("if else", "?:"), s.if_to_conditional(caret));
     add(replace("?:", "if else"), s.conditional_to_if(caret));

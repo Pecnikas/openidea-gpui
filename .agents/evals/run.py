@@ -2,6 +2,7 @@
 """Compares coding agents on tasks of this repository, with and without its harness. See README.md."""
 
 import argparse
+import io
 import json
 import os
 import random
@@ -10,6 +11,7 @@ import shutil
 import statistics
 import subprocess
 import sys
+import tarfile
 import time
 import tomllib
 from pathlib import Path
@@ -35,15 +37,17 @@ def sh(*command, cwd=None, check=True, **options):
 
 
 def git(folder, *arguments, **options):
-    return sh("git", "-c", "core.hooksPath=/dev/null", *arguments, cwd=folder, **options).stdout.strip()
+    return sh("git", "-c", "core.hooksPath=/dev/null", "-c", "core.autocrlf=false", *arguments, cwd=folder, **options).stdout.strip()
 
 
 def copy_files(commit, paths, folder):
-    """Takes the paths that exist in the commit, links as links."""
+    """Takes the paths that exist in the commit, links as links where the system lets a user make them."""
     present = [p for p in paths if git(REPO, "ls-tree", commit, "--", p)]
     if present:
-        archive = subprocess.run(["git", "archive", commit, *present], cwd=REPO, check=True, capture_output=True)
-        subprocess.run(["tar", "-x"], cwd=folder, input=archive.stdout, check=True)
+        archive = subprocess.run(["git", "-c", "core.autocrlf=false", "archive", commit, *present], cwd=REPO, check=True,
+                                 capture_output=True)
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout)) as files:
+            files.extractall(folder, filter="tar")
 
 
 def prepare(task, arm, work, harness):
@@ -53,6 +57,7 @@ def prepare(task, arm, work, harness):
         folder.mkdir(parents=True, exist_ok=True)
         copy_files(f"{task['fix']}^", ["."], folder)
         git(folder, "init", "-q")
+        git(folder, "config", "core.autocrlf", "false")
         for key in ("user.name", "user.email"):
             git(folder, "config", key, git(REPO, "config", key, check=False) or "eval@example.invalid")
         git(folder, "add", "-A", "-f")
@@ -91,10 +96,16 @@ def claude(prompt, arm, options, folder, harness):
 
 def codex(prompt, arm, options, folder, harness):
     # Without trust Codex ignores the configuration, hooks and servers of the folder.
-    command = ["codex", "exec", "--json", "-C", str(folder), "-s", "workspace-write", "--trust",
-               "--dangerously-bypass-hook-trust"]
-    for plugin in PLUGINS:
-        command += ["-c", f'plugins."{plugin}@openidea".enabled={str(plugin in ARMS[arm]).lower()}']
+    command = ["codex", "exec", "--json", "-C", str(folder), "-s", "workspace-write", "--dangerously-bypass-hook-trust"]
+    if ARMS[arm]:
+        # Plugins are installed in the user's configuration, and Codex takes trust from a file or an option, not both.
+        command += ["--trust"]
+        for plugin in PLUGINS:
+            command += ["-c", f'plugins."{plugin}@openidea".enabled={str(plugin in ARMS[arm]).lower()}']
+    else:
+        command += ["--ignore-user-config", "-c", f"projects={{{json.dumps(str(folder))}={{trust_level=\"trusted\"}}}}"]
+    for setting in options.config:
+        command += ["-c", setting]
     return command + (["--model", options.model] if options.model else []) + [prompt]
 
 
@@ -184,6 +195,29 @@ def grade(task, folder, log):
     return result
 
 
+def problems(tasks):
+    """What a task names that its commit does not have. Found out after a run, it would cost the run."""
+    def text(task, path):
+        return sh("git", "show", f"{task['fix']}:{path}", cwd=REPO, check=False).stdout
+
+    for task in tasks:
+        if sh("git", "cat-file", "-e", f"{task['fix']}^", cwd=REPO, check=False).returncode:
+            yield f"{task['id']}: this clone has no commit before {task['fix']}; fetch the whole history"
+            continue
+        sources = {path: text(task, path) for path in task["files"]}
+        yield from (f"{task['id']}: {task['fix']} has no file {path}" for path, source in sources.items() if not source)
+        folder = f"crates/{task['package']}"
+        target = task["target"]
+        names = [t.get("name") for t in tomllib.loads(text(task, f"{folder}/Cargo.toml")).get("test", [])]
+        if target not in names and not any(
+            text(task, f"{folder}/tests/{path}") for path in (f"{target}.rs", f"{target}/main.rs")
+        ):
+            yield f"{task['id']}: {task['fix']} has no test target {target} in {folder}"
+        for test in task["tests"]:
+            if not re.search(rf"fn \w*{re.escape(test)}", "\n".join(sources.values())):
+                yield f"{task['id']}: no test {test} in the files of {task['fix']}"
+
+
 def verify(tasks, work, harness):
     """The hidden tests must fail without the fix and pass with it. Also fills the build cache."""
     good = True
@@ -224,6 +258,9 @@ def report(results):
 
 
 def main():
+    if not sys.flags.utf8_mode:
+        # Windows reads files and the output of commands in the code page of the machine otherwise.
+        sys.exit(subprocess.call([sys.executable, "-X", "utf8", *sys.argv]))
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=["verify", "run", "report"])
     parser.add_argument("--agent", choices=["claude", "codex"], default="claude")
@@ -233,6 +270,7 @@ def main():
     parser.add_argument("--work", type=Path, default=REPO.parent / "openidea-evals")
     parser.add_argument("--harness", default="HEAD", help="commit to take the harness from")
     parser.add_argument("--model")
+    parser.add_argument("--config", action="append", default=[], help="a setting of Codex, as key=value; repeatable")
     parser.add_argument("--max-usd", type=float, default=8, help="of one Claude Code run")
     parser.add_argument("--minutes", type=int, default=45, help="limit of one run")
     parser.add_argument("--permission-mode", default="auto", help="of Claude Code")
@@ -245,6 +283,8 @@ def main():
     results = work / "results.jsonl"
     if options.action == "report":
         return report(results)
+    if wrong := list(problems(tasks)):
+        sys.exit("Nothing was run. Correct tasks.toml:\n  " + "\n  ".join(wrong))
     if options.action == "verify":
         sys.exit(0 if verify(tasks, work, harness) else 1)
 

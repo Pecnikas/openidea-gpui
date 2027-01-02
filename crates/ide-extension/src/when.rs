@@ -1,5 +1,5 @@
 //! Syntax check for `when` clauses in UI declarations. The client evaluates
-//! them (`src/platform/context.ts`); validating here keeps the client's
+//! them; validating here keeps the client's
 //! projection from failing. Grammar (same as the client):
 //!
 //! ```text
