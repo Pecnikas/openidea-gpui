@@ -9,10 +9,10 @@ fn explicit_tokens_keep_precedence_and_reject_header_injection() {
         Some("second")
     );
     for bad in ["", "two words", "token\r\nX-Injected: yes", "token\0"] {
-        assert!(valid_github_token(bad.into()).is_none());
+        assert!(ide_core::gh_token::valid(bad).is_none());
     }
-    assert!(valid_github_token("a".repeat(MAX_GITHUB_TOKEN + 1)).is_none());
-    assert_eq!(valid_github_token("gho_example\n".into()).as_deref(), Some("gho_example"));
+    assert!(ide_core::gh_token::valid(&"a".repeat(5000)).is_none());
+    assert_eq!(ide_core::gh_token::valid("gho_example\n").as_deref(), Some("gho_example"));
 }
 
 #[cfg(unix)]

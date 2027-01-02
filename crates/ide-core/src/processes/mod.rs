@@ -1,6 +1,7 @@
 //! Starting programs, feeding them, and reading what they print.
 
 pub mod cli_process;
+pub mod gh_token;
 pub mod input;
 pub mod locale;
 pub mod output_encoding;

@@ -44,7 +44,7 @@ pub use ipc::{ipc_bytes, ipc_path};
 #[cfg(any(test, feature = "testing"))]
 #[doc(hidden)]
 pub use processes::script;
-pub use processes::{cli_process, input, locale, output_encoding, output_rate, process, pty};
+pub use processes::{cli_process, gh_token, input, locale, output_encoding, output_rate, process, pty};
 pub use project::{folders, project_dir, project_env, project_roots};
 pub use tokio_util::sync::CancellationToken;
 pub use toolchains::{
