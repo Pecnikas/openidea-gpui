@@ -1093,9 +1093,15 @@ impl Debugger {
         let crashed = s.adapter == "delve" && (matches!(reason, "panic" | "exception") || core);
         let first = first_frame(&frames, crashed);
         s.frames = frames;
+        // Another process stopped meanwhile and is shown: this one's variables are read when it is selected.
+        if self.active != Some(id) {
+            self.session_mut(id).frame = first;
+            return self.fetch_threads(id, epoch, cx);
+        }
+        let s = self.session_mut(id);
         // The variables of the frame come before the thread list, except where there are none to wait for.
         let shown = s.frames.get(first).is_some_and(|f| !ide_dap::coroutines::is_async_frame(f.id));
-        if !shown || self.active != Some(id) {
+        if !shown {
             self.fetch_threads(id, epoch, cx);
         }
         self.select_frame(first, cx);
@@ -1328,6 +1334,11 @@ impl Debugger {
     pub fn select_session(&mut self, id: DebugSessionId, cx: &mut Context<Self>) {
         if self.sessions.iter().any(|s| s.id == id) {
             self.activate(Some(id));
+            let s = self.session_mut(id);
+            let frame = s.frame;
+            if !s.running && s.stopped.is_some() && s.scopes.is_empty() && !s.frames.is_empty() {
+                return self.select_frame(frame, cx);
+            }
             self.refresh_low_level(cx);
             cx.notify();
         }
