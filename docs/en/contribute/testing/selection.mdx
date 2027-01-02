@@ -50,3 +50,5 @@ Before a maintainer turns it on:
 - Pushes to `main` and the nightly run test everything, whatever the variable says, and a red one is looked at: it is what finds a hole later. That is how the workflows work today; the nightly run has to be green often enough to show a new failure.
 
 Turning it off again is deleting the variable.
+
+Whether it is worth it is a question of its own. For the last 200 pull requests merged by 1 January 2027, with the jobs of the day after, a run would have taken 151 runner minutes on average instead of 178. 135 of them would have saved nothing, and the longest job, which is what people wait for, would have been 2 minutes shorter: nearly every change reaches `ide-gpui`. Leaving the macOS job (49 minutes) out of pull requests would save more.
