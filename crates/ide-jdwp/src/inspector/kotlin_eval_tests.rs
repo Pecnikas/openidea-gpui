@@ -169,6 +169,7 @@ async fn comparisons_and_logic() {
             ("true == false", "false: Boolean"),
             ("true == true", "true: Boolean"),
             ("\"a\" == 1", "false: Boolean"),
+            ("\"a\" == true", "false: Boolean"),
             // A Double does not hold these numbers: they must not be compared as such.
             ("9007199254740993 == 9007199254740992", "false: Boolean"),
             ("9007199254740993 > 9007199254740992", "true: Boolean"),
@@ -280,6 +281,7 @@ async fn calls_on_numbers() {
             ("5.nothing()", "! `Int.nothing()` is not supported"),
             ("maxOf(3, 9, 4)", "9: Int"),
             ("minOf(3, 9, 2)", "2: Int"),
+            ("maxOf()", "! `maxOf()` is not called"),
         ],
     )
     .await;
@@ -756,6 +758,7 @@ async fn collections_of_the_jdk_and_of_kotlin() {
     add("unknown", instance(h, "Ljava/util/TreeMap;", &[("root", Val::Null)]));
     let many = integers(h, &(0..103).collect::<Vec<_>>());
     add("many", array_list(h, &many));
+    add("exactlyShown", array_list(h, &many[..100]));
     stop(h, Val::Null, locals);
     let fake = Fake::start(heap).await;
     let hundred = (0..100).map(|n| n.to_string()).collect::<Vec<_>>().join(", ");
@@ -810,6 +813,7 @@ async fn collections_of_the_jdk_and_of_kotlin() {
             ("unknown.first()", "! `TreeMap.first()` is not called"),
             ("unknown[0]", "! cannot be indexed"),
             ("many", &format!("[{hundred}, \u{2026} 3 more]: java.util.ArrayList")),
+            ("exactlyShown", &format!("[{hundred}]: java.util.ArrayList")),
         ],
     )
     .await;
@@ -957,6 +961,9 @@ async fn results_lazies_and_value_classes() {
             ("five.isSuccess", "true: Boolean"),
             ("five.getOrNull()", "5: Int"),
             ("five.getOrThrow()", "5: Int"),
+            ("cents.getOrThrow()", "Cents(amount=250): com.x.Cents"),
+            ("cents.exceptionOrNull()", "null: Nothing?"),
+            ("boxedSuccess.value", "7: Int"),
             ("cents", "Cents(amount=250): com.x.Cents"),
             ("\"$cents\"", "\"Cents(amount=250)\": String"),
             ("listOf(cents, cents)", "[Cents(amount=250), Cents(amount=250)]: List"),
