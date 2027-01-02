@@ -702,9 +702,16 @@ impl CompletionProvider for Provider {
             .upgrade()
             .filter(|_| !only_templates)
             .map(|v| v.read(cx).path.clone())
-            .filter(|p| ide_buildfiles::compose::is_yaml(p) || crate::lang::config::editorconfig::applies(p))
+            .filter(|p| {
+                ide_buildfiles::compose::is_yaml(p)
+                    || crate::lang::config::editorconfig::applies(p)
+                    || crate::lang::native::fastlane::is_fastfile(&p.to_string_lossy())
+            })
             .and_then(|p| {
                 let whole = text.to_string();
+                if crate::lang::native::fastlane::is_fastfile(&p.to_string_lossy()) {
+                    return crate::lang::native::fastlane::complete(&whole, offset);
+                }
                 if crate::lang::config::editorconfig::applies(&p) {
                     return crate::lang::config::editorconfig::complete(&whole, offset);
                 }

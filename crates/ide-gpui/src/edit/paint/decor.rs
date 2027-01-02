@@ -838,11 +838,13 @@ fn set_states(view: &DocView, run: &crate::exec::run::Run, cx: &App) {
     let scala = view.path.extension().is_some_and(|e| e == "scala");
     let python = python_file(view);
     let python = python.as_deref();
-    let swift = view
-        .path
-        .extension()
-        .filter(|e| *e == "swift")
-        .and_then(|_| crate::lang::native::swift::package_of(&rel_of(view)));
+    let swift = view.path.extension().filter(|e| *e == "swift").and_then(|_| {
+        let rel = rel_of(view);
+        let in_xcode = || crate::lang::native::xcodetest::owner(&view.path, &rel);
+        // The folder `Tests` may be one of an Xcode project too.
+        let xcode = if cfg!(target_os = "macos") { in_xcode() } else { None };
+        xcode.map(|t| (String::new(), t.name, true)).or_else(|| crate::lang::native::swift::package_of(&rel))
+    });
     // A parameterized, typed or template C++ test takes the results of the tests it registers.
     let registered: std::collections::HashMap<u32, (regex::Regex, usize)> = if targets::is_native(&view.path) {
         crate::lang::native::cpptests::declarations(&view.state.read(cx).text().to_string())

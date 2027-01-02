@@ -11,6 +11,9 @@ use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
+/// The files of a folder that a pattern of a justfile is compared with.
+const MAX_NAMES: usize = 2000;
+
 pub fn is_justfile(rel: &str) -> bool {
     let name = rel.rsplit(['/', '\\']).next().unwrap_or(rel);
     is_default(name) || name.strip_suffix(".just").is_some_and(|n| !n.is_empty())
@@ -39,12 +42,24 @@ fn owner(file: &Path) -> Option<(PathBuf, String)> {
     {
         return answer.clone();
     }
+    // What a justfile names may be on the share of another server, which Windows would sign in to.
+    let allowed = |path: &Path| ide_vfs::content_path_allowed(path, &[file]);
     let read = |path: &Path| {
-        let small =
-            std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= crate::exec::targets::MAX_SCAN as u64);
+        let small = allowed(path)
+            && std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() <= crate::exec::targets::MAX_SCAN as u64);
         small.then(|| std::fs::read_to_string(path).ok()).flatten()
     };
-    let answer = ide_formats::just::owner(file, &read);
+    let list = |folder: &Path| {
+        let entries = allowed(folder).then(|| std::fs::read_dir(folder).ok()).flatten();
+        let names = entries.into_iter().flatten().flatten().map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if entry.path().is_dir() { name + "/" } else { name }
+        });
+        let mut names: Vec<String> = names.take(MAX_NAMES).collect();
+        names.sort();
+        names
+    };
+    let answer = ide_formats::just::owner(file, &ide_formats::just::Disk { read: &read, list: &list });
     *last = Some((file.to_owned(), Instant::now(), answer.clone()));
     answer
 }

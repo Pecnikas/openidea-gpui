@@ -26,11 +26,11 @@ impl Support for Just {
     }
 
     fn check(&self, file: File<'_>, context: &Context<'_>) -> Vec<Problem> {
-        check(file.path, file.text, context.root, context.read)
+        check(file.path, file.text, context.root, &disk(context))
     }
 
     fn complete(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Item> {
-        complete(file.path, file.text, offset, context.root, context.read)
+        complete(file.path, file.text, offset, context.root, &disk(context))
     }
 
     fn triggers(&self) -> &'static [&'static str] {
@@ -38,11 +38,11 @@ impl Support for Just {
     }
 
     fn hover(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Option<(Span, String)> {
-        hover(file.path, file.text, offset, context.root, context.read)
+        hover(file.path, file.text, offset, context.root, &disk(context))
     }
 
     fn definition(&self, file: File<'_>, offset: usize, context: &Context<'_>) -> Vec<Target> {
-        let found = definitions(file.path, file.text, offset, context.root, context.read);
+        let found = definitions(file.path, file.text, offset, context.root, &disk(context));
         let target = |d: Definition| Target { file: Some((d.path, d.text.into())), span: d.span };
         found.map(|(_, all)| all.into_iter().map(target).collect()).unwrap_or_default()
     }
@@ -63,5 +63,14 @@ pub fn is_justfile(path: &Path) -> bool {
     just || name.eq_ignore_ascii_case("justfile") || name.eq_ignore_ascii_case(".justfile")
 }
 
-/// The text of a file, an open document's included; `None` when there is no such file.
-pub type Read<'a> = dyn Fn(&Path) -> Option<String> + 'a;
+/// The files that a justfile names.
+pub struct Disk<'a> {
+    /// The text of a file, an open document's included; `None` when there is no such file.
+    pub read: &'a dyn Fn(&Path) -> Option<String>,
+    /// The names in a folder, those of folders with a `/` at the end.
+    pub list: &'a dyn Fn(&Path) -> Vec<String>,
+}
+
+fn disk<'a>(context: &Context<'a>) -> Disk<'a> {
+    Disk { read: context.read, list: context.list }
+}

@@ -24,6 +24,9 @@ pub fn factory(language: &str, path: &Path) -> Option<InputHighlighterFactory> {
         Manifest::GradleGroovy => &["groovy"],
         Manifest::GoMod => &["go.mod", "go.work"],
         Manifest::GoSum => &["go.sum"],
+        Manifest::Podfile | Manifest::Fastfile | Manifest::FastlaneSettings => &["ruby"],
+        Manifest::PackageSwift => &["swift"],
+        Manifest::PackageResolved => &["json"],
     };
     if !own.contains(&language) {
         return None;
