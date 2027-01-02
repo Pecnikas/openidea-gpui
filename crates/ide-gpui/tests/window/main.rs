@@ -9,6 +9,7 @@ mod gfx;
 mod kept_files;
 mod keymap_contexts;
 mod locale_dialogs;
+mod log_file;
 mod look;
 mod memory;
 mod menukeys;

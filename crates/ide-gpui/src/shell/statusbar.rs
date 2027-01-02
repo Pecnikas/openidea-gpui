@@ -80,7 +80,7 @@ pub enum Item {
 }
 
 impl Item {
-    /// Web priorities: a lower one sits further left and overflows first.
+    /// An item with a lower one sits further left and overflows first.
     pub fn priority(self) -> u32 {
         match self {
             Item::Tasks => 0,

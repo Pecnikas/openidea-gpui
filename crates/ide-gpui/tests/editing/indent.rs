@@ -1,4 +1,4 @@
-//! Indentation as the web does it: the file's own indent first, auto indent on Enter in every language.
+//! Indentation: the file's own indent first, auto indent on Enter in every language.
 
 use crate::common;
 
