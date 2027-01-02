@@ -128,20 +128,38 @@ impl DocView {
             BackendEvent::Ide(IdeEvent::WorkspaceEditApplied { id, paths, changed, .. })
                 if paths.iter().any(|p| p.0 == self.path) =>
             {
-                let touched = changed.as_ref().is_none_or(|c| c.contains(&self.doc));
-                self.refactor = Some(Refactor {
+                let begun = self.refactor.filter(|r| r.id == *id && !r.file_move);
+                let stage = begun.map(|r| r.stage);
+                let touched = changed.as_ref().is_none_or(|c| c.contains(&self.doc)) && begun.is_none_or(|r| r.touched);
+                self.refactor = (stage != Some(Stage::Typed)).then(|| Refactor {
                     id: *id,
                     hash: recovery::hash(&self.text(cx)),
                     undone: false,
                     file_move: false,
                     touched,
+                    stage: Stage::Done,
                 });
+                if stage == Some(Stage::UndoAsked) {
+                    cx.emit(DocEvent::Refactoring { id: *id, redo: false, file_move: false });
+                }
             }
-            BackendEvent::Refactored { id, redo, file_move, result }
-                if self.refactor.is_some_and(|r| r.id == *id && r.file_move == *file_move) =>
-            {
-                self.host_undo = false;
-                self.state.update(cx, |s, _| s.set_history_paused(false));
+            BackendEvent::Refactored { id, redo, file_move, result } => {
+                let waited = self.host_undo == Some((*id, *file_move));
+                if waited {
+                    self.host_undo = None;
+                    self.state.update(cx, |s, _| s.set_history_paused(false));
+                }
+                if !self.refactor.is_some_and(|r| r.id == *id && r.file_move == *file_move) {
+                    // Another refactoring changed the text meanwhile. Nothing of that was recorded, so the steps before
+                    // it do not fit the text any more.
+                    if waited {
+                        self.state.update(cx, |s, _| s.clear_history());
+                        if let Err(e) = result {
+                            self.say(Level::Error, e.to_string(), cx);
+                        }
+                    }
+                    return;
+                }
                 match result {
                     Ok(_) => {
                         if self.refactor.is_some_and(|r| r.touched) {
@@ -163,38 +181,83 @@ impl DocView {
         }
     }
 
+    /// The host changed this text: for refactoring `id`, whose other files it may still be changing, or for none, which
+    /// is also how it takes back one that failed.
+    pub(super) fn refactoring_patch(&mut self, id: Option<u32>, cx: &mut Context<Self>) {
+        self.refactor = match id {
+            Some(id) => {
+                let begun = self.refactor.filter(|r| r.id == id && !r.file_move);
+                let hash = recovery::hash(&self.text(cx));
+                // No step is recorded while the host undoes another one.
+                let touched = begun.map_or(self.host_undo.is_none(), |r| r.touched);
+                let stage = begun.map_or(Stage::Running, |r| r.stage);
+                Some(Refactor { id, hash, undone: false, file_move: false, touched, stage })
+            }
+            None => self.refactor.filter(|r| r.stage == Stage::Done),
+        };
+    }
+
+    /// The user typed, so the next undo is for that.
+    pub(super) fn typed_after_refactoring(&mut self) {
+        self.refactor = self.refactor.filter(|r| r.stage != Stage::Done).map(|r| Refactor { stage: Stage::Typed, ..r });
+    }
+
     /// cmd-Z and cmd-shift-Z right after a refactoring go to the host, which reverts or reapplies every file at once.
     pub(super) fn history_key(&mut self, redo: bool, cx: &mut Context<Self>) {
+        // The editor's own steps do not fit the text until the host is done.
+        if self.host_undo.is_some() {
+            return cx.stop_propagation();
+        }
         let Some(r) = self.refactor else { return };
-        if r.undone != redo || r.hash != recovery::hash(&self.text(cx)) {
+        let stage = match r.stage {
+            Stage::Typed => return,
+            Stage::Running | Stage::UndoAsked if redo => Stage::Running,
+            Stage::Running | Stage::UndoAsked => Stage::UndoAsked,
+            Stage::Done if r.undone == redo && r.hash == recovery::hash(&self.text(cx)) => Stage::Done,
+            Stage::Done => return,
+        };
+        cx.stop_propagation();
+        if stage != Stage::Done {
+            self.refactor = Some(Refactor { stage, ..r });
             return;
         }
-        cx.stop_propagation();
         cx.emit(DocEvent::Refactoring { id: r.id, redo, file_move: r.file_move });
     }
 
     /// The Project tree moved this file, or updated its references, as file move `id`: undo goes to the host while the
     /// text is still what the move left.
     pub fn remember_file_move(&mut self, id: u32, cx: &mut Context<Self>) {
-        self.refactor =
-            Some(Refactor { id, hash: recovery::hash(&self.text(cx)), undone: false, file_move: true, touched: true });
+        self.refactor = Some(Refactor {
+            id,
+            hash: recovery::hash(&self.text(cx)),
+            undone: false,
+            file_move: true,
+            touched: self.host_undo.is_none(),
+            stage: Stage::Done,
+        });
     }
 
     /// Refactoring `id` moved this file here, or its undo moved it back: the host takes that back or repeats it.
     pub(super) fn remember_refactoring(&mut self, id: u32, undone: bool, cx: &mut Context<Self>) {
-        self.refactor =
-            Some(Refactor { id, hash: recovery::hash(&self.text(cx)), undone, file_move: false, touched: false });
+        self.refactor = Some(Refactor {
+            id,
+            hash: recovery::hash(&self.text(cx)),
+            undone,
+            file_move: false,
+            touched: false,
+            stage: Stage::Done,
+        });
     }
 
     /// The text is still what a refactoring left, so the next undo goes to the host.
     pub fn refactoring(&self) -> bool {
-        self.refactor.is_some_and(|r| !r.undone)
+        self.refactor.is_some_and(|r| !r.undone && r.stage != Stage::Typed)
     }
 
     /// Edits that come from the host while a refactoring is undone stay out of the history.
     pub(super) fn pause_for(&mut self, id: u32, file_move: bool, cx: &mut Context<Self>) {
         if self.refactor.is_some_and(|r| r.id == id && r.file_move == file_move) {
-            self.host_undo = true;
+            self.host_undo = Some((id, file_move));
             self.state.update(cx, |s, _| s.set_history_paused(true));
         }
     }

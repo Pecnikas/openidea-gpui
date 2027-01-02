@@ -52,3 +52,34 @@ fn a_restricted_project_shows_a_commit_without_starting_a_program(cx: &mut TestA
     assert_eq!((before.as_str(), after.as_str()), ("one\n", "two\n"));
     assert_eq!(std::fs::read_dir(&marker).unwrap().count(), 0, "a program of the repository config ran");
 }
+
+/// Commit says that the project is not trusted, and does not offer to commit anyway.
+#[gpui_kit::test]
+fn a_commit_in_a_restricted_project_says_that_it_is_not_trusted(cx: &mut TestAppContext) {
+    let mut rig = rig_prepared(cx, &[], false, |dir| {
+        std::fs::create_dir_all(dir).unwrap();
+        git(dir, &["init", "-q", "-b", "main"]);
+        for (k, v) in [("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")] {
+            git(dir, &["config", k, v]);
+        }
+        std::fs::write(dir.join("a.txt"), "one\n").unwrap();
+        git(dir, &["add", "."]);
+        git(dir, &["commit", "-qm", "first"]);
+        std::fs::write(dir.join("a.txt"), "two\n").unwrap();
+    });
+    rig.cx.run_until_parked();
+    assert!(!rig.ws.read_with(&rig.cx, |w, _| w.project().unwrap().trusted));
+    let model = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
+    rig.until("the change", |cx| model.read_with(cx, |g, _| g.changes.len() == 1));
+    let request = ide_gpui::vcs::git::CommitRequest {
+        message: "second".into(),
+        include: Some(vec![model.read_with(&rig.cx, |g, _| g.changes[0].path.0.clone())]),
+        ..Default::default()
+    };
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    rig.cx.update(|window, cx| model.update(cx, |g, cx| g.commit_checked(request, window, cx)));
+    rig.until("an answer", |cx| {
+        overlay.read_with(cx, |o, _| o.is_open() || o.log().iter().any(|e| e.text.contains("Restricted Mode")))
+    });
+    assert_eq!(overlay.read_with(&rig.cx, |o, _| o.title().map(str::to_owned)), None, "no question");
+}

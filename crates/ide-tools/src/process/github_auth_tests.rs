@@ -184,6 +184,8 @@ mod unix {
         let http = |status| Some(ErrorData::HttpStatus { status });
         assert_eq!(status("echo 'curl: (22) The requested URL returned error: 401' >&2; exit 22"), http(401));
         assert_eq!(status("echo 'curl: (22) The requested URL returned error: 403' >&2; exit 22"), http(403));
+        let with_reason = "echo 'curl: (22) The requested URL returned error: 401 Unauthorized' >&2; exit 22";
+        assert_eq!(status(with_reason), http(401));
         assert_eq!(status("echo 'curl: (6) Could not resolve host: example.test' >&2; exit 6"), None);
     }
 

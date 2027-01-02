@@ -624,6 +624,7 @@ async fn write_document(
         changes: changes.changes,
         workspace_edit: false,
         from_disk: true,
+        refactoring: None,
     });
     doc::doc_save(host, window, info.id).await
 }

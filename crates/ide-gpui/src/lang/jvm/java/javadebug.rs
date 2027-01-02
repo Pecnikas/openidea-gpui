@@ -128,8 +128,8 @@ fn has_sources(module: &Path, ext: &str) -> bool {
             let name = name.to_string_lossy();
             if kind.is_dir() {
                 let skip = multi
-                    && (name.starts_with('.')
-                        || matches!(&*name, "build" | "bin" | "node_modules" | "buildSrc")
+                    && (name == "buildSrc"
+                        || !ide_core::folders::is_searched_dir(module, &entry.path())
                         || is_gradle_root(&entry.path()));
                 if !skip {
                     pending.push(entry.path());
