@@ -2,8 +2,8 @@
 //! `ide_language`'s; this applies it to the editor.
 
 use crate::backend::Backend;
-use crate::lang::py::pyintent::{Carried, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use crate::code::edits::{Carried, EditActions, stamp};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 
 pub struct Intentions {
@@ -20,7 +20,7 @@ pub(crate) fn moved(caret: usize, edits: &[(usize, usize, String)]) -> usize {
     at
 }
 
-impl CodeActionProvider for Intentions {
+impl EditActions for Intentions {
     fn id(&self) -> SharedString {
         "php-intentions".into()
     }
@@ -50,17 +50,5 @@ impl CodeActionProvider for Intentions {
             }])
         });
         cx.spawn(async move |_| Ok(task.await.unwrap_or_default()))
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }
