@@ -150,7 +150,7 @@ jobs:
           save-cache: "false"
       - name: No test is forgotten
         if: '!cancelled()'
-        run: cargo test --locked -p ide-core --test ignored_tests --test test_modules
+        run: cargo test --locked -p ide-core --test ignored_tests --test test_modules --test nextest_filters
 
   # Instead of the jobs below, when a pull request changes only test files.
   linux-targets:
@@ -199,7 +199,7 @@ jobs:
       # An ignored test has to be in one of the lists in testenv/suites, and a new file in a test binary.
       - name: No test is forgotten
         if: '!cancelled()'
-        run: cargo test --locked -p ide-core --test ignored_tests --test test_modules
+        run: cargo test --locked -p ide-core --test ignored_tests --test test_modules --test nextest_filters
       - name: The test selection knows what the tests read
         if: '!cancelled()'
         run: python3 scripts/test-selection/check.py
