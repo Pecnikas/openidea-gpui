@@ -550,9 +550,9 @@ fn save_as_leaves_a_file_alone_that_was_made_after_the_path_was_checked(cx: &mut
     let target = folder.join("copy.txt");
     let (ws, overlay) = rig.ws.read_with(&rig.cx, |w, _| (rig.ws.clone(), w.overlay().clone()));
     rig.cx.update(|window, cx| view.update(cx, |v, cx| v.save_as(window, cx)));
-    let input = overlay.read_with(&rig.cx, |o, _| o.input().cloned()).expect("the path");
-    let typed = target.to_string_lossy().into_owned();
-    rig.cx.update(|window, cx| input.update(cx, |s, cx| s.set_value(typed, window, cx)));
+    rig.cx.run_until_parked();
+    // The path of the open file is selected and typed over.
+    rig.cx.simulate_input(target.to_str().unwrap());
     rig.until_clocked("the path to be free", |cx| {
         overlay.read_with(cx, |o, cx| o.verdict(cx)).is_some_and(|(_, allowed)| allowed)
     });
@@ -805,16 +805,13 @@ fn the_settings_of_new_tasks_stay_with_the_machine_of_the_project(cx: &mut TestA
     let allowed = panel(&mut rig, first.clone());
     allowed.update(&mut rig.cx, |p, cx| {
         p.provider = Some("codex".into());
-        p.new_config.insert("mode".into(), "bypassPermissions".into());
-        p.set_isolation(Isolation::Worktree, cx);
+        p.isolation = Isolation::Worktree;
+        p.choose_config("mode", "bypassPermissions".into(), cx);
     });
     let next = panel(&mut rig, other.clone());
     assert_eq!(settings(&rig, &next), (Some("codex".into()), None, Isolation::Local), "only the agent goes along");
 
-    next.update(&mut rig.cx, |p, cx| {
-        p.new_config.insert("mode".into(), "plan".into());
-        p.set_isolation(Isolation::Local, cx);
-    });
+    next.update(&mut rig.cx, |p, cx| p.choose_config("mode", "plan".into(), cx));
     let again = panel(&mut rig, first);
     let chosen = (Some("codex".into()), Some("bypassPermissions".into()), Isolation::Worktree);
     assert_eq!(settings(&rig, &again), chosen, "each machine keeps its own");
@@ -948,10 +945,9 @@ fn two_servers(default: &str) -> String {
     format!("[deployment]\ndefaultServer = \"{default}\"\n{}{}", server("one"), server("two"))
 }
 
-/// The default server was changed on the other machine, which told this window nothing about it.
-#[gpui_kit::test]
-fn an_upload_goes_to_the_default_server_the_other_machine_has_now(cx: &mut TestAppContext) {
-    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+/// A project whose server was told of `one` as the default, which the window shows; and what changes that over there,
+/// with a word to nobody.
+fn deploying(cx: &mut TestAppContext) -> (Machine, PathBuf, Rig, impl Fn(&str) + use<>) {
     let (machine, folder, mut rig) = remote(cx, &[]);
     let base = folder.parent().unwrap().to_owned();
     for server in ["one", "two"] {
@@ -959,21 +955,38 @@ fn an_upload_goes_to_the_default_server_the_other_machine_has_now(cx: &mut TestA
     }
     let settings = folder.join(".openidea/settings.toml");
     std::fs::create_dir_all(settings.parent().unwrap()).unwrap();
-    let choose = |default: &str| {
+    let choose = move |default: &str| {
         std::fs::write(&settings, two_servers(default).replace("{base}", base.to_str().unwrap())).unwrap();
     };
-    let reload = || {
-        let host = machine.host.lock().unwrap().clone().unwrap();
-        host.project("main").unwrap().settings.reload();
-    };
+    choose("one");
+    reload(&machine);
+    rig.ws.read_with(&rig.cx, |w, _| w.backend().refresh_project_values("deployment"));
+    until_default(&mut rig, "one");
+    (machine, folder, rig, choose)
+}
+
+/// The server takes over what its settings files hold.
+fn reload(machine: &Machine) {
+    let host = machine.host.lock().unwrap().clone().unwrap();
+    host.project("main").unwrap().settings.reload();
+}
+
+fn until_default(rig: &mut Rig, server: &str) {
     let ws = rig.ws.clone();
     let shown = |cx: &VisualTestContext| ws.read_with(cx, |w, _| w.deployment_settings().default_server);
-    choose("one");
-    reload();
-    rig.ws.read_with(&rig.cx, |w, _| w.backend().refresh_project_values("deployment"));
-    rig.until("the first default", |cx| shown(cx) == "one");
+    let end = Instant::now() + Duration::from_secs(10);
+    while shown(&rig.cx) != server && Instant::now() < end {
+        rig.settle(Duration::from_millis(50));
+    }
+    assert_eq!(shown(&rig.cx), server);
+}
 
-    // The server was started again and read the changed file.
+/// A server that was started again has read a file changed meanwhile, and raises no event for it.
+#[gpui_kit::test]
+fn the_settings_of_the_other_machine_are_asked_for_again_after_a_reconnect(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, _, mut rig, choose) = deploying(cx);
+    let ws = rig.ws.clone();
     choose("two");
     machine.restart.store(true, Ordering::SeqCst);
     machine.drop_connections();
@@ -982,17 +995,22 @@ fn an_upload_goes_to_the_default_server_the_other_machine_has_now(cx: &mut TestA
     });
     click(&mut rig.cx, "remote-reconnect");
     rig.until("the reconnect", |cx| ws.read_with(cx, |w, cx| w.remote().unwrap().read(cx).is_connected()));
-    rig.settle(Duration::from_millis(500));
-    let after_reconnect = shown(&rig.cx);
+    until_default(&mut rig, "two");
+    machine.runtime.shutdown_background();
+}
 
-    // And once more without a word, while the window is connected.
-    choose("one");
-    reload();
+#[gpui_kit::test]
+fn an_upload_goes_to_the_default_server_the_other_machine_has_now(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig, choose) = deploying(cx);
     open(&mut rig, &folder.join("note.txt"));
+    choose("two");
+    reload(&machine);
+    let ws = rig.ws.clone();
     rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.upload_to_default_server(window, cx)));
-    let uploaded = |server: &str| base.join(server).join("note.txt").is_file();
+    let uploaded = |server: &str| folder.parent().unwrap().join(server).join("note.txt").is_file();
     rig.until("the upload", |_| uploaded("one") || uploaded("two"));
-    assert_eq!((after_reconnect.as_str(), uploaded("one"), uploaded("two")), ("two", true, false));
+    assert_eq!((uploaded("one"), uploaded("two")), (false, true));
     machine.runtime.shutdown_background();
 }
 
@@ -1013,9 +1031,9 @@ fn recovered_text_keeps_the_permissions_the_file_has_on_the_other_machine(cx: &m
     let mut kept = None;
     rig.until_clocked("the recovery file", |_| {
         let files = std::fs::read_dir(&recovery).into_iter().flatten().flatten().map(|f| f.path());
-        kept = files.filter(|f| f.extension().is_some_and(|e| e == "json")).find_map(|f| {
-            serde_json::from_slice::<ide_gpui::app::recovery::Entry>(&std::fs::read(f).ok()?).ok()
-        });
+        kept = files
+            .filter(|f| f.extension().is_some_and(|e| e == "json"))
+            .find_map(|f| serde_json::from_slice::<ide_gpui::app::recovery::Entry>(&std::fs::read(f).ok()?).ok());
         kept.is_some()
     });
     let kept = kept.unwrap();
