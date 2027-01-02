@@ -339,6 +339,8 @@ fn dates_stay_in_one_line_with_a_larger_interface_font(cx: &mut TestAppContext) 
     let mut heights = Vec::new();
     for size in [13., 18.] {
         let mut rig = common::rig_prepared(cx, &[("a.txt", b"one\n")], false, common::ui_font_size(size));
+        rig.cx.update(|_, cx| ide_gpui::ui::theme::init(cx));
+        assert_eq!(ide_gpui::ui::theme::ui_font().1, size);
         let dir = rig.project();
         git_cli(&dir, &["init", "-q"]);
         for args in [["config", "user.name", "Tester"], ["config", "user.email", "t@example.com"]] {

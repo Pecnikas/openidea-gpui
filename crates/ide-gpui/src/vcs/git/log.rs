@@ -606,7 +606,14 @@ impl LogPanel {
                             .text_color(p.fg_muted)
                             .child(crate::vcs::difftab::stamp(r.time_ms)),
                     )
-                    .child(div().flex_none().w(metrics::column(140.)).truncate().text_color(p.fg_muted).child(r.author.clone()))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(metrics::column(140.))
+                            .truncate()
+                            .text_color(p.fg_muted)
+                            .child(r.author.clone()),
+                    )
                     .child(div().flex_1().min_w_0().truncate().child(r.summary.clone()))
                     .on_click(
                         cx.listener(move |this, _, _, cx| this.git.update(cx, |g, cx| g.select_history_row(i, k, cx))),

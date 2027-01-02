@@ -115,20 +115,16 @@ impl Render for WhatsNewPage {
                 .font_weight(FontWeight::SEMIBOLD)
                 .text_color(p.fg_strong)
                 .child(plain(text)),
-            Block::Bullet(text) => div()
-                .flex()
-                .flex_row()
-                .gap_2()
-                .pl_2()
-                .child(div().text_color(p.fg_muted).child("\u{2022}"))
-                .child(
+            Block::Bullet(text) => {
+                div().flex().flex_row().gap_2().pl_2().child(div().text_color(p.fg_muted).child("\u{2022}")).child(
                     div()
                         .debug_selector(move || format!("whats-new-bullet-{i}"))
                         .flex_1()
                         .min_w_0()
                         .text_color(p.fg)
                         .child(plain(text)),
-                ),
+                )
+            }
             Block::Text(text) => div().py_1().text_color(p.fg).child(plain(text)),
         });
         div().id("whats-new").debug_selector(|| "whats-new".into()).size_full().overflow_y_scroll().bg(p.island).child(
