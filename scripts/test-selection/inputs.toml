@@ -52,7 +52,7 @@ crates = ["ide-sdk", "ide-build", "ide-tools"]
 paths = ["fixtures/**"]
 tests = [
   "ide-build", "ide-coverage", "ide-docker", "ide-formats", "ide-gpui", "ide-host", "ide-jdwp", "ide-language",
-  "ide-lsp", "ide-profiler", "ide-run", "ide-sdk",
+  "ide-lsp", "ide-profiler", "ide-routes", "ide-run", "ide-sdk",
 ]
 
 # The saved inputs of the fuzz targets, which the unit tests of the crates with targets run.

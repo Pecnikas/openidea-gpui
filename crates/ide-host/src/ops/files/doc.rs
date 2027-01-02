@@ -95,12 +95,19 @@ pub async fn doc_copy_as(host: &Host, window: &str, doc: DocId, path: PathBuf) -
 }
 
 /// Writes `text` to `path` as saving the document would (encoding, line breaks) and leaves the document as it is.
-/// Refuses a file that is open as another document. Allowed in Restricted Mode as every save is: the user names the
-/// file, and nothing of the project runs.
+/// Refuses a file that is open as another document, and one that exists unless the user agreed to `replace` it. Allowed
+/// in Restricted Mode as every save is: the user names the file, and nothing of the project runs.
 #[command(trust = always)]
-pub async fn doc_save_copy(host: &Host, window: &str, doc: DocId, path: PathBuf, text: String) -> IdeResult<()> {
+pub async fn doc_save_copy(
+    host: &Host,
+    window: &str,
+    doc: DocId,
+    path: PathBuf,
+    text: String,
+    replace: bool,
+) -> IdeResult<()> {
     let project = host.project(window)?;
-    host.blocking(move || project.documents.save_copy(doc, &path, &text)).await
+    host.blocking(move || project.documents.save_copy(doc, &path, &text, replace)).await
 }
 
 /// Opens an empty document for a file that does not exist, to hold its recovered text; saving it makes the file, with

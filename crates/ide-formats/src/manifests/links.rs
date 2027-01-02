@@ -9,6 +9,7 @@ use crate::support::Target;
 use crate::value::Span;
 use crate::{Context, File, Format, Problem};
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 /// A key or a value, kept.
 struct Leaf {
@@ -77,7 +78,7 @@ fn beside(file: &Path, name: &str) -> PathBuf {
 
 fn start_of(context: &Context<'_>, path: PathBuf) -> Option<Target> {
     let text = (context.read)(&path)?;
-    Some(Target { file: Some((path, text)), span: 0..0 })
+    Some(Target { file: Some((path, text.into())), span: 0..0 })
 }
 
 /// The key that the way `way` leads to.
@@ -231,7 +232,7 @@ fn cargo(file: File<'_>, all: &[Leaf], here: &Leaf, value: &str, context: &Conte
         let text = (context.read)(&path)?;
         let declared = leaves(Format::Toml, &text);
         let span = key(&declared, &["workspace", "dependencies", name])?.span.clone();
-        Some(Target { file: Some((path, text)), span })
+        Some(Target { file: Some((path, text.into())), span })
     })
 }
 
@@ -277,7 +278,7 @@ pub fn entry_point(manifest: &Path, value: &str, context: &Context<'_>) -> Optio
             if lead > 0 { named.starts_with(['(', ':', ' ', '[']) } else { named.trim_start().starts_with('=') };
         (!first.is_empty() && declares).then(|| start + lead..start + lead + first.len())
     });
-    Some(Target { file: Some((path, text)), span: span.unwrap_or(0..0) })
+    Some(Target { file: Some((path, text.into())), span: span.unwrap_or(0..0) })
 }
 
 /// What a reference in a version catalog names.
@@ -395,6 +396,7 @@ pub(crate) fn references(file: File<'_>, offset: usize, context: &Context<'_>) -
             break;
         }
         let Some(text) = (context.read)(&path) else { continue };
+        let text: Arc<str> = text.into();
         for span in accessors(&text, &accessor) {
             out.push(Target { file: Some((path.clone(), text.clone())), span });
         }
@@ -432,6 +434,6 @@ impl crate::Support for GoSum {
         let path = beside(file.path, "go.mod");
         let Some(text) = (context.read)(&path).filter(|_| !module.is_empty()) else { return Vec::new() };
         let found = super::golang::place(&text, module);
-        found.map(|span| Target { file: Some((path, text)), span }).into_iter().collect()
+        found.map(|span| Target { file: Some((path, text.into())), span }).into_iter().collect()
     }
 }

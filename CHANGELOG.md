@@ -107,6 +107,7 @@ This version has no plugins: installed ones are not loaded, and the Plugins page
 - Requests generated from Ktor routes use the port and root path of `application.conf`, not always port 8080. A string in Kotlin or Java that leads somewhere is a link as a whole, not one word of it.
 - Go to Implementation(s) in a `.proto` file leads to the Go method.
 - gopls no longer colours strings in Go. `// language=text` keeps a string plain.
+- Unity: Play, Pause, Step, Refresh Unity Assets and the action that adds the OpenIDEA package are gone for now. That package does not accept this app as Unity's script editor, so they could not connect. Tests, the Console, Recompile Scripts and debugging do not need it.
 
 ### Fixed
 

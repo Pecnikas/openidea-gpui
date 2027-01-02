@@ -106,7 +106,7 @@ impl Folder {
             let mut files: BTreeMap<String, (String, Vec<(Span, String)>)> = BTreeMap::new();
             for change in Markdown.renamed(f, at, name, c) {
                 let (path, text) = change.target.file.map_or((String::new(), f.text.to_owned()), |(p, text)| {
-                    (relative(self.dir.path(), &p).unwrap(), text)
+                    (relative(self.dir.path(), &p).unwrap(), text.to_string())
                 });
                 files.entry(path).or_insert((text, Vec::new())).1.push((change.target.span, change.text));
             }
@@ -470,6 +470,48 @@ fn the_file_asked_about_first_is_known_to_the_next() {
     std::fs::write(f.dir.path().join("a.md"), "# A\n").unwrap();
     Markdown.changed(&f.dir.path().join("a.md"));
     assert_eq!(f.used("b.md", "# |B\n"), []);
+}
+
+#[test]
+fn a_file_with_many_links_is_read_once() {
+    let links = "[x](docs/guide.md#set-up)\n".repeat(200);
+    let f = Folder::new(&[("a.md", &links), ("b.md", &links), ("docs/guide.md", GUIDE)]);
+    let read = std::cell::RefCell::new(BTreeMap::<PathBuf, usize>::new());
+    f.with("docs/guide.md", GUIDE, |file, context| {
+        let count = |p: &Path| {
+            *read.borrow_mut().entry(p.to_owned()).or_default() += 1;
+            (context.read)(p)
+        };
+        let context = Context { read: &count, ..*context };
+        let at = GUIDE.find("Set up").unwrap();
+        // Once for its page, which stays, and once for the text of each answer.
+        for (n, renames) in [(2, true), (3, false)] {
+            let targets: Vec<Target> = match renames {
+                true => Markdown.renamed(file, at, "Install", &context).into_iter().map(|c| c.target).collect(),
+                false => references(file, at, &context, false),
+            };
+            let texts: Vec<_> = targets.into_iter().filter_map(|t| t.file).collect();
+            assert_eq!(texts.len(), 400);
+            assert!(texts.iter().all(|(path, text)| {
+                let first = texts.iter().find(|(p, _)| p == path).unwrap();
+                std::sync::Arc::ptr_eq(&first.1, text)
+            }));
+            assert_eq!(read.borrow()[&f.dir.path().join("a.md")], n);
+            assert_eq!(read.borrow()[&f.dir.path().join("b.md")], n);
+        }
+    });
+}
+
+#[test]
+fn a_change_nobody_has_reported_yet_is_seen() {
+    let link = "[x](b.md#b)\n";
+    let f = Folder::new(&[("a.md", link), ("b.md", "# B\n")]);
+    assert_eq!(f.used("b.md", "# |B\n"), some(&[("a.md", "b")]));
+    let changed = format!("Text. [y](c.md)\n\n{link}{link}");
+    std::fs::write(f.dir.path().join("a.md"), &changed).unwrap();
+    assert_eq!(f.renamed("b.md", "# |B\n", "C")["a.md"], changed.replace("#b", "#c"));
+    std::fs::write(f.dir.path().join("b.md"), "Text.\n\n# B\n").unwrap();
+    assert_eq!(f.defined("a.md", "[x](b.md#|b)\n"), some(&[("b.md", "B")]));
 }
 
 #[test]
