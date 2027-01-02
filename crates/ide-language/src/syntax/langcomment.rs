@@ -89,9 +89,16 @@ pub(super) enum Host {
     Yaml,
 }
 
+/// The quote around a string, and whether `\` escapes it there.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quote {
+    pub mark: char,
+    pub escapes: bool,
+}
+
 impl Host {
     /// By language id or grammar name.
-    fn of(language: &str) -> Option<Self> {
+    pub(super) fn of(language: &str) -> Option<Self> {
         Some(match language {
             "java" => Self::Java,
             "kotlin" => Self::Kotlin,
@@ -356,6 +363,26 @@ impl Host {
 
     fn fragment<'t>(self, target: Node<'t>, text: &str) -> Vec<Node<'t>> {
         self.first_literal(target).map_or_else(Vec::new, |l| self.joined(l, target.start_byte(), text))
+    }
+
+    /// What cannot stand as it is in the string that has the byte `at` of `text`.
+    pub(super) fn quote_at(self, root: Node, at: usize, text: &str) -> Option<Quote> {
+        let leaf = root.descendant_for_byte_range(at, (at + 1).min(text.len()));
+        let literal = std::iter::successors(leaf, Node::parent).find(|n| self.literal(*n))?;
+        if matches!(literal.kind(), "plain_scalar" | "block_scalar" | "heredoc" | "nowdoc") {
+            return None;
+        }
+        let source = &text[literal.byte_range()];
+        let (open, close) = delimiters(source)?;
+        // Three quotes, and one with a mark behind it, let a single one stand.
+        let mut marks = close.chars();
+        let (mark, None) = (marks.next()?, marks.next()) else { return None };
+        let raw = match self {
+            Self::Go => mark == '`',
+            Self::Yaml => mark == '\'',
+            _ => source[..open].contains(['r', 'R']),
+        };
+        Some(Quote { mark, escapes: !raw })
     }
 
     /// The text of `literal` without its quotes, substitutions and escapes.

@@ -62,8 +62,21 @@ pub(crate) fn create_file_bytes(path: &Path, data: &[u8]) -> IdeResult<()> {
         return Err(already_exists(path));
     }
     ensure_parent(path)?;
-    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path)?;
-    file.write_all(data)?;
+    let mut file = fs::OpenOptions::new().write(true).create_new(true).open(path).map_err(|e| match e.kind() {
+        // Made by somebody else since the look above.
+        std::io::ErrorKind::AlreadyExists => already_exists(path),
+        _ => e.into(),
+    })?;
+    let written = file.write_all(data).and_then(|()| match data {
+        [] => Ok(()),
+        _ => ide_core::atomic_file::sync(&file, path),
+    });
+    if let Err(e) = written {
+        // The next try must not find a part of the file in its way.
+        drop(file);
+        let _ = fs::remove_file(path);
+        return Err(e.into());
+    }
     Ok(())
 }
 
