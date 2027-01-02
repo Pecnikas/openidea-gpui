@@ -92,26 +92,35 @@ pub fn primitive_text(tag: u8, raw: u64) -> String {
         b'S' => (raw as u16 as i16).to_string(),
         b'I' => (raw as u32 as i32).to_string(),
         b'J' => (raw as i64).to_string(),
-        b'F' => java_float(f32::from_bits(raw as u32).into(), format!("{:?}", f32::from_bits(raw as u32))),
-        b'D' => java_float(f64::from_bits(raw), format!("{:?}", f64::from_bits(raw))),
+        b'F' => {
+            let v = f32::from_bits(raw as u32);
+            java_float(v.into(), format!("{v:?}"), &format!("{v:e}"))
+        }
+        b'D' => {
+            let v = f64::from_bits(raw);
+            java_float(v, format!("{v:?}"), &format!("{v:e}"))
+        }
         b'V' => "void".to_string(),
         _ => String::new(),
     }
 }
 
-/// `rust_debug` is Rust's `{:?}` of the same number, which already keeps a `.0` on integral
-/// values; only NaN/infinity spelling and the exponent form differ from Java.
-fn java_float(value: f64, rust_debug: String) -> String {
+/// `plain` and `scientific` are Rust's `{:?}` and `{:e}` of the same number. Java takes the second form below 0.001 and
+/// from 10 million on.
+fn java_float(value: f64, plain: String, scientific: &str) -> String {
     if value.is_nan() {
         return "NaN".to_string();
     }
     if value.is_infinite() {
         return if value > 0.0 { "Infinity" } else { "-Infinity" }.to_string();
     }
-    match rust_debug.split_once('e') {
+    if value == 0.0 || (1e-3..1e7).contains(&value.abs()) {
+        return plain;
+    }
+    match scientific.split_once('e') {
         Some((mantissa, exp)) if mantissa.contains('.') => format!("{mantissa}E{exp}"),
         Some((mantissa, exp)) => format!("{mantissa}.0E{exp}"),
-        None => rust_debug,
+        None => plain,
     }
 }
 
@@ -271,6 +280,21 @@ mod tests {
         assert_eq!(primitive_text(b'J', u64::MAX - 4), "-5");
         assert_eq!(primitive_text(b'D', 1.5f64.to_bits()), "1.5");
         assert_eq!(primitive_text(b'D', 2.0f64.to_bits()), "2.0");
+        // As `Double.toString` and `Float.toString` write them.
+        for (value, text) in [
+            (0.0, "0.0"),
+            (-0.0, "-0.0"),
+            (0.001, "0.001"),
+            (0.0005, "5.0E-4"),
+            (9_999_999.0, "9999999.0"),
+            (1e7, "1.0E7"),
+            (-12_345_678.5, "-1.23456785E7"),
+            (1e300, "1.0E300"),
+        ] {
+            assert_eq!(primitive_text(b'D', f64::to_bits(value)), text);
+        }
+        assert_eq!(primitive_text(b'F', 1.5e10f32.to_bits().into()), "1.5E10");
+        assert_eq!(primitive_text(b'F', 0.1f32.to_bits().into()), "0.1");
         assert_eq!(primitive_text(b'F', 1.5f32.to_bits().into()), "1.5");
         assert_eq!(primitive_text(b'D', f64::NAN.to_bits()), "NaN");
         assert_eq!(primitive_text(b'D', f64::NEG_INFINITY.to_bits()), "-Infinity");
