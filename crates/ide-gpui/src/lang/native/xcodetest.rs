@@ -20,12 +20,16 @@ pub fn owner(file: &Path, rel: &str) -> Option<TestTarget> {
 /// Runs the test or suite `target` of `file`, whose text is `text`.
 pub fn config(target: &Target, file: &Path, rel: &str, text: &str) -> Option<RunConfig> {
     let owner = owner(file, rel)?;
+    if crate::lang::native::quick::is_group(target) {
+        let examples = crate::lang::native::quick::examples(text, target);
+        return test_config(&owner, &examples, &format!("Test {}", target.name));
+    }
     let mut path = target.path.clone();
     if target.kind == Kind::Test && !crate::lang::native::swift::is_xctest(text, &target.path) {
         // Swift Testing knows a test by its whole name, `adds(_:to:)`; XCTest by that of the method alone.
         *path.last_mut()? = signature(text, target.row as usize)?;
     }
-    test_config(&owner, &path)
+    test_config(&owner, &[path], &format!("Test {}", target.name))
 }
 
 /// `func adds(_ a: Int, to b: Int = 0)` at the line `row` → `adds(_:to:)`.

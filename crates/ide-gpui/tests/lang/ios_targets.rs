@@ -1,7 +1,7 @@
 //! What a run icon of a `Fastfile` or of a test in an Xcode project starts.
 
 use ide_gpui::exec::targets::{self, Kind, Target};
-use ide_gpui::lang::native::{fastlane, swift, xcodetest};
+use ide_gpui::lang::native::{fastlane, quick, swift, xcodetest};
 use std::path::Path;
 
 const PROJECT: &str = r#"{ objects = {
@@ -111,4 +111,48 @@ fn a_fastfile_completes_actions_lanes_and_options() {
     for none in ["x = sc", "  ", "puts(\"sc", "unknown(a", "scan(x: \"\u{e9}sc"] {
         assert_eq!(labels(none), None, "{none}");
     }
+}
+
+const SPEC: &str = "import Quick\nimport Nimble\n\nfinal class CartSpec: QuickSpec {\n    override class func spec() {\n        describe(\"a cart\") {\n            context(\"when it's empty\") {\n                it(\"has 0 items, \\\"none\\\"\") { expect(0) == 0 }\n                it(\"twice\") {}\n                it(\"twice\") {}\n            }\n            // it(\"no\") {}\n            xcontext(\"later\") { it(\"pends\") {} }\n            describe(\"of \\(n)\") { it(\"is computed\") {} }\n            it(\"adds\") {}\n        }\n    }\n}\n";
+
+/// The names were compared with those Quick 7.6 makes (`c99ExtendedIdentifier`).
+#[test]
+fn a_quick_spec_has_icons_for_its_groups_and_examples() {
+    let found = swift::targets_in(SPEC, "ShopTests/CartSpec.swift", true);
+    let found: Vec<_> = found.iter().map(|t| (t.row, t.kind, t.path.join("/"))).collect();
+    let empty = "CartSpec/a_cart__when_it_s_empty__";
+    let expected = [
+        (3, Kind::Suite, "CartSpec".to_owned()),
+        (5, Kind::Suite, "CartSpec/a_cart__".into()),
+        (6, Kind::Suite, empty.into()),
+        (7, Kind::Test, format!("{empty}has_0_items___none_")),
+        (8, Kind::Test, format!("{empty}twice")),
+        (9, Kind::Test, format!("{empty}twice_2")),
+        (14, Kind::Test, "CartSpec/a_cart__adds".into()),
+    ];
+    assert_eq!(found, expected);
+    assert!(swift::targets_in(SPEC, "ShopTests/CartSpec.swift", false).is_empty(), "no Objective-C runtime");
+    let group = &swift::targets_in(SPEC, "ShopTests/CartSpec.swift", true)[2];
+    assert_eq!(quick::examples(SPEC, group).len(), 3);
+    let result = |name: &str| ["ShopTests".to_owned(), "CartSpec".into(), name.to_owned()];
+    assert!(swift::result_of_target(&result("a_cart__when_it_s_empty__twice"), "ShopTests", group));
+    assert!(!swift::result_of_target(&result("a_cart__adds"), "ShopTests", group));
+}
+
+#[test]
+fn a_group_of_a_quick_spec_runs_each_of_its_examples() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    write(root, "Shop.xcodeproj/project.pbxproj", PROJECT);
+    write(root, "Shop.xcodeproj/xcshareddata/xcschemes/Shop.xcscheme", SCHEME);
+    write(root, "ShopTests/CartSpec.swift", SPEC);
+    let rel = "ShopTests/CartSpec.swift";
+    let found = swift::targets_in(SPEC, rel, true);
+    let args = |t: &Target| {
+        let config = targets::config(t, &root.join(rel), rel).unwrap();
+        config.args.into_iter().filter(|a| a.starts_with("-only")).collect::<Vec<_>>()
+    };
+    assert_eq!(args(&found[6]), ["-only-testing:ShopTests/CartSpec/a_cart__adds"]);
+    assert_eq!(args(&found[2]).len(), 3);
+    assert_eq!(args(&found[0]), ["-only-testing:ShopTests/CartSpec"]);
 }

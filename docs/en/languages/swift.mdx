@@ -155,6 +155,8 @@ As in Xcode, the Run console shows the app's output, not the build's. The `xcode
 
 On macOS, classes and methods of XCTest (also of XCUITest) and the tests and suites of Swift Testing have run icons in every file that a test target of the project compiles. An icon runs `xcodebuild test -only-testing:<target>/<class>/<method>` with the scheme that tests the target; when only a test plan other than the scheme's default one has it, with `-testPlan` too. The results tree, its failures and **Rerun Failed Tests** work as for the **Test \<scheme>** configurations.
 
+- **Debug** on the icon builds the tests, holds their process as soon as it appears, and attaches lldb-dap before a test runs. The tests run one at a time. It needs a target whose `project.pbxproj` says which app its tests run in (`TEST_HOST`), as Xcode's templates do.
+- **Quick**: the specs of a file that imports Quick have icons too, for the class, each `describe` and `context`, and each `it`. Examples with a computed name, or pending ones (`xdescribe`, `xcontext`, `pending`), have none.
 - **Screenshots and other attachments** of a run are exported from the result bundle, and linked in the output of their test. They are kept until the next run of Xcode tests.
 - **Failures of UI tests** have a line that says what to do about them: no element matched, several did, the element cannot be tapped, the app was not idle or not running.
 - **Live templates** for tests: `xctest`, `xctestm`, `uitest`, `uitap`, `uiwait`, `uishot`, `sttest`, `stargs`, `expect` and others, in the **Swift** group of **Settings › Editor › Live Templates**.
@@ -191,7 +193,7 @@ To debug another Swift executable, add a **Program** configuration with **Execut
 ## Limitations
 
 - `swift test` runs cannot be debugged yet.
-- Tests of Xcode projects cannot be debugged yet.
+- Debug of a test in an Xcode project attaches to the process of the tests. Breakpoints in the app that a UI test drives are not hit: that is another process.
 - Xcode projects need a `buildServer.json` that you generate yourself (see [Xcode projects](#xcode-projects)).
 - **Expand Macro** does nothing: sourcekit-lsp shows the expansion in a new document, which the IDE does not open yet.
 - There is no SwiftUI Preview, Interface Builder, asset catalog editor or simulator integration. Use Xcode for those.
