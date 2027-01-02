@@ -472,6 +472,15 @@ pub(crate) fn create_with(
     create_with_owner(def, None, req, cancel, emit)
 }
 
+/// Whether creating a project with generator `id` runs any program for `values`, one that is optional included.
+pub fn runs_programs(id: &str, values: &Values) -> bool {
+    def_entry(id).is_some_and(|(_, def)| {
+        let values = with_defaults(&def, "app", values);
+        def.requires.iter().any(|r| matches(&r.when, &values))
+            || def.steps.iter().chain(&def.after).any(|s| s.applies(&values))
+    })
+}
+
 pub(crate) fn create_with_owner(
     def: &Def,
     owner: Option<&str>,
