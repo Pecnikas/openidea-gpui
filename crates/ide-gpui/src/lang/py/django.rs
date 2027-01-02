@@ -136,7 +136,7 @@ pub fn maybe_name(before: &str) -> bool {
 
 /// The first of each name, and its file.
 fn named(host: &Host, window: &str, all: IdeResult<Vec<Named>>) -> Vec<(String, String)> {
-    let root = host.project(window).ok().map(|p| p.root.clone());
+    let root = host.project_root(window).ok();
     let mut out: Vec<(String, String)> = Vec::new();
     for one in all.unwrap_or_default() {
         if out.iter().all(|(name, _)| *name != one.name) {

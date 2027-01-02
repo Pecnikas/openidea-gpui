@@ -434,14 +434,20 @@ pub(crate) async fn preview_files(
     window: &str,
     edit: &WorkspaceEdit,
 ) -> ide_core::IdeResult<(Vec<PreviewFile>, usize)> {
-    let project = host.project(window)?;
+    let root = host.project_root(window)?;
+    let mut texts = Vec::new();
+    for file in &edit.files {
+        let ide_core::FileEdit::Edit { path, .. } = file else { continue };
+        texts.push(ide_host::ops::fs::fs_read_text(host, window, path.to_path_buf()).await.unwrap_or_default());
+    }
     let edit = edit.clone();
     ide_host::ops::blocking(move || {
+        let mut texts = texts.into_iter();
         let (mut files, mut room, mut more) = (Vec::new(), SHOWN_LINES, 0);
         for file in &edit.files {
             let ide_core::FileEdit::Edit { path, edits, .. } = file else { continue };
-            let text = ide_workspace::file_moves::read_text(&project.documents, &path.0).unwrap_or_default();
-            let shown = relative(&project.root, &path.0);
+            let text = texts.next().unwrap_or_default();
+            let shown = relative(&root, &path.0);
             let mut lines = changed_lines(&text, edits);
             more += lines.len().saturating_sub(room);
             lines.truncate(room);

@@ -216,8 +216,7 @@ impl TableView {
         let limit = if all { CHUNK } else { PAGE };
         let task = self.backend.call_trusted(cx, move |host, w| async move {
             if !key.is_empty() {
-                let db = host.project(&w)?.db.clone();
-                return db.related_page(&id, &schema, &table, &key, PAGE).await;
+                return ops::db::db_related_page(&host, &w, id, schema, table, key, PAGE).await;
             }
             ops::db::db_table_page(&host, &w, request, id, schema, table, filter, sort, offset, limit, cursor).await
         });

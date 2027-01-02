@@ -224,6 +224,38 @@ async fn global_settings_stay_here_and_project_settings_go_there() {
     assert!(!rig.there.project("main").unwrap().settings.effective().editor.soft_wrap);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_window_reads_the_value_the_project_has_on_its_machine() {
+    let rig = Rig::new().await;
+    std::fs::create_dir(rig.root.join(".openidea")).unwrap();
+    let file = rig.root.join(".openidea/settings.toml");
+    std::fs::write(&file, "[projectStructure]\nlinkedProjects = [\"tools\"]\n").unwrap();
+    rig.open().await;
+    let value = async |key: &str| ops::project::settings_value(&rig.here, "w7", key.into()).await.unwrap();
+    assert!(ops::project::settings_get(&rig.here, "w7").project_structure.linked_projects.is_empty());
+    assert_eq!(value("projectStructure.linkedProjects").await, r#"["tools"]"#);
+    assert_eq!(value("projectStructure.none").await, "null");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_copy_and_the_text_of_a_missing_file_are_written_on_the_server() {
+    let rig = Rig::new().await;
+    rig.open().await;
+    let (note, copy, gone) = (rig.root.join("note.txt"), rig.root.join("new/copy.txt"), rig.root.join("gone.txt"));
+    let doc = ops::doc::doc_open(&rig.here, "w7", note.clone()).await.unwrap();
+    assert_eq!(*ops::doc::doc_path(&rig.here, "w7", doc.id).await.unwrap(), *note);
+    ops::doc::doc_save_copy(&rig.here, "w7", doc.id, copy.clone(), "typed\n".into()).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "typed\n");
+    assert_eq!(std::fs::read_to_string(&note).unwrap(), "remote text\n", "the document's own file stays");
+
+    let empty = ops::doc::doc_open_missing(&rig.here, "w7", gone.clone(), None).await.unwrap();
+    assert_eq!((empty.text.as_ref(), gone.exists()), ("", false));
+    ops::doc::doc_save(&rig.here, "w7", empty.id).await.unwrap();
+    assert!(gone.exists());
+    let refused = ops::doc::doc_open_missing(&rig.here, "w7", copy, None).await.unwrap_err();
+    assert_eq!(refused.kind, ErrorKind::InvalidInput, "a file that exists is opened, not replaced: {refused}");
+}
+
 /// A server that greets and then goes silent, as one behind a dead link does.
 async fn silent_server(io: tokio::io::DuplexStream) {
     use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, BufReader};

@@ -17,8 +17,7 @@ fn the_picked_type_applies_to_the_open_file_and_can_be_reverted(cx: &mut TestApp
     let chooser = rig.ws.read_with(&rig.cx, |w, _| w.chooser().clone());
     let pick = |rig: &mut common::Rig, typed: &str| {
         rig.cx.update(|window, cx| window.dispatch_action(Box::new(OverrideFileType), cx));
-        rig.cx.run_until_parked();
-        assert!(chooser.read_with(&rig.cx, |c, _| c.is_open()));
+        rig.until("the list of types", |cx| chooser.read_with(cx, |c, _| c.is_open()));
         rig.cx.update(|window, cx| {
             chooser.update(cx, |c, cx| {
                 c.set_query(typed, window, cx);

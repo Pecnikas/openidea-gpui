@@ -207,10 +207,8 @@ impl CodeActionProvider for Intentions {
             let Some(unit) = unit else { return Ok(Vec::new()) };
             let task = cx.update(|cx| {
                 backend.call(cx, move |host, w| async move {
-                    let (format, types) = host
-                        .project(&w)?
-                        .settings
-                        .read_effective(|s| (s.editor.docstring_format.clone(), s.editor.docstring_type_placeholders));
+                    let editor = crate::backend::effective_settings(&host, &w).editor;
+                    let (format, types) = (editor.docstring_format, editor.docstring_type_placeholders);
                     let stamp = stamp(&text);
                     let typed = ide_host::ops::nav::nav_pytest_fixture_types(
                         &host,
