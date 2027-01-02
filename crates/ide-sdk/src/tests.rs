@@ -4369,7 +4369,7 @@ fn php_sources_and_selected_interpreter() {
     assert_eq!(source("/opt/homebrew/opt/php@8.2/bin/php"), "homebrew");
     assert_eq!(source("/home/me/bin/php"), "path");
 
-    use crate::discover::{is_versioned_php_name, newest_first, versioned_php_in};
+    use crate::discover::{is_versioned_php_name, newest_first};
     let sdk = |path: &str, version: &str| crate::Sdk {
         path: std::path::PathBuf::from(path).into(),
         name: format!("PHP {version}"),
@@ -4399,10 +4399,12 @@ fn php_sources_and_selected_interpreter() {
     {
         assert!(!is_versioned_php_name(name), "{name}");
     }
+}
 
-    if cfg!(windows) {
-        return; // Unix paths
-    }
+#[test]
+#[cfg_attr(windows, ignore = "Unix paths")]
+fn versioned_php_programs_are_found_and_the_selected_one_runs() {
+    use crate::discover::versioned_php_in;
     let bins = tempfile::tempdir().unwrap();
     for name in ["php", "php8.3", "php8.1", "php-cgi8.1", "phpize8.1", "phpdbg8.1"] {
         std::fs::write(bins.path().join(name), "").unwrap();

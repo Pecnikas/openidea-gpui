@@ -4,7 +4,7 @@ use super::{TempIndex, report_output};
 use crate::api::Repo;
 use crate::cli;
 use crate::cli::run;
-use crate::model::commit::{CommitOptions, LargeCommitFile, PartialCommitFile};
+use crate::model::commit::{CommitNote, CommitOptions, LargeCommitFile, PartialCommitFile};
 use crate::repo::{gx, resolve};
 use crate::worktree::case_rename;
 use crate::worktree::text_encoding::{TextEncoding, decode, encode, has_bom, is_binary};
@@ -61,8 +61,9 @@ pub(crate) fn commit(
     options: &CommitOptions,
     encoding: &dyn Fn(&Path) -> IdeResult<TextEncoding>,
     cancel: &CancellationToken,
-    output: &dyn Fn(String),
+    note: &dyn Fn(CommitNote),
 ) -> IdeResult<String> {
+    let output = &|printed| note(CommitNote::Hooks(printed));
     if matches!(r.operation()?.as_deref(), Some("cherry-pick" | "revert")) {
         return Err(IdeError::invalid("Use Continue to commit the paused cherry-pick or revert"));
     }
@@ -105,7 +106,9 @@ pub(crate) fn commit(
         report_output(&cli::run_env_cancellable(r.root(), &args, stdin, &[], cancel)?, output);
     }
     // A commit concluding a merge brings back the local changes put aside for it.
-    let _ = crate::commit::preserve::restore(r);
+    if let Err(e) = crate::commit::preserve::restore(r) {
+        note(CommitNote::ChangesNotBack(e.message));
+    }
     let repo = r.gix()?;
     Ok(repo.head_id().map_err(gx)?.detach().to_string())
 }
