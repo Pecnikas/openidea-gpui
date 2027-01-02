@@ -35,7 +35,7 @@
 - **Git**: commit by hunk, log, branches, interactive rebase, three-way merge, shelf, blame, GitHub and GitLab reviews
 - **Built-in tools**: terminal, database client, HTTP client, Docker, notebooks, SSH deployment
 - **AI agents**: coding agents with approvals and reviewable diffs, plus an MCP server that lets them use the IDE
-- **Yours to shape**: light and dark themes, a configurable keymap, WebAssembly plugins
+- **Yours to shape**: light and dark themes and a configurable keymap
 
 **Languages with run, test and debug support:** Rust, Go, Java, Kotlin, Python, TypeScript, JavaScript, C, C++, Swift and Ruby.
 
@@ -67,7 +67,6 @@ cargo run --release -p ide-gpui
 ## Documentation
 
 - [App reference](crates/ide-gpui/README.md): data folders, environment variables, command line
-- [Plugins](plugins/README.md) and [themes](plugins/themes.md)
 - [Packages and releases](packaging/README.md)
 - [Contributing](CONTRIBUTING.md)
 

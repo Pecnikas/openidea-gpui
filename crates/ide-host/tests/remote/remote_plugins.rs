@@ -114,9 +114,13 @@ async fn until(what: &str, secs: u64, mut done: impl FnMut() -> bool) {
 }
 
 async fn start_server(home: &Path, project: &Path, client: Arc<Client>) -> Peer {
+    start_server_with(&["--stdio", "--test-with-plugins"], home, project, client).await
+}
+
+async fn start_server_with(args: &[&str], home: &Path, project: &Path, client: Arc<Client>) -> Peer {
     let peer = Peer::spawn(
         env!("CARGO_BIN_EXE_openidea-server"),
-        &["--stdio".into()],
+        &args.iter().map(|a| a.to_string()).collect::<Vec<_>>(),
         home,
         &[
             ("OPENIDEA_SERVER_HOME".into(), home.join("server").to_string_lossy().into_owned()),
@@ -1483,4 +1487,28 @@ async fn remote_projects_take_a_plugins_project_structure() {
     assert!(libraries.files[0].starts_with(std::fs::canonicalize(&base).unwrap()), "{libraries:?}");
     assert!(libraries.shared_globals);
     plugins.host().shutdown();
+}
+
+/// The product has no plugins: the server starts none that an earlier version was sent, and takes no others.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_server_without_plugins_leaves_those_of_an_earlier_version_alone() {
+    let tmp = tempfile::tempdir().unwrap();
+    let home = tmp.path().canonicalize().unwrap();
+    let project = home.join("project");
+    std::fs::create_dir_all(&project).unwrap();
+    let data = home.join("server/data");
+    let installed = data.join("remote-plugins/test.checkstyle");
+    std::fs::create_dir_all(&installed).unwrap();
+    std::fs::copy(fixture("checkstyle").join("plugin.toml"), installed.join("plugin.toml")).unwrap();
+
+    let peer = start_server_with(&["--stdio"], &home, &project, Arc::new(Client::default())).await;
+    let sync = invoke(&peer, "plugin_sync_languages", json!({ "languages": [] })).await.unwrap_err();
+    assert!(sync.message.contains("plugin_sync_languages"), "no such command: {sync:?}");
+    let run = json!({ "pluginId": "test.checkstyle", "commandId": "check" });
+    let run = invoke(&peer, "plugin_run_command", run).await.unwrap_err();
+    assert_eq!(run.kind, ide_core::error::ErrorKind::Unavailable, "{run:?}");
+    let left: Vec<_> =
+        std::fs::read_dir(data.join("remote-plugins")).unwrap().flatten().map(|e| e.file_name()).collect();
+    assert_eq!(left, ["test.checkstyle"]);
+    assert_eq!(std::fs::read_dir(&installed).unwrap().count(), 1);
 }

@@ -25,25 +25,28 @@ fn releases_url() -> String {
 }
 
 pub(super) fn page() -> PageSpec {
-    PageSpec::new("tools.updates", groups::TOOLS, "Updates")
+    let page = PageSpec::new("tools.updates", groups::TOOLS, "Updates")
         .order(91)
-        .keywords(&["release", "update", "version", "GitHub", "plugin", "marketplace"])
+        .keywords(&["release", "update", "version", "GitHub"])
         .section(Section::plain(vec![Opt::custom("Check for Updates", &["check now"], |draft, _, window, cx| {
             let draft = draft.clone();
             window
                 .use_keyed_state("openidea-updates", cx, move |_, _| Updates { draft, checking: false, result: None })
                 .into_any_element()
-        })]))
-        .section(Section::new(
-            "Plugins",
-            vec![
-                Opt::toggle("general.autoCheckPluginUpdates", "Announce plugin updates")
-                    .hint("Once a day, when the marketplace is read. Revoked plugins are disabled either way."),
-                Opt::toggle("general.autoDownloadPluginUpdates", "Download plugin updates automatically").hint(
-                    "Downloaded updates are installed the next time OpenIDEA starts. Updates that ask for new permissions wait for your confirmation.",
-                ),
-            ],
-        ))
+        })]));
+    if !ide_host::plugins::enabled() {
+        return page;
+    }
+    page.keywords(&["plugin", "marketplace"]).section(Section::new(
+        "Plugins",
+        vec![
+            Opt::toggle("general.autoCheckPluginUpdates", "Announce plugin updates")
+                .hint("Once a day, when the marketplace is read. Revoked plugins are disabled either way."),
+            Opt::toggle("general.autoDownloadPluginUpdates", "Download plugin updates automatically").hint(
+                "Downloaded updates are installed the next time OpenIDEA starts. Updates that ask for new permissions wait for your confirmation.",
+            ),
+        ],
+    ))
 }
 
 fn version(tag: &str) -> Option<[u64; 3]> {
