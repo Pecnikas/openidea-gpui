@@ -548,7 +548,7 @@ pub(crate) fn icon_button(id: &'static str, name: &'static str, tip: String, pre
 }
 
 fn small_button(id: &'static str, label: &'static str, tip: String, off: bool) -> Button {
-    Button::new(id).small().label(label).disabled(off).tooltip(crate::shell::ctxmenu::key_names(&tip))
+    Button::new(id).small().label(label).disabled(off).tooltip(crate::ui::ctxpop::key_names(&tip))
 }
 
 /// The bar, or nothing while it is closed.
