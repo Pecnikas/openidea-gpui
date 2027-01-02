@@ -60,6 +60,9 @@ Dart and Flutter, iOS tools, browser and device UI tests, and SQL in strings of 
 - F7 and Shift+F7, next and previous file, Jump to Source and a context menu in every diff; the sides stay level; Collapse Unchanged Fragments works in both viewers; selected lines can be staged; a comparison with a branch or revision can be edited; three compared files have colours and can be selected.
 - Changed lines are blue, deleted ones grey and added ones green in every diff. Commits and pull requests used red and green.
 - A review comment that was not posted is kept when another diff opens.
+- Pull Requests: the latest activity is on top, with its time; a pull request that fails to load can be tried again; what GitHub would refuse is not offered, and the reason is shown.
+- Comments on several lines are posted on all of them, on GitHub and GitLab, and appear in the diff at once.
+- GitLab: merging keeps the merge request's own choice to squash and to delete the source branch; Cancel Auto-Merge no longer shows an error.
 
 ### The app
 
