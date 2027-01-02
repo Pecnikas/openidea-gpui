@@ -372,7 +372,10 @@ fn check(text: &str, open: bool, driver: DbDriver, model: &CompletionModel, defi
 
         for one in &tables {
             let name = name_of(&one.table, driver);
-            let system = one.schema.is_none() && (name.starts_with("pg_") || name.starts_with("sqlite_"));
+            let system = one.schema.is_none()
+                && (name.starts_with("pg_")
+                    || name.starts_with("sqlite_")
+                    || (matches!(driver, DbDriver::Mysql | DbDriver::Oracle) && name.eq_ignore_ascii_case("dual")));
             if !partial
                 && whole(&one.table)
                 && !system

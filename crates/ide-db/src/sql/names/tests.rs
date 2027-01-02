@@ -144,6 +144,14 @@ fn what_cannot_be_told_is_left_alone() {
     assert_eq!(problems("SELECT b.x FROM book b", true).len(), 1);
 }
 
+/// The table that is none, in both spellings.
+#[test]
+fn dual_is_no_table_of_mysql() {
+    for (driver, expected) in [(DbDriver::Mysql, 0), (DbDriver::Oracle, 0), (DbDriver::Postgres, 1)] {
+        assert_eq!(unresolved("SELECT 1 FROM DUAL", false, &[(driver, &model())], &[]).len(), expected, "{driver:?}");
+    }
+}
+
 #[test]
 fn one_of_several_databases_is_enough() {
     let (own, other) = (model(), CompletionModel { tables: vec![table("public", "bok", &["id"])], ..model() });
