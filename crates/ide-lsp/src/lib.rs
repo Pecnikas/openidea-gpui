@@ -297,7 +297,7 @@ pub type RequestsBlockedFn = dyn Fn() -> bool + Send + Sync;
 pub type LocaleFn = dyn Fn() -> String + Send + Sync;
 
 /// Maps OpenIDEA's `appearance.locale` setting to an IETF BCP 47 tag for LSP `initialize.locale`.
-/// Matches `LOCALES` in `src/platform/i18n.ts`; explicit BCP 47 tags pass through normalized,
+/// Explicit BCP 47 tags pass through normalized,
 /// while empty / `system` / `auto` fall back to `"en"`.
 pub fn lsp_locale(setting: &str) -> String {
     let trimmed = setting.trim();

@@ -1,8 +1,7 @@
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// Wrapper class of a boxed primitive; serialises as the primitive name.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum BoxKind {
     Boolean,
@@ -16,7 +15,7 @@ pub enum BoxKind {
 }
 
 /// An element as the debuggee reported it. `id` is the JDI unique object id.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum TraceValue {
     Null,
@@ -39,7 +38,7 @@ pub enum TraceValue {
 }
 
 /// One recorded element. Time order is the position in the owning `Vec`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Record {
     pub step: u16,
@@ -47,7 +46,7 @@ pub struct Record {
 }
 
 /// How a step's output elements relate to its input elements.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum StepKind {
     /// Output order follows input order, so elements can be linked by position.
@@ -59,7 +58,7 @@ pub enum StepKind {
 }
 
 /// Link from an output element to the input element it came from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Link {
     pub parent: Option<u32>,
@@ -68,7 +67,7 @@ pub struct Link {
 
 /// An element `distinct` discarded, with the kept element equal to it.
 #[cfg(test)]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DistinctDrop {
     pub dropped: u32,

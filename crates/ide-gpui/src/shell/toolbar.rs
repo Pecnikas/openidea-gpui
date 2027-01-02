@@ -1,4 +1,4 @@
-//! Customize Main Toolbar: which title bar widgets show, left, center or right (`workbench/mainToolbar.ts`), saved in `appearance.mainToolbar`.
+//! Customize Main Toolbar: which title bar widgets show, left, center or right, saved in `appearance.mainToolbar`.
 
 use ide_core::settings::MainToolbarSettings;
 

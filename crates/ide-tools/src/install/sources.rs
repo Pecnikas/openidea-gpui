@@ -2,6 +2,7 @@
 //! milestones. Parsing is pure so it is testable without network.
 
 use crate::platform::{AssetRule, Platform, select_asset};
+use ide_core::addresses::MAVEN_CENTRAL;
 use ide_core::error::ErrorKind;
 use ide_core::{IdeError, IdeResult};
 use serde::Deserialize;
@@ -342,8 +343,6 @@ pub fn openvsx_pick(json: &str, rules: &[AssetRule], platform: Platform) -> IdeR
         checksum_url: ext.files.sha256,
     })
 }
-
-const MAVEN_CENTRAL: &str = "https://repo1.maven.org/maven2";
 
 fn maven_dir(group: &str, artifact: &str) -> String {
     format!("{MAVEN_CENTRAL}/{}/{artifact}", group.replace('.', "/"))

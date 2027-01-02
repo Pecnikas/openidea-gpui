@@ -9,7 +9,7 @@ on:
   workflow_dispatch:
     inputs:
       targets:
-        description: "Only these, e.g. ide-gpui:ontype ide-sdk:lib (package:test file, or lib); empty: everything"
+        description: "Only these, e.g. ide-gpui:editing ide-sdk:lib (package:test binary, or lib); empty: everything"
         default: ""
       repeat:
         description: "How often each of the targets runs"

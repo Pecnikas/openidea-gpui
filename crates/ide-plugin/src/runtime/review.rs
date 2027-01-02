@@ -2,7 +2,6 @@
 use super::{CallError, GuestError, Invocation, MAX_VIEW_ITEMS, Runtime, StoreData, event_to_wit_view, wit_types};
 use crate::{FileDiff, ViewButton, ViewEvent, ViewTreeItem};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -29,7 +28,7 @@ mod bindings {
     });
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "value")]
 pub enum ReviewRequest {
     Open,
@@ -44,14 +43,14 @@ pub enum ReviewRequest {
     Close,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type, PartialEq)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewTarget {
     pub row_key: String,
     pub comparison_key: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "value")]
 pub enum ReviewReply {
     Mounted(String),
@@ -68,13 +67,12 @@ pub enum ReviewReply {
         diff: FileDiff,
         path: String,
         review: crate::DiffReview,
-        #[specta(optional)]
         at: Option<crate::DiffPosition>,
     },
     Done,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewModel {
     pub rows: Vec<ReviewRow>,
@@ -83,13 +81,13 @@ pub struct ReviewModel {
     pub status: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ReviewRow {
     pub item: ViewTreeItem,
     pub file: Option<ReviewFile>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewFile {
     pub name: String,
@@ -97,7 +95,7 @@ pub struct ReviewFile {
     pub status: ReviewStatus,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ReviewStatus {
     Added,

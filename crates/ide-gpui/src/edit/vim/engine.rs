@@ -1,4 +1,4 @@
-//! The Vim engine (web: `vim/engine.ts`, on codemirror-vim): Normal, Insert, Visual and Visual Line modes, counts,
+//! The Vim engine: Normal, Insert, Visual and Visual Line modes, counts,
 //! the operators `d` `c` `y` `>` `<` with motions and text objects, registers, `/` and `?` search, and the
 //! mappings of the rc file. It works on a copy of the text and answers each key with one edit (the difference
 //! it made), the new caret or selection, and undo or redo requests; typing in Insert mode stays with the editor.

@@ -9,7 +9,7 @@ use gix::index::entry::Stage;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use std::path::{Component, Path, PathBuf};
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SubmoduleRollbackSource {
     Head,
