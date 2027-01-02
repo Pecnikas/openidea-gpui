@@ -97,5 +97,7 @@ pub mod rpc {
             self.0.push((name, trust));
             self
         }
+
+        pub fn runs_here(&mut self, _name: &'static str) {}
     }
 }

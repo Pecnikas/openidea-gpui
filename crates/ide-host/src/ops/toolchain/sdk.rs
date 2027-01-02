@@ -805,10 +805,12 @@ pub async fn sdk_python_add_package(
 /// The JDK whose home is `path`, as the SDK list shows it; `None` when it is no JDK home. SDKs
 /// are IDE-wide, so Add JDK from Disk works from the Welcome screen as well (#7361).
 #[command(trust = outside_restricted)]
-pub async fn sdk_jdk_at(path: String) -> IdeResult<Option<Sdk>> {
+pub async fn sdk_jdk_at(host: &Host, path: String) -> IdeResult<Option<Sdk>> {
     // A macOS bundle too, or the folder just above the home (Add JDK from Disk…).
-    blocking_value(move || ide_sdk::java::jdk_at_or_inside(std::path::Path::new(&path)).map(|j| ide_sdk::jdk_sdk(&j)))
-        .await
+    host.blocking(
+        move || Ok(ide_sdk::java::jdk_at_or_inside(std::path::Path::new(&path)).map(|j| ide_sdk::jdk_sdk(&j))),
+    )
+    .await
 }
 
 /// `flutter --version --machine` of the Flutter SDK at `path`, or of the `flutter` on the

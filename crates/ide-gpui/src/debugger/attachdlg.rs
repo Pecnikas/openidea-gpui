@@ -185,7 +185,7 @@ impl AttachDialog {
                 }
                 round += 1;
                 let list = this.update(cx, |_, cx| {
-                    backend.call(cx, |_, _| async move { ops::debug::debug_attachable_processes().await })
+                    backend.call(cx, |host, _| async move { ops::debug::debug_attachable_processes(&host).await })
                 });
                 let Ok(list) = list else { return };
                 let result = list.await;

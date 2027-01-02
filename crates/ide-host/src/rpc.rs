@@ -228,6 +228,7 @@ type HandlerFn = Arc<dyn Fn(Call) -> BoxFuture<IdeResult<Value>> + Send + Sync>;
 #[derive(Default, Clone)]
 pub struct Dispatcher {
     handlers: HashMap<&'static str, (TrustClass, HandlerFn)>,
+    runs_here: Vec<&'static str>,
 }
 
 impl Dispatcher {
@@ -274,6 +275,16 @@ impl Dispatcher {
         let mut out: Vec<_> = self.handlers.keys().copied().collect();
         out.sort_unstable();
         out
+    }
+
+    /// Notes that `name` does not take the host, so a remote window can't send it to the project's server.
+    pub(crate) fn runs_here(&mut self, name: &'static str) {
+        self.runs_here.push(name);
+    }
+
+    /// The commands that run on this machine in a remote window, too, as they don't take the host.
+    pub fn commands_that_run_here(&self) -> &[&'static str] {
+        &self.runs_here
     }
 
     /// The trust class `name` was registered with.

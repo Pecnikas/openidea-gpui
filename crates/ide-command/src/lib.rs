@@ -36,6 +36,9 @@ use syn::{FnArg, GenericArgument, Ident, ItemFn, Pat, PathArguments, ReturnType,
 ///   infallible one gets none). `local` keeps it on this machine; `queued` sends it in order
 ///   without waiting, for keystrokes and the like.
 ///
+/// A command that does not take the host runs on this machine in a remote window, too: it can't know of the server.
+/// `ide-host` lists those with the reason for each in `tests/command_runs_here.txt`.
+///
 /// ```
 /// # include!("doctest_host.rs");
 /// pub mod vcs {
@@ -288,6 +291,7 @@ fn expand_command(opts: Opts, mut f: ItemFn) -> syn::Result<T2> {
             Some(if fallible { reply } else { quote!(#reply.unwrap_or_default()) })
         }
     };
+    let takes_host = host.is_some();
     let remote = host.zip(sent).map(|(host, sent)| {
         quote! {
             if let ::core::option::Option::Some(__link) = #host.remote_link() {
@@ -323,6 +327,7 @@ fn expand_command(opts: Opts, mut f: ItemFn) -> syn::Result<T2> {
             #[allow(unused_imports)]
             use super::*;
             pub const TRUST: crate::catalogue::TrustClass = crate::catalogue::TrustClass::#trust;
+            pub const TAKES_HOST: bool = #takes_host;
             /// The JSON-RPC handler.
             pub async fn rpc(c: crate::rpc::Call) -> crate::IdeResult<impl ::serde::Serialize + use<>> {
                 #plugins
@@ -384,7 +389,12 @@ pub fn domain(input: TokenStream) -> TokenStream {
 
         /// Adds this module's commands to the server.
         pub(crate) fn register(d: &mut crate::rpc::Dispatcher) {
-            #( d.add(#names, #modules::TRUST, #modules::rpc); )*
+            #(
+                d.add(#names, #modules::TRUST, #modules::rpc);
+                if !#modules::TAKES_HOST {
+                    d.runs_here(#names);
+                }
+            )*
         }
     }
     .into()
