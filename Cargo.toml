@@ -8,6 +8,9 @@ exclude = ["fuzz", "sdk", "plugins", "vendor"]
 # The version of the app and of everything it ships. Releases take it from here (release.yml, packaging/).
 version = "0.5.0"
 edition = "2024"
+# Of ide-host, whose openidea-plugin people install with `cargo install --git`: an older cargo then says which Rust it
+# needs, and not where the code does not compile. The Rust of mise.toml, the only one that is tested.
+rust-version = "1.100"
 license = "Apache-2.0"
 
 [workspace.dependencies]

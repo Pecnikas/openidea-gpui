@@ -28,3 +28,16 @@ fn the_release_finds_the_version_in_the_manifest() {
     let line = text.lines().find(|line| line.starts_with("version")).unwrap();
     assert_eq!(line, format!("version = \"{}\"", env!("CARGO_PKG_VERSION")));
 }
+
+/// `cargo install` refuses an older Rust by the one field, and CI tests with the other.
+#[test]
+fn the_rust_that_is_asked_for_is_the_one_that_is_tested() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
+    let value = |file: &str, key: &str| {
+        let text = std::fs::read_to_string(root.join(file)).unwrap();
+        let line = text.lines().find(|line| line.starts_with(key)).unwrap_or_else(|| panic!("{key} in {file}"));
+        line.split('"').nth(1).unwrap().to_owned()
+    };
+    let (asked, tested) = (value("Cargo.toml", "rust-version"), value("mise.toml", "rust ="));
+    assert!(tested.starts_with(&format!("{asked}.")), "rust-version is {asked}, and mise.toml has {tested}");
+}
