@@ -68,7 +68,9 @@ fn inline(rig: &mut Rig, view: &Entity<DocView>, title: &'static str, at: usize,
         assert_eq!(view.read_with(&rig.cx, |v, cx| v.text(cx)), wanted, "{what}");
     };
     text(rig, "the edit", expected);
-    rig.cx.run_until_parked();
+    // The editor shows the change before the last file is written. Until then Undo is its own, of this file alone.
+    let edited = view.clone();
+    rig.until("the whole refactoring", |cx| edited.read_with(cx, |v, _| v.refactoring()));
     rig.cx.dispatch_action(gpui_kit::component::input::Undo);
     text(rig, "the undo", &before);
 }
@@ -109,6 +111,8 @@ fn an_inlined_rust_call_gets_its_brackets(cx: &mut TestAppContext) {
         });
     };
     other_file(&mut rig, "the undo of the other file", other);
+    let edited = view.clone();
+    rig.until("the end of the undo", |cx| edited.read_with(cx, |v, _| !v.refactoring()));
     rig.cx.dispatch_action(gpui_kit::component::input::Redo);
     other_file(&mut rig, "the redo of the other file", "fn g(y: i32) -> i32 { -(y + 1) }\n");
 }
