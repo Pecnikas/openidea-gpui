@@ -99,7 +99,23 @@ impl Kbd {
         window: &Window,
     ) -> Option<Self> {
         let binding = window.highest_precedence_binding_for_action_in(action, focus_handle)?;
-        Self::from_binding(&binding)
+        let all = || window.bindings_for_action_in(action, focus_handle);
+        Self::from_binding(&Self::usual(binding, all))
+    }
+
+    /// Off macOS the platform key is the Windows or Super key: of several
+    /// bindings another one is what people use there.
+    fn usual(best: KeyBinding, all: impl FnOnce() -> Vec<KeyBinding>) -> KeyBinding {
+        let platform = |binding: &KeyBinding| {
+            binding
+                .keystrokes()
+                .iter()
+                .any(|key| key.modifiers().platform)
+        };
+        if cfg!(target_os = "macos") || !platform(&best) {
+            return best;
+        }
+        all().into_iter().rfind(|b| !platform(b)).unwrap_or(best)
     }
 
     /// Return the first keybinding for the given action that was registered
