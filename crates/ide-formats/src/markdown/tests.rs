@@ -376,6 +376,19 @@ fn a_heading_is_renamed_with_the_links_to_it() {
 }
 
 #[test]
+fn the_file_asked_about_first_is_known_to_the_next() {
+    let a = "# A\n\n[b](b.md#b)\n";
+    let f = Folder::new(&[("a.md", a), ("b.md", "# B\n")]);
+    assert_eq!(f.used("a.md", "# |A\n\n[b](b.md#b)\n"), []);
+    assert_eq!(f.used("b.md", "# |B\n"), some(&[("a.md", "b")]));
+    assert_eq!(f.renamed("b.md", "# |B\n", "C")["a.md"], a.replace("#b", "#c"));
+    // Its page goes with a change of it, as any other.
+    std::fs::write(f.dir.path().join("a.md"), "# A\n").unwrap();
+    Markdown.changed(&f.dir.path().join("a.md"));
+    assert_eq!(f.used("b.md", "# |B\n"), []);
+}
+
+#[test]
 fn a_label_is_renamed_without_changing_what_is_shown() {
     let f = project();
     let text = "[a][one] [one][] [one] ![one]\n\n[o|ne]: LICENSE\n[two]: LICENSE\n";
