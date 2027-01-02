@@ -1528,7 +1528,9 @@ mod tests {
             store
         };
         let save = |store: &Entity<Bookmarks>, cx: &mut gpui_kit::TestAppContext| {
-            store.update(cx, |s, _| s.snapshot()).map(write);
+            if let Some(stored) = store.update(cx, |s, _| s.snapshot()) {
+                write(stored);
+            }
         };
         let first = open(cx);
         first.update(cx, |s, cx| {

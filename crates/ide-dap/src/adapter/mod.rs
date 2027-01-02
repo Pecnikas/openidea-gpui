@@ -866,10 +866,9 @@ impl AdapterLauncher for ProcessLauncher {
                 match lldb_server::connect(&spec, &binary).await {
                     Ok(Some(io)) => return Ok(io),
                     Ok(None) => {}
-                    Err(e) => tracing::warn!(
-                        target: "ide_dap::adapter",
-                        "no shared lldb-dap server ({}); starting one for this session",
-                        e.message
+                    Err(e) => ide_core::warn_with_output!(
+                        e.message,
+                        "no shared lldb-dap server; starting one for this session"
                     ),
                 }
             }
@@ -904,10 +903,9 @@ impl AdapterLauncher for ProcessLauncher {
                             }
                             Err(e) => {
                                 if fixed.is_none() && attempt < PORT_ATTEMPTS && is_port_race(&e) {
-                                    tracing::warn!(
-                                        target: "ide_dap::adapter",
-                                        "debug adapter failed to start on port {port}: {}; retrying",
-                                        e.message
+                                    ide_core::warn_with_output!(
+                                        e.message,
+                                        "debug adapter failed to start on port {port}; retrying"
                                     );
                                     continue;
                                 }

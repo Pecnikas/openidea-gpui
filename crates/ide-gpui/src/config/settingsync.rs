@@ -70,7 +70,7 @@ fn schedule(backend: &Backend, always: bool, cx: &mut App) {
                 });
             }
             Ok(None) => {}
-            Err(e) => tracing::warn!("automatic settings sync: {}", e.message),
+            Err(e) => ide_core::warn_with_output!(e.message, "automatic settings sync failed"),
         }
     });
     cx.default_global::<AutoSync>().due = Some(task);

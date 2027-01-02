@@ -3,9 +3,9 @@
 
 use crate::app::locale::{messages, text as tr};
 use crate::backend::BackendEvent;
+use crate::code::edits::{Carried, EditActions, stamp};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
-use gpui_kit::component::input::{CodeActionProvider, EditorState};
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, Severity};
 use ide_host::ops::routes::{self, RouteMistake, RouteProblem};
@@ -132,7 +132,7 @@ pub struct Fix {
     pub view: WeakEntity<DocView>,
 }
 
-impl CodeActionProvider for Fix {
+impl EditActions for Fix {
     fn id(&self) -> SharedString {
         PRODUCER.into()
     }
@@ -173,17 +173,5 @@ impl CodeActionProvider for Fix {
             });
             Ok(actions.collect())
         })
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }

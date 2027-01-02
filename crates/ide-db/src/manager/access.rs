@@ -98,7 +98,7 @@ impl DbManager {
         };
         if let Err(e) = result {
             // The session copy still works; the user is asked again next time.
-            tracing::warn!("could not save the password: {}", e.message);
+            tracing::warn!("a password is not in the credential store: {}", e.message);
         }
         Ok(())
     }
@@ -367,7 +367,7 @@ impl DbManager {
         match now {
             Some(token) => {
                 if let Err(e) = store.set(&credential, &token) {
-                    tracing::warn!("could not save the single sign-on token: {}", e.message);
+                    tracing::warn!("the single sign-on is not in the credential store: {}", e.message);
                 }
             }
             None => store.delete(&credential),

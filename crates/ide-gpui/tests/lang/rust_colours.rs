@@ -61,11 +61,15 @@ fn nothing_changes_its_colour_when_rust_analyzer_answers(cx: &mut TestAppContext
     rig.until("the tab", |cx| ws.read_with(cx, |w, cx| w.editors().read(cx).tabs().len() == 1));
     let view = rig.ws.read_with(&rig.cx, |w, cx| w.active_editor(cx)).unwrap();
     let state = view.read_with(&rig.cx, |v, _| v.state.clone());
-    // `HashMap` is known once the standard library is loaded.
-    let line = SOURCE.lines().position(|l| l.contains("use std::collections")).unwrap() as u32;
-    rig.until_clocked("the semantic tokens", |cx| {
+    // Until it has loaded the project, rust-analyzer guesses from the spelling: every capitalised name is a type. Only
+    // what it knows tells that an imported name is a trait.
+    let line = SOURCE.lines().position(|l| l.starts_with("use std::fmt")).unwrap() as u32;
+    rig.until_clocked("the semantic tokens of the loaded project", |cx| {
         state.read_with(cx, |s, _| {
-            s.lsp().semantic_tokens_cache().iter().any(|(r, kind)| r.start.line == line && kind.as_ref() == "type")
+            s.lsp()
+                .semantic_tokens_cache()
+                .iter()
+                .any(|(r, kind)| r.start.line == line && kind.as_ref() == "type.trait")
         })
     });
 

@@ -458,7 +458,7 @@ impl Git {
                                 this.refresh_error = Some(e.message.clone());
                                 this.output = e.message;
                             }
-                            Err(e) => tracing::warn!("{}", e.message),
+                            Err(e) => ide_core::warn_with_output!(e.message, "the changelists cannot be read"),
                         }
                         if let Some(auto) = auto {
                             this.drop_auto_list(&auto, cx);
