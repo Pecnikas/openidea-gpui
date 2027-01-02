@@ -91,7 +91,7 @@ impl CodeActionProvider for Intentions {
                         let found = if read_only { Vec::new() } else { table_of_contents(&host, &text, range.start) };
                         return Ok((found, stamp(&text), None, Vec::new()));
                     }
-                    let level = host.project(&w)?.settings.effective().languages.php.language_level;
+                    let level = crate::backend::effective_settings(&host, &w).languages.php.language_level;
                     let python = match language.as_str() {
                         "python" => crate::lang::py::pyintent::file(&host, &w, &path, &text).await,
                         _ => ide_language::PythonFile::default(),
