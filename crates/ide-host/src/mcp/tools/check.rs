@@ -31,7 +31,8 @@ server: the IDE checks them itself, by the inspection profile.
 Per file, `status` says what the problems are worth:
 - checked: every server answered; `problems` is complete (empty means no problems).
 - checkedByIde: the IDE checked the whole file itself, no server is needed. With `missingSchema`, the JSON Schema at \
-that address could not be loaded, and only the rest was checked. With `checkedLines`, only so many lines of a JSON \
+that address could not be loaded, or is no valid schema when `schemaProblem` says why, and only the rest was \
+checked. With `checkedLines`, only so many lines of a JSON \
 Lines file were, as it is very long or has too many problems. Some inspections run only in the editor (Maven \
 models, EditorConfig values, tables of contents): get_file_problems has those of an open file.
 - tooLarge: the IDE checks files of this kind itself, but not one this long: nothing was checked.
@@ -134,8 +135,11 @@ fn report_own(out: &mut Value, own: Check, servers: &DocumentCheck, errors_only:
     if let Some(lines) = own.checked_lines {
         out["checkedLines"] = lines.into();
     }
-    if let Some(url) = own.missing_schema {
-        out["missingSchema"] = url.into();
+    if let Some(schema) = own.missing_schema {
+        out["missingSchema"] = schema.url.into();
+        if let Some(problem) = schema.problem {
+            out["schemaProblem"] = problem.into();
+        }
     }
     let wanted = own.problems.into_iter().filter(|d| !errors_only || d.severity == Severity::Error);
     let found = problems(wanted, &own.text);

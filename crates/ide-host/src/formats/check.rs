@@ -43,11 +43,19 @@ pub struct Check {
     pub checked_lines: Option<u32>,
     /// Whether the format of the file is checked, and not only the names in a CI pipeline next to a server.
     pub whole: bool,
-    /// The schema that describes the file and could not be loaded: nothing was checked against it.
-    pub missing_schema: Option<String>,
+    /// The schema that describes the file and is of no use: nothing was checked against it.
+    pub missing_schema: Option<MissingSchema>,
     /// The text the problems are in.
     pub text: String,
     format: Option<Format>,
+}
+
+/// A schema that nothing can be checked against.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MissingSchema {
+    pub url: String,
+    /// What is wrong in it; `None` when it could not be loaded.
+    pub problem: Option<String>,
 }
 
 impl Check {
@@ -206,7 +214,7 @@ impl Formats {
         of: &Snapshot,
         limit: Duration,
         cancel: &CancellationToken,
-    ) -> Option<(Vec<Diagnostic>, Option<String>)> {
+    ) -> Option<(Vec<Diagnostic>, Option<MissingSchema>)> {
         let started = Instant::now();
         let schemas = self.borrow_schemas(of.format)?;
         let missing = Mutex::new(None);
@@ -215,10 +223,11 @@ impl Formats {
                 return None;
             }
             let schema = self.pick(&schemas, of, node);
-            if schema.is_none()
+            let problem = schema.as_ref().map(|s| s.problem.clone());
+            if !matches!(problem, Some(None))
                 && let Some(url) = schemas.find(&self.sources(of)).and_then(|source| source.for_document(node))
             {
-                missing.lock().get_or_insert(url);
+                missing.lock().get_or_insert(MissingSchema { url, problem: problem.flatten() });
             }
             schema
         };
