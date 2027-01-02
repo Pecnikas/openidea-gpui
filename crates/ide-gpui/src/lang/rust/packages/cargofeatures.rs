@@ -7,7 +7,6 @@ use crate::ui::prompt::Level;
 use gpui_kit::component::input::{CodeActionProvider, EditorState, RopeExt};
 use gpui_kit::*;
 use ide_core::IdeEvent;
-use ide_workspace::SettingsScope;
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -77,6 +76,23 @@ fn parse(text: &str) -> Option<Manifest> {
     package.filter(|_| !features.is_empty()).map(|package| Manifest { package, features })
 }
 
+/// The features (`package/feature`) chosen for the project.
+pub fn chosen(backend: &crate::backend::Backend) -> Vec<String> {
+    backend.project_value(KEY, |s| s.languages.rust.features.clone())
+}
+
+/// Chooses the feature `name` for the project, or takes it out.
+pub fn choose(backend: &crate::backend::Backend, name: String, on: bool, cx: &App) -> Task<ide_core::IdeResult<()>> {
+    let change = move |mut chosen: Vec<String>| {
+        chosen.retain(|n| *n != name);
+        if on {
+            chosen.push(name);
+        }
+        vec![(KEY, serde_json::json!(chosen))]
+    };
+    backend.change_project(KEY, change, cx)
+}
+
 /// Reads the manifest of the tab and puts a checkbox beside each of its features.
 pub fn refresh(view: &mut DocView, cx: &mut Context<DocView>) {
     if !crate::lang::rust::packages::manifest::is_manifest(&view.path) || view.read_only {
@@ -87,7 +103,7 @@ pub fn refresh(view: &mut DocView, cx: &mut Context<DocView>) {
     if settings.editor.show_gutter_icons
         && let Some(Manifest { package, features }) = parse(&view.text(cx))
     {
-        let chosen = settings.languages.rust.features;
+        let chosen = chosen(&view.backend);
         marks.extend(features.into_iter().map(|f| {
             let name = format!("{package}/{}", f.name);
             Mark { row: f.row, kind: MarkKind::Feature { on: chosen.contains(&name), name } }
@@ -105,16 +121,8 @@ pub fn title(name: &str, on: bool) -> String {
 
 /// Turns the feature `name` (`package/feature`) on or off and saves the choice for the project.
 pub fn toggle(view: &mut DocView, name: String, cx: &mut Context<DocView>) {
-    let mut chosen = view.backend.effective().languages.rust.features;
-    if chosen.contains(&name) {
-        chosen.retain(|n| *n != name);
-    } else {
-        chosen.push(name);
-    }
-    let value = serde_json::to_string(&chosen).unwrap_or_else(|_| "[]".into());
-    let task = view.backend.call(cx, move |host, w| async move {
-        ide_host::ops::project::settings_set(&host, &w, SettingsScope::Project, KEY.into(), value).map(drop)
-    });
+    let on = !chosen(&view.backend).contains(&name);
+    let task = choose(&view.backend, name, on, cx);
     cx.spawn(async move |view, cx| {
         let result = task.await;
         view.update(cx, |view, cx| match result {

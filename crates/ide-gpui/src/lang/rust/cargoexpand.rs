@@ -174,7 +174,7 @@ pub fn expand(ws: &mut Workspace, module: bool, cx: &mut Context<Workspace>) {
         true => backend.host.syntax().rust_modules_at(&text, caret),
         false => Default::default(),
     };
-    let features = crate::backend::effective_settings(&backend.host, &backend.window).languages.rust.features;
+    let features = crate::lang::rust::packages::cargofeatures::chosen(&backend);
     let request = match request(&path, &inline, tests, &features) {
         Ok(request) => request,
         Err(why) => return ws.notify(Level::Error, crate::app::locale::text(&why).to_string(), cx),
