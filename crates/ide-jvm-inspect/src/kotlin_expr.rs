@@ -165,7 +165,7 @@ fn number(text: &str) -> Result<Lit, ParseError> {
     if let Some(hex) = clean.strip_prefix("0x").or_else(|| clean.strip_prefix("0X")) {
         let (digits, long) = hex.strip_suffix('L').map_or((hex, false), |d| (d, true));
         let v = i64::from_str_radix(digits, 16).map_err(|_| bad())?;
-        return Ok(if long { Lit::Long(v) } else { Lit::Int(v) });
+        return Ok(if long { Lit::Long(v) } else { int(v) });
     }
     if let Some(digits) = clean.strip_suffix('L') {
         return digits.parse().map(Lit::Long).map_err(|_| bad());
@@ -176,7 +176,12 @@ fn number(text: &str) -> Result<Lit, ParseError> {
     if clean.contains('.') || clean.contains(['e', 'E']) {
         return clean.parse().map(Lit::Double).map_err(|_| bad());
     }
-    clean.parse().map(Lit::Int).map_err(|_| bad())
+    clean.parse().map(int).map_err(|_| bad())
+}
+
+/// A whole number without a suffix is a Long where an Int cannot hold it.
+fn int(v: i64) -> Lit {
+    if i32::try_from(v).is_ok() { Lit::Int(v) } else { Lit::Long(v) }
 }
 
 fn escape(chars: &[char], i: usize) -> Result<(char, usize), ParseError> {
@@ -196,7 +201,11 @@ fn escape(chars: &[char], i: usize) -> Result<(char, usize), ParseError> {
 }
 
 fn char_literal(chars: &[char], i: usize) -> Result<(char, usize), ParseError> {
-    let (c, next) = if chars.get(i) == Some(&'\\') { escape(chars, i + 1)? } else { (chars[i], i + 1) };
+    let (c, next) = match chars.get(i) {
+        Some('\\') => escape(chars, i + 1)?,
+        Some(c) => (*c, i + 1),
+        None => return Err(err("unclosed character literal")),
+    };
     if chars.get(next) != Some(&'\'') {
         return Err(err("unclosed character literal"));
     }
@@ -607,6 +616,9 @@ mod tests {
     fn literals_and_templates() {
         assert_eq!(parse("1_000L").unwrap(), Expr::Lit(Lit::Long(1000)));
         assert_eq!(parse("0xFF").unwrap(), Expr::Lit(Lit::Int(255)));
+        assert_eq!(parse("0xFFFFFFFF").unwrap(), Expr::Lit(Lit::Long(0xFFFF_FFFF)), "does not fit an Int");
+        assert_eq!(parse("2147483647").unwrap(), Expr::Lit(Lit::Int(i64::from(i32::MAX))));
+        assert_eq!(parse("2147483648").unwrap(), Expr::Lit(Lit::Long(2_147_483_648)));
         assert_eq!(parse("2.5").unwrap(), Expr::Lit(Lit::Double(2.5)));
         assert_eq!(parse("'\\n'").unwrap(), Expr::Lit(Lit::Char('\n')));
         assert_eq!(
@@ -625,7 +637,9 @@ mod tests {
 
     #[test]
     fn statements_and_assignments_are_refused() {
-        for text in ["x = 1", "val y = 2", "a.b = c", "return 1", "", "a +", "(a", "x.", "while (true) 1"] {
+        for text in
+            ["x = 1", "val y = 2", "a.b = c", "return 1", "", "a +", "(a", "x.", "while (true) 1", "'", "'a", "'\\"]
+        {
             assert!(parse(text).is_err(), "{text:?}");
         }
         assert!(parse("a == b").is_ok() && parse("a != b").is_ok() && parse("a <= b").is_ok());

@@ -19,6 +19,8 @@ const MAX_ELEMENTS: u32 = 10_000;
 const SHOWN: usize = 100;
 /// Lambda calls one evaluation may make.
 const MAX_STEPS: usize = 200_000;
+/// UTF-16 units of a string that `repeat`, `padStart` and `padEnd` make: a typed number must not take all memory.
+const MAX_TEXT: usize = 1_000_000;
 
 /// A value read from the VM or computed from such values.
 #[derive(Clone, Debug)]
@@ -101,7 +103,7 @@ fn plain(v: &KValue) -> String {
         KValue::Null => "null".into(),
         KValue::Bool(b) => b.to_string(),
         KValue::Int(i) | KValue::Long(i) => i.to_string(),
-        KValue::Double(d) => double_text(*d),
+        KValue::Double(d) => primitive_text(b'D', d.to_bits()),
         KValue::Char(c) => c.to_string(),
         KValue::Str(s) => s.to_string(),
         KValue::Obj { id, class } => format!("{}@{id:x}", simple(class)),
@@ -121,18 +123,6 @@ fn plain(v: &KValue) -> String {
             format!("{{{}}}", parts.join(", "))
         }
         KValue::Entry(e) => format!("{}={}", plain(&e.0), plain(&e.1)),
-    }
-}
-
-fn double_text(d: f64) -> String {
-    if d.is_nan() {
-        "NaN".into()
-    } else if d.is_infinite() {
-        if d > 0.0 { "Infinity".into() } else { "-Infinity".into() }
-    } else if d.fract() == 0.0 && d.abs() < 1e16 {
-        format!("{d:.1}")
-    } else {
-        d.to_string()
     }
 }
 
@@ -188,10 +178,13 @@ fn arithmetic(op: BinOp, a: &KValue, b: &KValue) -> Result<KValue, InspectError>
         }
         return Ok(KValue::List(Arc::new(items)));
     }
-    if let (KValue::Char(c), Some(n)) = (a, b.as_long())
+    if let (KValue::Char(x), KValue::Char(y), BinOp::Sub) = (a, b, op) {
+        return Ok(KValue::Int(*x as i64 - *y as i64));
+    }
+    if let (KValue::Char(c), KValue::Int(n)) = (a, b)
         && matches!(op, BinOp::Add | BinOp::Sub)
     {
-        let code = if op == BinOp::Add { *c as i64 + n } else { *c as i64 - n };
+        let code = if op == BinOp::Add { *c as i64 + *n } else { *c as i64 - *n };
         return char::from_u32(code as u32).map(KValue::Char).ok_or_else(|| fail("not a character"));
     }
     if !a.is_number() || !b.is_number() {
@@ -453,14 +446,10 @@ impl LinkInspector {
                     }
                     _ => Vec::new(),
                 },
-                c if c.starts_with("java.util.Collections$Unmodifiable")
-                    || c.starts_with("java.util.Collections$Synchronized") =>
-                {
-                    match field("c").await? {
-                        KValue::Obj { id: inner, class } => return self.elements(inner, &class).await,
-                        _ => return Ok(None),
-                    }
-                }
+                c if is_wrapper(c) && !c.ends_with("Map") => match field("c").await? {
+                    KValue::Obj { id: inner, class } => return self.elements(inner, &class).await,
+                    _ => return Ok(None),
+                },
                 "kotlin.ranges.IntRange" | "kotlin.ranges.LongRange" | "kotlin.ranges.CharRange" => {
                     let (first, last) = (field("first").await?, field("last").await?);
                     range(&first, &last)?.to_vec()
@@ -517,7 +506,7 @@ impl LinkInspector {
                     }
                 }
             }
-            c if c.starts_with("java.util.Collections$Unmodifiable") => match field("m").await? {
+            c if is_wrapper(c) && c.ends_with("Map") => match field("m").await? {
                 KValue::Obj { id: inner, class } => return Box::pin(self.entries(inner, &class)).await,
                 _ => return Ok(None),
             },
@@ -739,8 +728,8 @@ impl LinkInspector {
                     self.index(&t, &i).await
                 }
                 Expr::Neg(inner) => match self.eval(f, scope, inner).await? {
-                    KValue::Int(v) => Ok(KValue::Int(-v)),
-                    KValue::Long(v) => Ok(KValue::Long(-v)),
+                    KValue::Int(v) => Ok(KValue::Int(i64::from((v as i32).wrapping_neg()))),
+                    KValue::Long(v) => Ok(KValue::Long(v.wrapping_neg())),
                     KValue::Double(v) => Ok(KValue::Double(-v)),
                     other => Err(fail(format!("cannot negate {}", other.type_name()))),
                 },
@@ -1142,8 +1131,14 @@ impl LinkInspector {
                     let key = arg(0)?;
                     return Ok(m.iter().find(|(k, _)| equal(k, &key)).map(|(_, v)| v.clone()).unwrap_or(arg(1)?));
                 }
-                "containsKey" => return Ok(KValue::Bool(m.iter().any(|(k, _)| equal(k, &args[0])))),
-                "containsValue" => return Ok(KValue::Bool(m.iter().any(|(_, v)| equal(v, &args[0])))),
+                "containsKey" => {
+                    let key = arg(0)?;
+                    return Ok(KValue::Bool(m.iter().any(|(k, _)| equal(k, &key))));
+                }
+                "containsValue" => {
+                    let value = arg(0)?;
+                    return Ok(KValue::Bool(m.iter().any(|(_, v)| equal(v, &value))));
+                }
                 "isEmpty" => return Ok(KValue::Bool(m.is_empty())),
                 "isNotEmpty" => return Ok(KValue::Bool(!m.is_empty())),
                 "toMap" => return Ok(KValue::Map(m)),
@@ -1189,6 +1184,12 @@ impl LinkInspector {
             args.get(i).and_then(KValue::as_long).ok_or_else(|| fail(format!("`{name}` needs an Int argument")))
         };
         let units: Vec<u16> = s.encode_utf16().collect();
+        // How often or how far to fill, for a result of `each` units for each.
+        let size = |n: i64, each: usize| {
+            let n = n.max(0) as usize;
+            if n.saturating_mul(each) > MAX_TEXT { Err(fail("the text is too long to show")) } else { Ok(n) }
+        };
+        let not_a_number = || fail(format!("java.lang.NumberFormatException: For input string: \"{s}\""));
         let str_ = |v: String| Ok(KValue::Str(v.into()));
         match name {
             "uppercase" | "toUpperCase" => str_(s.to_uppercase()),
@@ -1205,7 +1206,7 @@ impl LinkInspector {
             "endsWith" => Ok(KValue::Bool(s.ends_with(&text(0)?))),
             "contains" => Ok(KValue::Bool(s.contains(&text(0)?))),
             "indexOf" => Ok(KValue::Int(s.find(&text(0)?).map_or(-1, |at| s[..at].encode_utf16().count() as i64))),
-            "repeat" => str_(s.repeat(int(0)?.max(0) as usize)),
+            "repeat" => str_(s.repeat(size(int(0)?, units.len())?)),
             "substring" => {
                 let start = int(0)? as usize;
                 let end = if args.len() > 1 { int(1)? as usize } else { units.len() };
@@ -1213,28 +1214,19 @@ impl LinkInspector {
                 str_(String::from_utf16_lossy(part))
             }
             "split" => Ok(KValue::List(Arc::new(s.split(&text(0)?).map(|p| KValue::Str(p.into())).collect()))),
-            "lines" => Ok(KValue::List(Arc::new(s.lines().map(|p| KValue::Str(p.into())).collect()))),
-            "toInt" => s
-                .trim()
-                .parse()
-                .map(KValue::Int)
-                .map_err(|_| fail(format!("java.lang.NumberFormatException: For input string: \"{s}\""))),
-            "toLong" => s
-                .trim()
-                .parse()
-                .map(KValue::Long)
-                .map_err(|_| fail(format!("java.lang.NumberFormatException: For input string: \"{s}\""))),
-            "toDouble" => s
-                .trim()
-                .parse()
-                .map(KValue::Double)
-                .map_err(|_| fail(format!("java.lang.NumberFormatException: For input string: \"{s}\""))),
-            "toIntOrNull" => Ok(s.trim().parse().map(KValue::Int).unwrap_or(KValue::Null)),
+            "lines" => Ok(KValue::List(Arc::new(
+                s.split('\n').map(|p| KValue::Str(p.strip_suffix('\r').unwrap_or(p).into())).collect(),
+            ))),
+            "toInt" => s.parse::<i32>().map(|v| KValue::Int(v.into())).map_err(|_| not_a_number()),
+            "toLong" => s.parse().map(KValue::Long).map_err(|_| not_a_number()),
+            // Unlike the others, Java's trims.
+            "toDouble" => s.trim().parse().map(KValue::Double).map_err(|_| not_a_number()),
+            "toIntOrNull" => Ok(s.parse::<i32>().map_or(KValue::Null, |v| KValue::Int(v.into()))),
             "toList" | "toCharArray" => Ok(KValue::List(Arc::new(s.chars().map(KValue::Char).collect()))),
             "first" => s.chars().next().map(KValue::Char).ok_or_else(|| fail("Char sequence is empty.")),
             "last" => s.chars().last().map(KValue::Char).ok_or_else(|| fail("Char sequence is empty.")),
             "padStart" | "padEnd" => {
-                let n = int(0)? as usize;
+                let n = size(int(0)?, 1)?;
                 let pad = if args.len() > 1 { text(1)? } else { " ".into() };
                 let fill: String = pad.chars().cycle().take(n.saturating_sub(units.len())).collect();
                 str_(if name == "padStart" { format!("{fill}{s}") } else { format!("{s}{fill}") })
@@ -1394,7 +1386,9 @@ impl LinkInspector {
                 let keys = each!();
                 let mut pairs: Vec<(KValue, KValue)> = keys.into_iter().zip(items.iter().cloned()).collect();
                 let mut error = None;
+                let descending = name == "sortedByDescending";
                 pairs.sort_by(|a, b| {
+                    let (a, b) = if descending { (b, a) } else { (a, b) };
                     compare(&a.0, &b.0).unwrap_or_else(|e| {
                         error.get_or_insert(e);
                         std::cmp::Ordering::Equal
@@ -1402,9 +1396,6 @@ impl LinkInspector {
                 });
                 if let Some(e) = error {
                     return Err(e);
-                }
-                if name == "sortedByDescending" {
-                    pairs.reverse();
                 }
                 list(pairs.into_iter().map(|p| p.1).collect())
             }
@@ -1547,6 +1538,13 @@ impl LinkInspector {
     }
 }
 
+/// The views of `Collections.unmodifiable…` and `synchronized…`, which hold the real collection.
+fn is_wrapper(class: &str) -> bool {
+    class
+        .strip_prefix("java.util.Collections$")
+        .is_some_and(|c| c.starts_with("Unmodifiable") || c.starts_with("Synchronized"))
+}
+
 fn describe(e: &Expr) -> String {
     match e {
         Expr::Name(n) => n.clone(),
@@ -1659,8 +1657,8 @@ mod tests {
         assert!(arithmetic(BinOp::Rem, &KValue::Int(1), &KValue::Int(0)).is_err());
         assert_eq!(plain(&arithmetic(BinOp::Add, &KValue::Str("n=".into()), &KValue::Int(2)).unwrap()), "n=2");
         assert!(arithmetic(BinOp::Add, &KValue::Int(2), &KValue::Str("x".into())).is_err());
-        assert_eq!(double_text(2.0), "2.0");
-        assert_eq!(double_text(0.1 + 0.2), "0.30000000000000004");
+        assert_eq!(plain(&KValue::Double(2.0)), "2.0");
+        assert_eq!(plain(&KValue::Double(0.1 + 0.2)), "0.30000000000000004");
     }
 
     #[test]
