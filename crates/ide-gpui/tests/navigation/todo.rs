@@ -137,6 +137,19 @@ fn a_source_folder_named_like_build_output_is_scanned_again(cx: &mut TestAppCont
     });
 }
 
+#[gpui_kit::test]
+fn a_script_in_the_bin_folder_of_a_gradle_project_is_scanned_again(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &[("build.gradle", b""), ("bin/start.sh", b"echo\n")]);
+    let panel = panel(&mut rig);
+    assert!(scanned(&mut rig, &panel).is_empty());
+    std::fs::write(rig.project().join("bin/start.sh"), b"# TODO: one\n").unwrap();
+    let p = panel.clone();
+    rig.until("the rescan", move |cx| {
+        cx.executor().advance_clock(Duration::from_millis(200));
+        p.read_with(cx, |p, cx| p.shown(cx).len() == 1)
+    });
+}
+
 fn click(rig: &mut Rig, selector: &'static str, button: MouseButton) {
     rig.cx.run_until_parked();
     rig.cx.update(|window, _| window.refresh());

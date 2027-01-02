@@ -135,6 +135,30 @@ async fn commands_run_on_the_server_and_never_here() {
     assert!(rig.root.join("new.txt").is_file());
 }
 
+/// Cancel in the window ends what runs over there, whether it is asked through the host or as a command.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_cancel_reaches_the_request_on_the_server() {
+    let rig = Rig::new().await;
+    rig.open().await;
+    for command in [false, true] {
+        let id = ide_core::RequestId::next();
+        let token = rig.there.begin_project_read_request("main", id);
+        match command {
+            true => ops::project::cancel_request(&rig.here, id),
+            false => rig.here.cancel_request(id),
+        }
+        until("the cancel", || token.is_cancelled()).await;
+        rig.there.end_request(id);
+    }
+    // One that only this machine knows is cancelled here, and nothing over there minds.
+    let (id, other) = (ide_core::RequestId::next(), ide_core::RequestId::next());
+    let (here, there) = (rig.here.begin_request(id), rig.there.begin_project_read_request("main", other));
+    rig.here.cancel_request(id);
+    assert!(here.is_cancelled());
+    ops::fs::fs_read_text(&rig.here, "w7", rig.root.join("note.txt")).await.unwrap();
+    assert!(!there.is_cancelled());
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn terminal_input_stays_in_order_and_output_streams_back() {
     let rig = Rig::new().await;

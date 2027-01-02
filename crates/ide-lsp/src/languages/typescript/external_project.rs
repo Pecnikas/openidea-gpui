@@ -1,6 +1,7 @@
 //! Give tsserver a project for unopened sources, without creating a config file.
 use crate::LspManager;
 use crate::server::{Running, Server};
+use ide_core::folders::OUTPUT_NAMES;
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -9,6 +10,9 @@ use std::sync::atomic::Ordering;
 use std::time::Duration;
 
 pub type ExcludesFn = dyn Fn() -> Vec<String> + Send + Sync;
+/// Folders a web server serves as they are. Libraries are committed below them as their `dist`, which is no source of
+/// the project, though a `src` stands above.
+const STATIC_ROOTS: [&str; 5] = ["wwwroot", "static", "public", "webapp", "vendor"];
 const COMMAND: &str = "typescript.tsserverRequest";
 const LIMIT: usize = 10_000;
 const SCAN_LIMIT: usize = 100_000;
@@ -125,6 +129,13 @@ fn is_source(ext: &str) -> bool {
     is_script(ext) || matches!(ext, "ts" | "tsx" | "mts" | "cts")
 }
 
+fn is_committed_library(project: &Path, dir: &Path) -> bool {
+    OUTPUT_NAMES.iter().any(|name| dir.ends_with(name))
+        && dir
+            .strip_prefix(project)
+            .is_ok_and(|rel| rel.iter().any(|part| STATIC_ROOTS.iter().any(|root| part == *root)))
+}
+
 /// All-or-nothing at the caps: a partial project could displace an inferred
 /// project while omitting some of its files. Configured trees stay with tsserver.
 fn source_files(
@@ -152,8 +163,10 @@ fn source_files(
         }
         let path = entry.path();
         let is_dir = entry.file_type().is_some_and(|t| t.is_dir());
-        let left_out =
-            is_dir && (entry.file_name() == "coverage" || !ide_core::folders::is_searched_dir(&project, path));
+        let left_out = is_dir
+            && (entry.file_name() == "coverage"
+                || is_committed_library(&project, path)
+                || !ide_core::folders::is_searched_dir(&project, path));
         !left_out && !ignores.matched_path_or_any_parents(path, is_dir).is_ignore()
     });
     let mut files = Vec::new();
@@ -460,6 +473,24 @@ mod tests {
             source_files(root, root, vec![], &[], LIMIT),
             ["src/build/a.ts", "src/out/b.ts", "src/target/c.ts"].map(|path| root.join(path))
         );
+    }
+
+    #[test]
+    fn libraries_committed_to_a_static_web_folder_are_no_sources() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for path in [
+            "src/Web/Web.csproj",
+            "src/Web/wwwroot/js/site.js",
+            "src/Web/wwwroot/lib/jquery/dist/jquery.js",
+            "src/main/resources/static/lib/bootstrap/dist/js/bootstrap.bundle.js",
+            "src/tools/build/a.js",
+        ] {
+            write(root, path);
+        }
+        let (site, tool) = (root.join("src/Web/wwwroot/js/site.js"), root.join("src/tools/build/a.js"));
+        assert_eq!(source_files(root, root, vec![], &[], LIMIT), [site.clone(), tool]);
+        assert_eq!(source_files(&root.join("src/Web"), root, vec![], &[], LIMIT), [site]);
     }
 
     #[test]
