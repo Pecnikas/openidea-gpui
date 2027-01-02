@@ -25,11 +25,11 @@ use std::time::Duration;
 /// How long a quit or a termination signal waits for the host to stop its children.
 pub const SHUTDOWN_LIMIT: Duration = Duration::from_secs(10);
 
-/// The notice when a setting could not be written; `{error}` is the host's message.
-pub(crate) const SETTING_NOT_SAVED: &str = "Cannot save the setting: {error}";
-
 pub const IDENTITY: &str = ide_host::data_dirs::APP_ID;
 const IDENTITY_0_1_0: &str = "ai.l0ng.openidea.gpui";
+
+/// The notice when a setting could not be written; `{error}` is the host's message.
+pub(crate) const SETTING_NOT_SAVED: &str = "Cannot save the setting: {error}";
 
 /// Never the directories of the app this one was forked from.
 #[derive(Clone, Debug)]
@@ -148,7 +148,8 @@ pub(crate) type Tagged = (Arc<str>, BackendEvent);
 /// What every window shares and that may be used from any thread.
 pub struct Core {
     host: Arc<Host>,
-    /// The plugins of every window; `None` when the host could not start.
+    /// The plugins of every window; `None` when the product has none (`ide_host::plugins::enabled`) or the host could
+    /// not start.
     plugins: Option<Arc<ide_host::plugins::PluginHost>>,
     runtime: Arc<tokio::runtime::Runtime>,
     labels: Mutex<BTreeSet<Arc<str>>>,
@@ -289,6 +290,9 @@ impl ProjectValues {
     }
 }
 
+/// Why a window on another machine refuses files dropped from other applications.
+pub const FILES_HERE: &str = "This window shows a project on another machine and cannot take files of this computer.";
+
 type FileStamp = Option<(std::time::SystemTime, u64)>;
 
 fn stamp(path: Option<&std::path::Path>) -> FileStamp {
@@ -379,6 +383,11 @@ impl Backend {
         cx.global::<Shared>().dirs.data.clone()
     }
 
+    /// [`Backend::data_dir`], or `None` before [`Backend::init`].
+    pub fn data_dir_if_started(cx: &App) -> Option<std::path::PathBuf> {
+        Some(cx.try_global::<Shared>()?.dirs.data.clone())
+    }
+
     pub fn init(cx: &mut App, dirs: Dirs) -> IdeResult<()> {
         crate::ui::typedlayout::init(cx);
         let runtime = Arc::new(
@@ -421,13 +430,9 @@ impl Backend {
         // `--scheduler` worker, so the login-service file stays in its data folder instead of the OS's.
         host.automations.boot.set_override_dir(Some(dirs.data.join("scheduler-service")));
         host.automations.start(&host);
-        let plugins = match crate::plugins::start_host(&dirs.data, &host, tx.clone()) {
-            Ok(plugins) => Some(plugins),
-            Err(e) => {
-                tracing::warn!("plugins are unavailable: {}", e.message);
-                None
-            }
-        };
+        let plugins = ide_host::plugins::enabled_at_start()
+            .then(|| crate::plugins::start_host(&dirs.data, &host, tx.clone()))
+            .and_then(|started| started.inspect_err(|e| tracing::warn!("plugins are unavailable: {}", e.message)).ok());
         // Saved git HTTPS credentials: askpass answers them without asking.
         ide_ssh::git_creds::init(dirs.data.join("git-credentials.json"));
         let askpass = start_askpass(tx.clone());
