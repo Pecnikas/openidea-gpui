@@ -177,6 +177,24 @@ fn only_the_lines_of_an_edit_are_read_again() {
 }
 
 #[test]
+fn the_beginning_of_a_file_is_checked_without_its_end() {
+    let good = "{\"a\": 1}\n";
+    // The value goes on in what is not there.
+    let text = format!("{{\"b\": }}\n{}[1,\n", good.repeat(100_000));
+    let beginning = |text: &str| {
+        let mut records = Records::default();
+        assert!(records.check_beginning(&Text::new(text), text.len(), None, NEVER));
+        (found(&records, text), records.stopped().unwrap())
+    };
+    let (problems, (line, why)) = beginning(&text);
+    assert_eq!((problems, why), (vec!["1: :: Value expected.".to_owned()], Stopped::Size));
+    assert!((60_000..100_000).contains(&line), "{line}");
+    // Less than a line was read, or a few.
+    assert_eq!(beginning(""), (Vec::new(), (0, Stopped::Size)));
+    assert_eq!(beginning(good), (Vec::new(), (1, Stopped::Size)));
+}
+
+#[test]
 fn a_long_file_is_read_up_to_a_limit_and_says_so() {
     let line = "{\"a\": 1}\n";
     let mut text = format!("{}{{\"b\": }}\n", line.repeat(1000));
