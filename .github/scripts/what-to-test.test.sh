@@ -22,6 +22,11 @@ expect 'run=targets targets=ide-core:crates_page ide-sdk:nvmrc' "${page}modified
 expect "$everything" "${page}modified\tnew.txt\n"
 expect "$everything" 'modified\t.github/screenshot.png\n'
 expect "$everything" 'modified\tlanguages/go.toml\n'
+# A test reads some of these, but that is not all they do, or only the test selection would leave them out.
+for file in testenv/suites/jvm.env testenv/run.sh Cargo.toml Cargo.lock mise.toml .cargo/config.toml .config/nextest.toml .github/linux-test-skips.txt; do
+  expect "$everything" "modified\\t$file\\n"
+  expect "$everything" "${page}modified\\t$file\\n"
+done
 expect "$everything" 'modified\t.github/workflows/release.yml\n'
 expect "$everything" 'modified\tcrates/ide-ai/README.md\n'
 expect "$everything" 'modified\tCargo.lock\n'

@@ -333,3 +333,42 @@ fn annotations_of_a_shallow_clone_say_so_until_the_full_history_is_fetched(cx: &
     wait(&mut rig, "the real author", |cx| author(cx).as_deref() == Some("First"));
     wait(&mut rig, "no notice", |cx| cx.debug_bounds("blame-shallow").is_none());
 }
+
+#[gpui_kit::test]
+fn dates_stay_in_one_line_with_a_larger_interface_font(cx: &mut TestAppContext) {
+    use ide_gpui::ui::theme;
+    let mut rig = rig_with(cx, &[("a.txt", b"one\n")]);
+    let dir = rig.project();
+    git_cli(&dir, &["init", "-q"]);
+    for args in [["config", "user.name", "Tester"], ["config", "user.email", "t@example.com"]] {
+        git_cli(&dir, &args);
+    }
+    git_cli(&dir, &["add", "-A"]);
+    git_cli(&dir, &["commit", "-q", "-m", "first commit"]);
+    rig.trust();
+    rig.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(1200.)));
+    let view = open(&mut rig, "a.txt");
+    let blame = view.read_with(&rig.cx, |v, _| v.blame.clone());
+    let git = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
+    rig.cx.update(|_, cx| {
+        blame.update(cx, |b, cx| b.toggle_annotate(cx));
+        rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Git, cx));
+        git.update(cx, |g, cx| g.show_history(&dir.join("a.txt"), cx));
+    });
+    let dates = ["blame-date-0", "git-history-date-0"];
+    wait(&mut rig, "the dates", |cx| dates.iter().all(|d| cx.debug_bounds(d).is_some()));
+    let [small, large] = [theme::DEFAULT_UI_FONT_SIZE, 18.].map(|size| {
+        rig.cx.update(|window, cx| {
+            let setting = theme::Setting { ui_font: (theme::UI_FONT.into(), size), ..Default::default() };
+            theme::set_setting(setting, false, cx);
+            window.refresh();
+        });
+        rig.cx.run_until_parked();
+        dates.map(|d| rig.cx.debug_bounds(d).expect("the date").size)
+    });
+    for (before, after) in small.into_iter().zip(large) {
+        assert!(after.width > before.width, "the column of {before:?} grows with the text");
+        // Two lines in place of one would be more than twice as high.
+        assert!(after.height < before.height * 1.9, "{before:?} became {after:?}");
+    }
+}
