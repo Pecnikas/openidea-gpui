@@ -175,10 +175,14 @@ fn a_tool_call_asks_first_deny_fails_it_allow_runs_it_and_off_disconnects(cx: &m
     assert!(!allowed.contains("denied"), "{allowed}");
     assert!(allowed.contains("\"result\""), "{allowed}");
 
-    // Off: the server stops and the client cannot connect.
+    // Off: the server stops and the client cannot connect. The system may give the free port to the server of another
+    // test process at once; that one does not know the token, which ours would have taken.
     stop(&mut rig);
     let refused = wait(&mut rig, &call_tool(&url, &token, 3));
-    assert!(refused.is_err(), "{refused:?}");
+    assert!(refused.as_ref().map_or(true, |answer| answer == "missing or wrong bearer token"), "{refused:?}");
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let status = ide_host::mcp::service::mcp_server_status(&backend.host, &backend.window).unwrap();
+    assert!(!status.running, "the server stays off");
 }
 
 /// The status bar asks for the server's state only while the settings turn it on, and follows every change of them.
