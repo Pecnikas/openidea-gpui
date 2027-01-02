@@ -825,7 +825,8 @@ impl CompletionProvider for Provider {
             let line = line_before(&text, offset);
             let looks_up = line.contains("find") && cataloglookup::applies(&v.path);
             let accesses = line.contains('.') && catalog::is_script(&v.path);
-            if !looks_up && !accesses {
+            // The catalogs of a project on another machine are not here.
+            if !looks_up && !accesses || self.backend.is_remote() {
                 return None;
             }
             let path = v.path.clone();
