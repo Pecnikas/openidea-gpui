@@ -17,7 +17,6 @@ use ide_tools::archive::{self, ArchiveKind};
 use ide_tools::platform::{Arch, Os, Platform};
 use ide_tools::{Emit, Http, InstallEvent};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,7 +55,7 @@ impl RegistryPaths {
 }
 
 /// A registry agent this machine can run (or has installed).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryAgent {
     pub id: String,
@@ -82,7 +81,7 @@ pub struct RegistryAgent {
     pub installing: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RegistryDistribution {
     /// A release archive for this OS and architecture.
@@ -93,7 +92,7 @@ pub enum RegistryDistribution {
     Uvx,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRegistry {
     pub agents: Vec<RegistryAgent>,

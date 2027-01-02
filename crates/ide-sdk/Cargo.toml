@@ -21,7 +21,6 @@ semver = "1"
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
 sha2 = "0.10"
-specta.workspace = true
 tempfile.workspace = true
 toml.workspace = true
 toml_edit.workspace = true

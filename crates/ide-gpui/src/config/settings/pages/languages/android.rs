@@ -174,7 +174,7 @@ impl SdkView {
     }
 
     /// What the page shows (for tests).
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn shown(&self, cx: &App) -> Option<(Option<String>, Option<String>, Vec<String>)> {
         let shown = lines(self.answer.as_ref()?, self.is_this_setting(cx));
         Some((shown.sdk, shown.source, shown.problems))

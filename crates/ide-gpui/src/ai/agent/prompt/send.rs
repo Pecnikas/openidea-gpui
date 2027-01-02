@@ -126,7 +126,6 @@ impl AgentPanel {
                 let create = self
                     .backend
                     .call_trusted(cx, move |host, w| async move { ops::agent::agent_create(&host, &w, request).await });
-                #[cfg(feature = "test-support")]
                 let create = match self.create_gate.take() {
                     Some(release) => cx.spawn(async move |_, _| {
                         let result = create.await;

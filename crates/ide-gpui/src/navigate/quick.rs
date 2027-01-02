@@ -773,7 +773,7 @@ impl Render for QuickOpen {
                             .rounded(metrics::control_radius())
                             .border_1()
                             .border_color(p.border_popup)
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .text_size(metrics::fs_small())
                             .overflow_hidden()
                             .children(lines.iter().enumerate().map(|(i, (n, text))| {

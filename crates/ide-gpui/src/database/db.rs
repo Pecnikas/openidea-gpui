@@ -553,7 +553,7 @@ impl Render for Console {
             .px_3()
             .py_1()
             .gap_1()
-            .font_family(theme::CODE_FONT)
+            .font_family(theme::code_family())
             .text_size(metrics::fs_small())
             .when_some(self.error.clone(), |d, e| d.child(div().text_color(p.danger).child(e)))
             .when_some(self.unsafe_warning().map(str::to_owned), |d, why| {

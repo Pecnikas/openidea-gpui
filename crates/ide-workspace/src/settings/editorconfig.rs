@@ -9,7 +9,6 @@ use globset::{GlobBuilder, GlobMatcher};
 use ide_text::LineEnding;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -17,7 +16,7 @@ use std::time::SystemTime;
 
 pub const FILE_NAME: &str = ".editorconfig";
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IndentStyle {
     Space,
@@ -26,7 +25,7 @@ pub enum IndentStyle {
 
 /// Effective EditorConfig properties of one file. `None` = not specified
 /// (or `unset`), so the IDE setting applies.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorConfigProps {
     pub indent_style: Option<IndentStyle>,
