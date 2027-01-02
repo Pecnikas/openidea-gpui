@@ -81,7 +81,7 @@ A test that needs a program, a server or a file the machine may lack asks for it
 
 `OPENIDEA_TEST_HAS=svn,jdk` promises needs: a test that misses one of them fails. `*`, or `OPENIDEA_TEST_NO_SKIP=1`, promises all. The jobs of CI promise what they install.
 
-The integration tests of `ide-host` are a few test binaries, one for each folder of `crates/ide-host/tests/` with a `main.rs`. A new test file goes into the folder of its area, with a `mod` line in that `main.rs`; the test `test_modules` of `ide-core` fails for a file without one. Run them with `cargo nextest run -p ide-host`: it starts a process for each test, and some of them change environment variables or what a process has one of. For one file: `cargo nextest run -p ide-host --test vcs svn::`.
+The integration tests of `ide-host` and `ide-gpui` are a few test binaries each, one for each folder of the crate's `tests/` with a `main.rs`; `crates/ide-gpui/tests/areas.txt` says which source folders they belong to. A new test file goes into the folder of its area, with a `mod` line in that `main.rs`; the test `test_modules` of `ide-core` fails for a file without one. Run them with cargo-nextest, such as `cargo nextest run -p ide-host`: it starts a process for each test, and some of them change environment variables or what a process has one of. For one file: `cargo nextest run -p ide-host --test vcs svn::`.
 
 A test that is too slow or needs too much for a normal run is `#[ignore = "reason"]`d and stands in a list of `testenv/suites`; the test `ignored_tests` of `ide-core` checks both. The reason of a benchmark starts with `measurement: `.
 
@@ -89,11 +89,11 @@ A test that is too slow or needs too much for a normal run is `#[ignore = "reaso
 
 `.github/workflows/ci.yml` runs on every push and pull request to `main`. While the pull request of a `release/*` branch is a draft, its pushes start nothing: run **CI** by hand on the branch, or mark the pull request as ready for review.
 
-A pull request that changes only documentation runs none of the tests. One that changes only integration test files (`crates/<crate>/tests/<name>.rs`) runs just those, in the job **Linux (the changed tests)**. Anything else runs everything (`.github/scripts/what-to-test.sh`). **CI passed** sums up the run.
+A pull request that changes only documentation runs none of the tests. One that changes only integration test files (`crates/<crate>/tests/<name>.rs`) runs just those, in the job **Linux (the changed tests)**. Anything else runs everything (`.github/scripts/what-to-test.sh`). **CI passed** sums up the run. Which tests a change can reach is worked out and recorded, but leaves nothing out yet: see [Test selection](/en/contribute/testing/selection).
 
 - **Linux (ide-host and ide-lsp tests)**
 - **Linux (rest of the workspace)**: the tests of all the other crates except `ide-gpui`, and those of the plugin SDK and the official plugins (`.github/scripts/plugin-tests.sh`).
-- **Linux (ide-gpui tests)**: the `ide-gpui` tests under `xvfb-run`; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`. Two jobs share them.
+- **Linux (ide-gpui tests)**: the `ide-gpui` tests under `xvfb-run`; the ones that fail on Linux are listed in `.github/linux-test-skips.txt`.
 - **Linux (the app without test features)**: `cargo check`, because the tests turn on features the app does not have.
 - **macOS arm64**: the `ide-gpui` tests listed in `.github/linux-test-skips.txt`.
 

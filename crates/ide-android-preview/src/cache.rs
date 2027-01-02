@@ -5,7 +5,6 @@ use crate::worker::{PreviewDiagnostic, RenderConfig};
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
@@ -16,7 +15,7 @@ const INLINE_HASH_LIMIT_BYTES: u64 = 256 * 1024;
 pub const DEFAULT_MAX_CACHED_PNGS: usize = 128;
 
 /// Summary of disk space held by the Android preview PNG cache.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CacheStats {
     pub files: u64,

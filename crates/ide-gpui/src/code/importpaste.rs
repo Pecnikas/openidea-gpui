@@ -1,4 +1,4 @@
-//! Imports on paste (`editor/lsp/importsOnPaste.ts`): after a paste, the unresolved names inside the pasted text get the
+//! Imports on paste: after a paste, the unresolved names inside the pasted text get the
 //! import fix the language server offers. The fixes are applied at once or offered in a list, by `editor.autoImport.importsOnPaste`.
 
 use crate::code::lsp::{self, Slot};

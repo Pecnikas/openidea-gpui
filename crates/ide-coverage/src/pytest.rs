@@ -3,14 +3,13 @@
 use crate::CoverageSuite;
 use ide_core::IpcPath;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 const PLUGIN: &str = "_openidea_pytest_contexts";
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoveringTest {
     pub id: String,
@@ -20,7 +19,7 @@ pub struct CoveringTest {
     pub files: Vec<TestLines>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TestLines {
     pub path: IpcPath,
     /// Sorted, zero-based source lines executed by this test.

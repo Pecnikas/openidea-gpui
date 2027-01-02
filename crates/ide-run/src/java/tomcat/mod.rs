@@ -25,14 +25,13 @@ use serde::{Deserialize, Serialize};
 pub use server_xml::{
     TomcatPorts, free_port, patch_catalina_properties, patch_server_xml, patch_server_xml_with_ports,
 };
-use specta::Type;
 use std::path::Path;
 
 fn invalid(e: impl std::fmt::Display) -> IdeError {
     IdeError::invalid(e.to_string())
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TomcatHome {
     pub version: String,
@@ -41,31 +40,26 @@ pub struct TomcatHome {
     #[serde(default)]
     pub tomee: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub http_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub https_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub ajp_port: Option<u16>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub shutdown_port: Option<u16>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TomcatLogChunk {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub file: Option<String>,
     pub text: String,
     pub next_offset: u64,
     pub reset: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TomcatDeploymentInfo {
     pub index: u32,
@@ -75,7 +69,7 @@ pub struct TomcatDeploymentInfo {
     pub descriptor_name: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TomcatInstallation {
     pub path: String,
@@ -83,10 +77,8 @@ pub struct TomcatInstallation {
     #[serde(default)]
     pub libraries: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub name: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub base: Option<String>,
     #[serde(default)]
     pub tomee: bool,

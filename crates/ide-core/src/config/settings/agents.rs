@@ -3,7 +3,7 @@
 use super::*;
 
 /// Settings › Agents: what the conversation shows and how messages are sent.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentSettings {
     /// Context window use.
@@ -35,46 +35,37 @@ pub struct AgentSettings {
     pub code_font_fallback: String,
     pub code_font_size: u32,
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = ThinkingDisplay)]
     pub thinking: ThinkingDisplay,
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = ToolCallDisplay)]
     pub tool_calls: ToolCallDisplay,
     /// A tool call's output (a command's, a diff) is shown without opening it.
     pub expand_tool_output: bool,
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = SendKey)]
     pub send_with: SendKey,
     /// What sending does while the agent works: queue the message for after the turn, or
     /// send it into the turn.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = WhileRunning)]
     pub while_running: WhileRunning,
     /// Show the open editor file in the composer and include its path with prompts.
     pub attach_open_file: bool,
     /// Whether new tasks start in the agent's mode that approves everything (Claude Code's
     /// bypass permissions, Codex's full access) or in one that asks. User settings only.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = NewTaskApprovals)]
     pub new_task_approvals: NewTaskApprovals,
     /// Highlight an agent's edits in the editor, to undo them piece by piece, in the modes that
     /// approve everything or edit files without asking but ask before commands. User settings only.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = bool)]
     pub review_edits: bool,
     /// List tasks by their last activity instead of when they were created.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = bool)]
     pub sort_tasks_by_updated: bool,
     /// How long an in-flight turn hit by a transient network outage waits and probes for
     /// connectivity before degrading to a manual Resume prompt.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = NetworkRetryWindow)]
     pub network_retry_window: NetworkRetryWindow,
     /// What opening a project does with tasks interrupted when OpenIDEA closed or restarted.
     /// User settings only.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = ResumeInterruptedPolicy)]
     pub resume_interrupted: ResumeInterruptedPolicy,
     /// Warn before closing a local window whose project still has running agent tasks.
     /// User settings only.
@@ -86,41 +77,33 @@ pub struct AgentSettings {
     pub idle_release_minutes: u32,
     /// Settings new tasks of an agent start with: agent id → option id → value.
     #[serde(deserialize_with = "agent_defaults")]
-    #[specta(type = BTreeMap<String, BTreeMap<String, String>>)]
     pub defaults: BTreeMap<String, BTreeMap<String, String>>,
     /// Model IDs typed in for an agent that doesn't list them (relay services): agent id → IDs.
     /// User settings only.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = BTreeMap<String, Vec<String>>)]
     pub custom_models: BTreeMap<String, Vec<String>>,
     /// Agents left out where one is chosen for new work; tasks they already have keep them.
     /// User settings only.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = Vec<String>)]
     pub hidden_providers: Vec<String>,
     /// MCP servers passed to coding agents in `session/new`, `session/load` and `session/fork`,
     /// keyed by server name (`[agents.mcpServers.<name>]`).
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = BTreeMap<String, AgentMcpServer>)]
     pub mcp_servers: BTreeMap<String, AgentMcpServer>,
     /// How agent skills may run, keyed by skill name (`[agents.skills.<name>]`); `SKILL.md`
     /// files on disk are never modified.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = BTreeMap<String, AgentSkillPolicy>)]
     pub skills: BTreeMap<String, AgentSkillPolicy>,
     /// Agent memory policies (`[agents.memory]`): cross-session auto-memory mode, built-in
     /// MCP memory bridge, and per-entry modes; tracked files on disk are never modified.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = AgentMemorySettings)]
     pub memory: AgentMemorySettings,
     /// Agent plugin bundle policies (`[agents.plugins]`): registered marketplaces and non-sensitive
     /// config. Enablement lives in each harness's native config; capability consent is stored per machine.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = AgentPluginSettings)]
     pub plugins: AgentPluginSettings,
     /// Scheduled agent automations and headless scheduler host policies (`[agents.automations]`).
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = AgentAutomationSettings)]
     pub automations: AgentAutomationSettings,
 }
 
@@ -179,7 +162,7 @@ pub fn agent_idle_release_delay(minutes: u32) -> Option<std::time::Duration> {
 }
 
 /// Transport of an MCP server configured in Settings › Agents › MCP Servers.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum McpTransport {
     #[default]
@@ -189,22 +172,19 @@ pub enum McpTransport {
 }
 
 /// An MCP server passed to coding agents in `session/new`, `session/load` and `session/fork`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentMcpServer {
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = McpTransport)]
     pub transport: McpTransport,
     pub enabled: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub command: Option<String>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub args: Vec<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub env: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub url: Option<String>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub headers: BTreeMap<String, String>,
@@ -230,7 +210,7 @@ impl Default for AgentMcpServer {
 }
 
 /// How an agent skill may run (`[agents.skills.<name>] mode = …`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentSkillMode {
     /// The model decides when to use it.
@@ -243,11 +223,10 @@ pub enum AgentSkillMode {
 }
 
 /// A skill's policy in Settings › Agents › Skills, stored without touching its `SKILL.md`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentSkillPolicy {
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = AgentSkillMode)]
     pub mode: AgentSkillMode,
 }
 
@@ -258,7 +237,7 @@ impl Default for AgentSkillPolicy {
 }
 
 /// How an agent instruction, rule, or memory entry may load (`[agents.memory.entries.<id>] mode = …`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentMemoryMode {
     /// Load according to its native rules (always for instructions, matching files for path-scoped rules).
@@ -271,7 +250,7 @@ pub enum AgentMemoryMode {
 }
 
 /// How an agent's automatic cross-session memory runs (`[agents.memory] autoMemory = …`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutoMemoryMode {
     /// Leave the agent's own configuration untouched.
@@ -286,11 +265,10 @@ pub enum AutoMemoryMode {
 }
 
 /// One memory or instruction entry's policy in Settings › Agents › Memory.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentMemoryEntryPolicy {
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = AgentMemoryMode)]
     pub mode: AgentMemoryMode,
     /// Agent provider ids this entry applies to; empty means all agents.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -304,35 +282,31 @@ impl Default for AgentMemoryEntryPolicy {
 }
 
 /// Per-provider auto-memory policy (`[agents.memory.providers.<id>]`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentProviderMemoryPolicy {
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = AutoMemoryMode)]
     pub auto_memory: AutoMemoryMode,
 }
 
 /// Agent memory settings (`[agents.memory]`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentMemorySettings {
     /// Default cross-session auto-memory policy across agents.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = AutoMemoryMode)]
     pub auto_memory: AutoMemoryMode,
     /// Optional per-provider auto-memory overrides (`[agents.memory.providers.<provider>]`).
     #[serde(deserialize_with = "or_default", skip_serializing_if = "BTreeMap::is_empty")]
-    #[specta(type = BTreeMap<String, AgentProviderMemoryPolicy>)]
     pub providers: BTreeMap<String, AgentProviderMemoryPolicy>,
     /// Per-entry modes (`[agents.memory.entries.<id>]`).
     #[serde(deserialize_with = "or_default", skip_serializing_if = "BTreeMap::is_empty")]
-    #[specta(type = BTreeMap<String, AgentMemoryEntryPolicy>)]
     pub entries: BTreeMap<String, AgentMemoryEntryPolicy>,
 }
 
 /// One agent plugin bundle's policy in Settings › Agents › Plugins
 /// (`[agents.plugins.entries."<harness>:<plugin>@<marketplace>"]`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentPluginEntryPolicy {
     /// Non-sensitive `userConfig` / `variables` key-value pairs; sensitive values live in OS Keychain.
@@ -341,7 +315,7 @@ pub struct AgentPluginEntryPolicy {
 }
 
 /// Agent plugin bundle settings (`[agents.plugins]`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentPluginSettings {
     /// Registered plugin marketplaces (`owner/repo[#ref]`, GitHub URL, or local directory/manifest path).
@@ -349,12 +323,11 @@ pub struct AgentPluginSettings {
     pub marketplaces: Vec<String>,
     /// Per-plugin non-sensitive native option hints, keyed by `<harness>:<plugin>@<marketplace>`.
     #[serde(deserialize_with = "or_default", skip_serializing_if = "BTreeMap::is_empty")]
-    #[specta(type = BTreeMap<String, AgentPluginEntryPolicy>)]
     pub entries: BTreeMap<String, AgentPluginEntryPolicy>,
 }
 
 /// When OpenIDEA holds an OS idle-sleep assertion during active automation turns.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutomationPreventSleep {
     /// Prevent idle sleep while plugged into AC power.
@@ -367,7 +340,7 @@ pub enum AutomationPreventSleep {
 }
 
 /// What the scheduler does when one or more scheduled occurrences fell due while asleep or offline.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutomationMisfirePolicy {
     /// Coalesce all missed occurrences into at most one catch-up run once awake and online.
@@ -378,7 +351,7 @@ pub enum AutomationMisfirePolicy {
 }
 
 /// Agent automation and headless scheduler settings (`[agents.automations]`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentAutomationSettings {
     /// Automatically register the headless login/boot scheduler service while at least one
@@ -389,11 +362,9 @@ pub struct AgentAutomationSettings {
     pub keep_alive_in_background: bool,
     /// Prevent system idle sleep while an automated turn is running.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = AutomationPreventSleep)]
     pub prevent_sleep: AutomationPreventSleep,
     /// Default policy for scheduled occurrences missed during sleep, offline downtime, or reboot.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = AutomationMisfirePolicy)]
     pub misfire_policy: AutomationMisfirePolicy,
     /// Keep `openidea-server --daemon` alive across disconnects while the remote host has
     /// enabled scheduled automations.
@@ -453,7 +424,7 @@ where
 }
 
 /// How the agent's reasoning shows.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ThinkingDisplay {
     /// Open while it streams, folded once it ends.
@@ -464,7 +435,7 @@ pub enum ThinkingDisplay {
 }
 
 /// How tool calls between messages show.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolCallDisplay {
     /// A run of calls is one line saying what they did ("Read 4 files · Edited 2 files").
@@ -475,7 +446,7 @@ pub enum ToolCallDisplay {
 }
 
 /// The key that sends a message; the other one starts a new line.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SendKey {
     #[default]
@@ -483,7 +454,7 @@ pub enum SendKey {
     ModEnter,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WhileRunning {
     #[default]
@@ -492,7 +463,7 @@ pub enum WhileRunning {
 }
 
 /// The approvals new agent tasks start with.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum NewTaskApprovals {
     /// The agent's mode that approves everything without asking, when it has one.
@@ -503,7 +474,7 @@ pub enum NewTaskApprovals {
 }
 
 /// Default auto-retry window for transient network outages during an active agent turn.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum NetworkRetryWindow {
     #[serde(rename = "off")]
     Off,
@@ -531,7 +502,7 @@ impl NetworkRetryWindow {
 }
 
 /// How interrupted agent tasks are handled when a project reopens.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ResumeInterruptedPolicy {
     /// Show Interrupted markers, banner and balloon; wait for the user to click Resume.
@@ -546,7 +517,7 @@ pub enum ResumeInterruptedPolicy {
 }
 
 /// Which built-in IDE tools the MCP server exposes before per-tool `disabled_tools` overrides.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum McpToolProfile {
     /// Expose all built-in IDE tools (default).
@@ -559,7 +530,7 @@ pub enum McpToolProfile {
 }
 
 /// Which folders without an open window the MCP server still serves tools for.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum McpBackgroundProjects {
     /// Only projects open in a window.
@@ -573,7 +544,7 @@ pub enum McpBackgroundProjects {
 }
 
 /// Agents › MCP Server: agents use the IDE's built-in tools.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct McpServerSettings {
     /// Tool names hidden from all clients and refused on invocation. IDE-wide only.
@@ -581,7 +552,6 @@ pub struct McpServerSettings {
     /// Preset controlling whether built-in IDE tools that overlap with CLI agent tools are exposed.
     /// Read from the IDE's own settings only, never a project's.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = McpToolProfile)]
     pub tool_profile: McpToolProfile,
     /// Omit tool groups whose backing features are absent from the project (Dev Containers without
     /// a `devcontainer.json`, HTTP Client without `.http`/`.rest` files). Read from the IDE's own
@@ -610,12 +580,10 @@ pub struct McpServerSettings {
     /// Serve tools for folders that have no open window (see [`McpBackgroundProjects`]); the
     /// project loads when an agent first asks for it.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = McpBackgroundProjects)]
     pub background_projects: McpBackgroundProjects,
     /// The folders [`McpBackgroundProjects::Listed`] serves, and the ones `Trusted` serves even
     /// when untrusted.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = Vec<String>)]
     pub background_project_paths: Vec<String>,
     /// Minutes a background project may go without a tool call before it is unloaded, at most
     /// 1440; 0 keeps it until the IDE quits.

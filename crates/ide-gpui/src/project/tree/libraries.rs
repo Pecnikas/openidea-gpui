@@ -55,7 +55,7 @@ impl Tree {
             }
             for group in self.sdks.iter().flatten() {
                 let path = sdk_node(group);
-                let note = [group.detail.clone(), group.note.as_ref().map(|n| tilde(Path::new(n)))];
+                let note = [group.detail.clone(), group.note.as_ref().map(|n| home_relative(Path::new(n)))];
                 let note = note.into_iter().flatten().collect::<Vec<_>>().join("  ");
                 let open = self.expanded.contains(&path);
                 let row = |path: PathBuf, name: &str, depth, dir, detail| Row {
@@ -202,12 +202,12 @@ impl Tree {
         .detach();
     }
 
-    /// The project's SDKs. A project that is not trusted runs none of its tools and shows none.
     /// How many times the libraries of the SDKs were asked for.
     pub fn library_loads(&self) -> usize {
         self.sdks_request
     }
 
+    /// The project's SDKs. A project that is not trusted runs none of its tools and shows none.
     pub(super) fn load_sdks(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.sdks_request += 1;
         self.sdks_loading = true;

@@ -45,7 +45,7 @@ pub const OTHER_BUILD_BUSY: &str = "Another build of OpenIDEA still has this pro
 pub const SHUTDOWN_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(90);
 
 /// Advertised only by a persistent backend with an editable idle timeout.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize, specta::Type)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteIdlePolicy {
     pub override_seconds: Option<u64>,

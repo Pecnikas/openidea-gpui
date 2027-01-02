@@ -66,7 +66,7 @@ fn a_recording_dumped_before_the_jvm_is_killed_opens_like_one_written_on_exit() 
     let deadline = Instant::now() + Duration::from_secs(60);
     let profile = loop {
         std::thread::sleep(Duration::from_millis(500));
-        // As the frontend sends it back: `C:/a/b`.
+        // As the window sends it back: `C:/a/b`.
         let dumped = dump_jfr_before_stop(std::slice::from_ref(&process), &sent);
         let profile = dumped.as_ref().ok().and_then(|_| collect(&spec).ok());
         if profile.as_ref().is_some_and(|p| p.frames.iter().any(|f| f.name == "Spin.spin")) || Instant::now() > deadline

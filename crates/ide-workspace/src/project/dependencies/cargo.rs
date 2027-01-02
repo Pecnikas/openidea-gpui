@@ -2,7 +2,6 @@ use super::{DependencyUpdate, ManifestDependency};
 use ide_core::{Pos, Range};
 use semver::{Op, Version, VersionReq};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use toml_edit::{Document, Item, TableLike};
 
 /// Cargo's sparse-index path, including the special cases for short names.
@@ -197,7 +196,7 @@ fn string_contents(text: &str, span: std::ops::Range<usize>) -> Option<(u32, u32
 }
 
 /// A feature a package offers its dependents.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CargoPackageFeature {
     pub name: String,

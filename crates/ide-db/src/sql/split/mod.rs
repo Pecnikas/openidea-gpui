@@ -25,14 +25,13 @@ use scan::{
     scan_word_end_until, skip_chars, skip_ws, starts_line, utf16_to, word_at,
 };
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use statement::{StmtTracker, Unit, block_keyword, body_of, plsql_unit, scripting_body};
 
 fn cancelled(cancel: Option<&CancellationToken>) -> IdeResult<()> {
     if cancel.is_some_and(CancellationToken::is_cancelled) { Err(IdeError::cancelled()) } else { Ok(()) }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SqlStatement {
     /// UTF-16 offsets of the statement text (whitespace trimmed, `;` excluded except
