@@ -5,7 +5,7 @@
 use crate::common;
 
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
-use ide_gpui::config::settings::pages::languages::servers::{Field, ServersView};
+use ide_gpui::config::settings::pages::languages::servers::{Field, NATIVE, ServersView};
 use ide_gpui::config::settings::{Draft, PageScope};
 use serde_json::{Value as Json, json};
 
@@ -612,4 +612,15 @@ fn reset_restores_a_field_that_was_invalid(cx: &mut TestAppContext) {
     rig.cx.run_until_parked();
     assert_eq!(text(&rig, &v, Field::Command), "x");
     apply(&mut rig, &d);
+}
+
+/// Settings cannot define a server with the name of one of these, so each needs a toggle.
+#[test]
+fn every_server_the_ide_does_without_can_be_turned_on() {
+    let languages = ide_language::LanguageRegistry::load(None).unwrap();
+    let servers = languages.all().into_iter().flat_map(|l| l.language_servers).filter(|s| s.native);
+    let wanted: std::collections::BTreeSet<String> = servers.map(|s| s.name).collect();
+    let offered: Vec<String> = NATIVE.iter().map(|(_, server)| (*server).to_owned()).collect();
+    assert_eq!(offered.iter().cloned().collect::<std::collections::BTreeSet<_>>(), wanted);
+    assert_eq!(offered.len(), wanted.len(), "one toggle for each");
 }
