@@ -787,6 +787,78 @@ fn a_real_server_in_a_wsl_distribution(cx: &mut TestAppContext) {
     walk(&mut rig, &folder, &folder, cut, true);
 }
 
+/// A real server that sees the project and its home at paths this machine does not have: what a window takes from its own
+/// disk instead of asking is missing here, where the other tests of this file share one disk with their server.
+#[cfg(target_os = "linux")]
+#[gpui_kit::test]
+#[ignore = "needs OPENIDEA_SERVER_BINARY and user namespaces"]
+fn a_project_at_a_path_that_only_the_other_machine_has(cx: &mut TestAppContext) {
+    assert!(std::env::var_os("OPENIDEA_SERVER_BINARY").is_some(), "OPENIDEA_SERVER_BINARY is not set");
+    if !ide_core::needs::works("user-namespaces", "unshare", &["-rm", "mount", "-t", "tmpfs", "none", "/mnt"]) {
+        return;
+    }
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp();
+    let (here, server_home) = (project(dir.path()), dir.path().join("server-home"));
+    std::fs::create_dir(&server_home).unwrap();
+    std::fs::create_dir(here.join("acme")).unwrap();
+    std::fs::write(here.join("main.py"), "import acme.gone\nimport requests\n").unwrap();
+    let (folder, home) = (Path::new("/mnt/there"), Path::new("/mnt/home"));
+    // Every command of the "distribution" gets a `/mnt` of its own; the folders behind it are the test's.
+    let special = format!(
+        r#"export HOME='{}' OPENIDEA_SERVER_IDLE_TIMEOUT_SECONDS=5
+exec unshare -rm sh -c 'mount -t tmpfs none /mnt && mkdir /mnt/there /mnt/home && mount --bind "$0" /mnt/there \
+  && mount --bind "$1" /mnt/home && shift && exec "$@"' '{}' '{}' "$@""#,
+        home.display(),
+        here.display(),
+        server_home.display(),
+    );
+    stand_in_for_wsl(dir.path(), &special);
+    let mut rig = open_in_wsl(cx, dir, folder);
+    let _server = Daemon(home.to_owned());
+    assert!(!folder.exists() && !home.exists(), "the paths exist on this machine, too");
+
+    let view = open(&mut rig, &folder.join("note.txt"));
+    type_at_start(&mut rig, &view, "one ");
+    save(&mut rig, &view, &here.join("note.txt"), "one text\n");
+
+    // The project's own package is not offered from PyPI, another one is.
+    let view = open_at(&mut rig, folder, "main.py", "import acme");
+    let unresolved = |module: &str| ide_core::Diagnostic {
+        range: ide_core::Range::default(),
+        severity: ide_core::Severity::Warning,
+        message: format!("Import \"{module}\" could not be resolved"),
+        source: Some("basedpyright".into()),
+        code: Some("reportMissingImports".into()),
+        unnecessary: false,
+        deprecated: false,
+        server: None,
+    };
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let problems = vec![unresolved("acme.gone"), unresolved("requests")];
+    intel.update(&mut rig.cx, |i, cx| i.publish(folder.join("main.py"), "test", problems, cx));
+    rig.cx.simulate_keystrokes("alt-enter");
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let offered = |cx: &VisualTestContext| -> Vec<String> {
+        state.read_with(cx, |s, _| {
+            let items = s.code_action_menu_state().items.iter().map(|i| i.action.title.clone());
+            items.filter(|title| title.starts_with("Install package")).collect()
+        })
+    };
+    rig.until_clocked("the offer", |cx| !offered(cx).is_empty());
+    assert_eq!(offered(&rig.cx), ["Install package requests"]);
+    rig.cx.simulate_keystrokes("escape");
+
+    // A generated request goes to the scratch files over there.
+    let ws = rig.ws.clone();
+    rig.cx.update(|window, cx| ws.update(cx, |w, cx| w.generate_url_request("http://host.test/a", window, cx)));
+    rig.until("the request", |cx| {
+        let view = ws.read_with(cx, |w, cx| w.active_editor(cx));
+        view.is_some_and(|v| v.read_with(cx, |v, cx| v.path.starts_with(home) && v.text(cx).contains("host.test/a")))
+    });
+    assert!(!home.exists(), "nothing was written here");
+}
+
 /// The same against the system's sshd and a built `openidea-server`, which it installs on the host.
 #[gpui_kit::test]
 #[ignore = "needs /usr/sbin/sshd and OPENIDEA_SERVER_BINARY"]

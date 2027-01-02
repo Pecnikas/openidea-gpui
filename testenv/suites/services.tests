@@ -26,6 +26,7 @@ ide-db pg_console_transactions console_transactions_have_independent_commit_stop
 ide-db ssh_tunnel mongodb_connects_through_the_tunnel
 ide-docker podman services_uses_podman_only_for_the_default_connection PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin no-groups
 ide-formats compose compose_agrees_on_what_it_refuses
+ide-gpui tools remote::a_project_at_a_path_that_only_the_other_machine_has
 ide-gpui tools remote::a_project_on_a_real_ssh_host
 ide-gpui tools remote::a_project_reopened_in_its_container
 ide-gpui tools remote::a_real_server_in_a_wsl_distribution
