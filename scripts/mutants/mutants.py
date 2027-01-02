@@ -67,6 +67,8 @@ def config(plan, crate, only=None, matrix=False, args="args", first=None):
     """The settings of cargo-mutants for a crate, as TOML: JSON strings and lists are TOML too."""
     # The first failure decides, so the tests beside it need not end.
     tests = ["--no-fail-fast"] if matrix else ["--max-fail=1:immediate"]
+    # The report reads the tests that passed, which .config/nextest.toml leaves out.
+    tests.append("--status-level=pass")
     if args == "args" and (first or "filter" in crate):
         tests += ["-E", first or crate["filter"]]
     settings = {
