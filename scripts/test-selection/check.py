@@ -128,11 +128,24 @@ def vendored(workspace, tracked, read):
     return found
 
 
+def unlisted(rules, workflow):
+    """The targets that the plan ignores for a job and that the job `lists` of ci.yml does not run in its place."""
+    job = re.search(r"^  lists:\n(.*?)(?=^  [\w-]+:\n|\Z)", workflow, re.M | re.S)
+    run = set()
+    for package, targets in re.findall(r"\bcargo test\b.*? -p (\S+)((?: --test \S+)+)", job[1] if job else ""):
+        run |= {f"{package}:{target}" for target in re.findall(r"--test (\S+)", targets)}
+    return sorted({name for job in rules["jobs"].values() for name in job.get("ignore", [])} - run)
+
+
 def main():
     workspace, rules = planner.Workspace.read(), planner.load_rules()
     tracked = [f for f in planner.git("ls-files", "-z").split("\0") if (planner.ROOT / f).is_file()]
     read = functools.cache(lambda path: (planner.ROOT / path).read_text("utf-8", "replace"))
     wrong = problems(workspace, rules, tracked, read)
+    wrong += [
+        f"inputs.toml ignores {name}, and the job `lists` of ci.yml does not run it"
+        for name in unlisted(rules, read(".github/workflows/ci.yml"))
+    ]
     for folder, users in vendored(workspace, tracked, read).items():
         plan = planner.make_plan([f"{folder}/src/lib.rs"], workspace, rules)
         wrong += [f"{folder} is part of {user}, which its change does not select" for user in users if not plan.has(user)]
