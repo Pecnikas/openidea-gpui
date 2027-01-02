@@ -71,7 +71,28 @@ struct Migrations {
 /// The migrations of each module.
 type Index = BTreeMap<PathBuf, Migrations>;
 
-type Cache = Mutex<HashMap<PathBuf, Arc<Index>>>;
+/// What decides which files are read and which module each belongs to, besides the files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Layout {
+    /// The folders of the project, each with what is excluded in it.
+    roots: Vec<(PathBuf, Vec<String>)>,
+    /// The folders of the projects the build reported.
+    modules: Vec<PathBuf>,
+}
+
+impl Layout {
+    fn of(project: &Project, modules: Vec<PathBuf>) -> Self {
+        let roots = std::iter::once(project.root.clone()).chain(project.content_roots());
+        Self { roots: roots.map(|r| (r.clone(), project.search_excludes_in(&r))).collect(), modules }
+    }
+
+    fn read(&self, unsaved: &HashMap<PathBuf, String>) -> Index {
+        read_index(&self.roots, &self.modules, unsaved)
+    }
+}
+
+/// By the folder of the project: its migrations, and the layout they were read with.
+type Cache = Mutex<HashMap<PathBuf, (Layout, Arc<Index>)>>;
 static CACHE: LazyLock<Cache> = LazyLock::new(Default::default);
 /// Bumped on every invalidation, so a scan that raced with a file change is not stored.
 static EPOCH: AtomicUsize = AtomicUsize::new(0);
@@ -496,26 +517,25 @@ fn resolve(reference: &JooqReference, sources: &[PathBuf]) -> (Vec<Query>, Vec<P
     }
 }
 
-fn read_project(project: &Project, modules: &[PathBuf], unsaved: &HashMap<PathBuf, String>) -> Index {
-    let roots = std::iter::once(project.root.clone()).chain(project.content_roots());
-    let roots: Vec<_> = roots.map(|r| (r.clone(), project.search_excludes_in(&r))).collect();
-    read_index(&roots, modules, unsaved)
-}
-
 /// The migrations as they are saved.
 async fn index(host: &Host, project: Arc<Project>, modules: Vec<PathBuf>) -> IdeResult<Arc<Index>> {
-    let root = project.root.clone();
-    if let Some(found) = CACHE.lock().ok().and_then(|c| c.get(&root).cloned()) {
-        return Ok(found);
-    }
-    let epoch = EPOCH.load(atomic::Ordering::SeqCst);
-    let found = host.blocking(move || Ok(Arc::new(read_project(&project, &modules, &HashMap::new())))).await?;
-    if let Ok(mut cache) = CACHE.lock()
-        && EPOCH.load(atomic::Ordering::SeqCst) == epoch
-    {
-        cache.insert(root, found.clone());
-    }
-    Ok(found)
+    host.blocking(move || {
+        let epoch = EPOCH.load(atomic::Ordering::SeqCst);
+        let layout = Layout::of(&project, modules);
+        // A sync of the build moves migrations to other modules without a change of a file.
+        let known = CACHE.lock().ok().and_then(|c| c.get(&project.root).filter(|(of, _)| *of == layout).cloned());
+        if let Some((_, found)) = known {
+            return Ok(found);
+        }
+        let found = Arc::new(layout.read(&HashMap::new()));
+        if let Ok(mut cache) = CACHE.lock()
+            && EPOCH.load(atomic::Ordering::SeqCst) == epoch
+        {
+            cache.insert(project.root.clone(), (layout, found.clone()));
+        }
+        Ok(found)
+    })
+    .await
 }
 
 /// The projects the Gradle builds reported when they were read last.
@@ -593,7 +613,7 @@ pub async fn jooq_migrations(
         index(host, found.project, found.modules).await?
     } else {
         // Not kept: the next key typed changes it.
-        host.blocking(move || Ok(Arc::new(read_project(&found.project, &found.modules, &unsaved)))).await?
+        host.blocking(move || Ok(Arc::new(Layout::of(&found.project, found.modules).read(&unsaved)))).await?
     };
     host.blocking(move || Ok(find(&index, &found.near, &found.queries))).await
 }
@@ -606,13 +626,16 @@ pub async fn jooq_names(host: &Host, window: &str, path: IpcPath, text: String, 
     Ok(queries.filter_map(|q| Some(JooqDbName { schema: q.schema, table: q.table?, column: q.column })).collect())
 }
 
-/// Where the generated classes of the file `path`, a migration or one of the classes, are behind the migrations of
-/// their module. Nothing when either is not known completely.
+/// Where the generated classes are behind the migrations of their module, for each of the files `paths`, migrations or
+/// such classes. Nothing when either is not known completely. However many files a module has here, it is compared once.
 #[command(trust = trusted)]
-pub async fn jooq_stale(host: &Host, window: &str, path: IpcPath) -> IdeResult<Vec<JooqDifference>> {
-    let name = path.0.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    if order_of(name).is_none() && !stale::is_class(&path.0) {
-        return Ok(Vec::new());
+pub async fn jooq_stale(host: &Host, window: &str, paths: Vec<IpcPath>) -> IdeResult<Vec<Vec<JooqDifference>>> {
+    let concerned = |path: &IpcPath| {
+        let name = path.0.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        order_of(name).is_some() || stale::is_class(&path.0)
+    };
+    if !paths.iter().any(concerned) {
+        return Ok(vec![Vec::new(); paths.len()]);
     }
     let project = host.project(window)?;
     let reported = reported(host, &project).await?;
@@ -620,18 +643,33 @@ pub async fn jooq_stale(host: &Host, window: &str, path: IpcPath) -> IdeResult<V
     let index = index(host, project.clone(), modules.clone()).await?;
     host.blocking(move || {
         let roots: Vec<PathBuf> = std::iter::once(project.root.clone()).chain(project.content_roots()).collect();
-        let Some(root) = roots.iter().filter(|r| path.0.starts_with(r)).max_by_key(|r| r.components().count()) else {
-            return Ok(Vec::new());
+        let module = |path: &IpcPath| {
+            let root = roots.iter().filter(|r| path.0.starts_with(r)).max_by_key(|r| r.components().count())?;
+            concerned(path).then(|| (module_of(&path.0, root, &modules), root.clone()))
         };
-        let module = module_of(&path.0, root, &modules);
-        let Some(migrations) = index.get(&module) else { return Ok(Vec::new()) };
-        let sets = reported.iter().filter(|p| Path::new(&p.dir) == module).flat_map(|p| &p.source_sets);
-        let sources = sets.filter(|s| !s.test).flat_map(|s| s.src.iter().map(PathBuf::from)).collect();
-        let mut found = stale::check(migrations, &module, root, sources);
-        found.retain(|d| d.migration.path == path || d.class.as_ref() == Some(&path));
-        Ok(found)
+        Ok(by_module(&paths, module, |module, root| {
+            let Some(migrations) = index.get(module) else { return Vec::new() };
+            let sets = reported.iter().filter(|p| Path::new(&p.dir) == module).flat_map(|p| &p.source_sets);
+            let sources = sets.filter(|s| !s.test).flat_map(|s| s.src.iter().map(PathBuf::from)).collect();
+            stale::check(migrations, module, root, sources)
+        }))
     })
     .await
+}
+
+/// The differences that concern each of `paths`, from one comparison of every module they are in.
+fn by_module(
+    paths: &[IpcPath],
+    module: impl Fn(&IpcPath) -> Option<(PathBuf, PathBuf)>,
+    check: impl Fn(&Path, &Path) -> Vec<JooqDifference>,
+) -> Vec<Vec<JooqDifference>> {
+    let mut compared: HashMap<(PathBuf, PathBuf), Vec<JooqDifference>> = HashMap::new();
+    let found = paths.iter().map(|path| {
+        let Some(of) = module(path) else { return Vec::new() };
+        let all = compared.entry(of).or_insert_with_key(|(module, root)| check(module, root));
+        all.iter().filter(|d| d.migration.path == *path || d.class.as_ref() == Some(path)).cloned().collect()
+    });
+    found.collect()
 }
 
 ide_command::domain!(jooq: jooq_migrations, jooq_names, jooq_stale);
