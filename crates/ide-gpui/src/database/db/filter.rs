@@ -172,7 +172,7 @@ impl TableView {
                             .debug_selector(move || id.into())
                             .flex_1()
                             .min_w_0()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .child(Input::new(self.filter.input(field)).small().aria_label(label)),
                     )
             };

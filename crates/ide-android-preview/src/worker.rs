@@ -17,7 +17,6 @@ use ide_core::process::{kill_tree_of, own_group, prepare};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::VecDeque;
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
@@ -50,7 +49,7 @@ const STDERR_TAIL_LINES: usize = 30;
 const SHUTDOWN_GRACE: Duration = Duration::from_millis(400);
 
 /// Render parameters forwarded to `Main.java`'s `render_xml` NDJSON request.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenderConfig {
     pub width_px: u32,
@@ -77,7 +76,7 @@ impl Default for RenderConfig {
 }
 
 /// Structured render diagnostic reported by the JVM worker (e.g. `MISSING_CLASS`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewDiagnostic {
     pub level: String,

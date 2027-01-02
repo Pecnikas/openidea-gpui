@@ -1,8 +1,8 @@
-//! Places in terminal output that a pattern alone doesn't tell: rows of results grouped under their file (upstream
-//! `features/terminal/groupedLinks.ts`) and names without an extension (`Makefile:12`) or scripts in a shell's error
-//! (`run.sh: line 12:`), which are links only when the file exists. Columns are char indexes of the line.
+//! Places in terminal output that a pattern alone doesn't tell: rows of results grouped under their file, and names
+//! without an extension (`Makefile:12`) or scripts in a shell's error (`run.sh: line 12:`), which are links only when
+//! the file exists. Columns are char indexes of the line.
 
-use crate::exec::links::{FileTarget, Link};
+use crate::exec::links::{FileTarget, Link, MAX_LINE};
 use regex::Regex;
 use std::sync::LazyLock;
 
@@ -158,7 +158,7 @@ pub fn located(text: &str, links: &[Link]) -> Vec<Link> {
     regex!(SHELL_LINE, r"^(: (?:line )?(\d+)):(?:\s|$)");
     regex!(QUOTED, r#"'([^'"`\r\n]{1,256})'|"([^'"`\r\n]{1,256})"|`([^'"`\r\n]{1,256})`"#);
     regex!(WORD, r"\S+");
-    if text.len() > 4000 || !text.contains(':') {
+    if text.len() > MAX_LINE || !text.contains(':') {
         return Vec::new();
     }
     let mut out: Vec<Link> = Vec::new();

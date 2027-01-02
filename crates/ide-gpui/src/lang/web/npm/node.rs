@@ -1,6 +1,7 @@
-//! The Node interpreter field of the npm and Node.js run forms (web `nodeInterpreter` of `features/run/types.ts`):
+//! The Node interpreter field of the npm and Node.js run forms:
 //! Project default, one of the detected installs, or a path typed in the field.
 
+use crate::project::homepath::home_relative;
 use ide_host::ops;
 use ide_sdk::{Sdk, SdkKind};
 use std::path::Path;
@@ -24,13 +25,6 @@ pub fn interpreter_choices(sdks: Vec<Sdk>) -> Vec<(String, String)> {
         }
     }
     out
-}
-
-fn home_relative(path: &Path) -> String {
-    match dirs::home_dir().and_then(|h| path.strip_prefix(h).ok().map(Path::to_path_buf)) {
-        Some(rest) => format!("~/{}", rest.display()),
-        None => path.display().to_string(),
-    }
 }
 
 /// The Node installs found on this machine (`PATH`, nvm, Volta, fnm, mise, asdf), newest first.

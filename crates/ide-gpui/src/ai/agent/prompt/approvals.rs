@@ -1,6 +1,6 @@
-//! Approvals (`SessionComposer.tsx` `PendingPermission`, `AgentPolicyPage.tsx`): the request the agent waits for is
-//! pinned above the composer and answered with the mouse or keys (1–9 pick an option, Enter the first allow, Escape
-//! the first reject); Command Rules lists the shell commands that run without asking and those always rejected.
+//! Approvals: the request the agent waits for is pinned above the composer and answered with the mouse or keys (1–9
+//! pick an option, Enter the first allow, Escape the first reject); Command Rules lists the shell commands that run
+//! without asking and those always rejected.
 
 use crate::ai::agent::AgentPanel;
 use crate::ui::theme::{self, metrics};
@@ -193,7 +193,7 @@ impl AgentPanel {
                 .children(pending.command.map(|c| {
                     div()
                         .debug_selector(|| "agent-pending-command".into())
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .text_size(metrics::fs_small())
                         .child(c)
                 }))
@@ -393,7 +393,7 @@ impl AgentPanel {
                                     .flex_1()
                                     .min_w_0()
                                     .truncate()
-                                    .font_family(theme::CODE_FONT)
+                                    .font_family(theme::code_family())
                                     .child(pattern.clone()),
                             )
                             .child(

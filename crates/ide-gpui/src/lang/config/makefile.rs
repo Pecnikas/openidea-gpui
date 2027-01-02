@@ -1,8 +1,6 @@
 //! The run icons of a Makefile: the rules of `Makefile`, `makefile`, `GNUmakefile` and `*.mk` files, and the
 //! configuration that builds one of their goals. Go to Declaration and completion of targets and variables are in
-//! `names`.
-
-pub mod names;
+//! `ide_buildfiles::makefile_names`.
 
 use crate::exec::targets::{Kind, Target};
 use ide_run::RunConfig;
@@ -24,10 +22,11 @@ fn is_default(name: &str) -> bool {
 fn recipe_prefix(line: &str, current: char) -> char {
     static SET: LazyLock<regex::Regex> = LazyLock::new(|| {
         regex::Regex::new(r"^\s*(?:(?:override|export|private)\s+)*\.RECIPEPREFIX\s*((?::{1,3}|[+?!])?=)\s*(.*)$")
-            .unwrap()
+            .expect("a valid pattern")
     });
-    static EMPTY: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"\$(?:\((?:empty|EMPTY)?\)|\{(?:empty|EMPTY)?\})").unwrap());
+    static EMPTY: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"\$(?:\((?:empty|EMPTY)?\)|\{(?:empty|EMPTY)?\})").expect("a valid pattern")
+    });
     let Some(set) = SET.captures(line) else { return current };
     let (operator, text) = (&set[1], &set[2]);
     // `?=` changes nothing, the variable is always defined.
@@ -49,11 +48,13 @@ fn recipe_prefix(line: &str, current: char) -> char {
 
 /// The rules of `text`: (row, goals). Assignments, recipes, `define` bodies, special and pattern targets have none.
 pub fn rules(text: &str) -> Vec<(u32, String)> {
-    static DEFINE: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^(?:(?:override|export|private)\s+)*define(?:\s|$)").unwrap());
+    static DEFINE: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^(?:(?:override|export|private)\s+)*define(?:\s|$)").expect("a valid pattern")
+    });
     // A target-specific assignment sets a variable without declaring a recipe.
     static ASSIGNMENT: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^::?\s*(?:(?:override|export|private)\s+)*[\w.-]+\s*(?:[:+?!]|::|:::)?=").unwrap()
+        regex::Regex::new(r"^::?\s*(?:(?:override|export|private)\s+)*[\w.-]+\s*(?:[:+?!]|::|:::)?=")
+            .expect("a valid pattern")
     });
     const DIRECTIVES: [&str; 8] = ["export", "override", "include", "-include", "sinclude", "vpath", "ifeq", "ifneq"];
     let mut out = Vec::new();

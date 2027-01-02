@@ -1,8 +1,9 @@
-//! Convert to reference link and Convert to inline link on the Markdown link at the caret (`referenceLink.ts` of the
-//! web): `[text](address "title")` and `[text][label]` with a definition `[label]: address "title"`. Every link with
+//! Convert to reference link and Convert to inline link on the Markdown link at the caret:
+//! `[text](address "title")` and `[text][label]` with a definition `[label]: address "title"`. Every link with
 //! the same address and title, or with the same label, is converted with it.
 
 use ide_language::Intention;
+use ide_text::line_start;
 use markdown::mdast::{Node, ReferenceKind};
 use regex::Regex;
 use std::collections::{HashMap, HashSet};
@@ -65,13 +66,13 @@ pub fn label_end(text: &str, open: usize) -> Option<usize> {
 
 /// Labels are compared without case; one that goes on in the next line of a block quote has a `>` in it.
 fn normalized(label: &str) -> String {
-    static WRAP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n[\s>]*").unwrap());
+    static WRAP: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\n[\s>]*").expect("a valid pattern"));
     WRAP.replace_all(label, " ").split_whitespace().collect::<Vec<_>>().join(" ").to_lowercase().to_uppercase()
 }
 
 /// The address and the title as `written` in the parentheses of a link or after the colon of a definition.
 fn target(written: &str) -> Target {
-    static LEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:\n[\s>]*)?").unwrap());
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*(?:\n[\s>]*)?").expect("a valid pattern"));
     let written = written[LEAD.find(written).map_or(0, |m| m.end())..].trim_end();
     let end = if written.starts_with('<') {
         let mut escaped = false;
@@ -229,11 +230,12 @@ impl<'t> Source<'t> {
     /// Every label in brackets that do not start at one of `known` or an inline link, also where the parser sees no
     /// link.
     fn labels(&self, known: &[usize]) -> HashSet<String> {
-        static LABEL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)\[((?:[^\[\]\\]|\\.)+)\]").unwrap());
+        static LABEL: LazyLock<Regex> =
+            LazyLock::new(|| Regex::new(r"(?s)\[((?:[^\[\]\\]|\\.)+)\]").expect("a valid pattern"));
         let inline = |l: &&Link| l.label.is_none() && !l.image && !self.after_bracket(l);
         let mut skipped: HashSet<usize> = self.links.iter().filter(inline).map(|l| l.text.start).collect();
         skipped.extend(known);
-        let found = LABEL.captures_iter(self.text).filter(|c| !skipped.contains(&c.get(0).unwrap().start()));
+        let found = LABEL.captures_iter(self.text).filter(|c| !skipped.contains(&c.get_match().start()));
         found.map(|c| normalized(&c[1])).collect()
     }
 
@@ -241,7 +243,7 @@ impl<'t> Source<'t> {
     /// to the new definition.
     fn new_label(&self, link: &Link) -> String {
         static HOST: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^(?:[^/?#]*:)?//(?:[^/?#]*@)?([^/?#:]*)").unwrap());
+            LazyLock::new(|| Regex::new(r"^(?:[^/?#]*:)?//(?:[^/?#]*@)?([^/?#:]*)").expect("a valid pattern"));
         let text = &self.text[link.text.start + 1..link.text.end - 1];
         let host = HOST.captures(link.target.bare()).map_or(String::new(), |c| c[1].to_owned());
         // Some previews read `[\[1\]][1]` as a formula and a link.
@@ -263,7 +265,7 @@ impl<'t> Source<'t> {
         match self.blocks().last() {
             Some(Node::Definition(_)) => return (end, format!("\n{written}")),
             Some(last @ (Node::Code(_) | Node::Html(_))) => {
-                let from = text[..span(last).start].rfind('\n').map_or(0, |i| i + 1);
+                let from = line_start(text, span(last).start);
                 let probe = crate::lang::markup::mdexport::parse(&format!("{}\n\n{written}", &text[from..]));
                 if !matches!(probe.children().and_then(|c| c.last()), Some(Node::Definition(_))) {
                     let above = text[..from].strip_suffix('\n').map(|t| &t[t.rfind('\n').map_or(0, |i| i + 1)..]);
@@ -358,7 +360,7 @@ impl Link {
 }
 
 fn slug(text: &str) -> String {
-    static OTHER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}]+").unwrap());
+    static OTHER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{M}\p{N}]+").expect("a valid pattern"));
     let words = OTHER.replace_all(&text.to_lowercase(), "-").into_owned();
     let cut: String = words.trim_start_matches('-').chars().take(MAX_LABEL).collect();
     cut.trim_end_matches('-').to_owned()

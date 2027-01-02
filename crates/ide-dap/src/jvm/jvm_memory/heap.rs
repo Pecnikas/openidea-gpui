@@ -9,7 +9,6 @@ use crate::session::Session;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_jvm_attach::{AttachError, HeapDumpReply};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -18,7 +17,7 @@ const DUMP_FILE: &str = "dump.hprof";
 /// For a refusal whose reply holds no reason: empty, or only the line announcing the dump.
 const NO_REASON: &str = "the JVM wrote no heap dump and gave no reason";
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum JvmHeapUnavailable {
     /// The reason a class table could not be read applies to the dump too.

@@ -4,10 +4,9 @@
 //! sbt itself is not started.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SbtBuild {
     /// Folder of `build.sbt`, relative to the project root (`""` for the root itself).
@@ -26,7 +25,7 @@ pub struct SbtBuild {
     pub stale: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SbtProject {
     /// The project id tasks are scoped with (`core/compile`).
@@ -393,7 +392,7 @@ pub fn parse_reported_projects(output: &str) -> Vec<ReportedSbtProject> {
 }
 
 /// A module of a project's compile or test classpath, as sbt resolved it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SbtDependency {
     /// The Maven group / Ivy organisation.

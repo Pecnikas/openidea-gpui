@@ -2,10 +2,9 @@
 //! source ran, newest first. One JSON file in the app's data directory for all
 //! projects, keyed by project root, then data source id — never committed.
 
-use ide_core::{IdeError, IdeResult};
+use ide_core::{IdeError, IdeResult, user_file};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, mpsc};
@@ -13,7 +12,7 @@ use std::sync::{Arc, mpsc};
 /// Statements kept per data source.
 pub const MAX_ENTRIES: usize = 500;
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbHistoryEntry")]
 pub struct HistoryEntry {
@@ -77,13 +76,12 @@ impl HistoryStore {
     }
 
     fn read(&self) -> Contents {
-        match std::fs::read(&self.path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                tracing::warn!("query history: {}: {e}", self.path.display());
-                Contents::new()
-            }),
-            Err(_) => Contents::new(),
-        }
+        user_file::read_json(&self.path)
+            .unwrap_or_else(|e| {
+                tracing::warn!("query history: {}", e.message);
+                None
+            })
+            .unwrap_or_default()
     }
 
     fn write(&self, all: &Contents) -> IdeResult<()> {
@@ -93,6 +91,7 @@ impl HistoryStore {
         }
         let tmp = self.path.with_extension("json.tmp");
         let bytes = serde_json::to_vec(all).map_err(|e| IdeError::internal(e.to_string()))?;
+        user_file::keep_damaged::<Contents>(&self.path)?;
         std::fs::write(&tmp, bytes).map_err(err)?;
         std::fs::rename(&tmp, &self.path).map_err(err)
     }
@@ -153,5 +152,17 @@ mod tests {
         let list = h.list("s");
         assert_eq!(list.len(), MAX_ENTRIES);
         assert_eq!(list[0].text, format!("select {}", MAX_ENTRIES + 4));
+    }
+
+    #[test]
+    fn a_damaged_history_is_kept_beside_the_new_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("h.json");
+        std::fs::write(&file, "{\"/p\": {\"a\": [{\"text\": \"select").unwrap();
+        let history = HistoryStore::new(file.clone(), Path::new("/p"));
+        history.add("a", "select 1", 1.0).unwrap();
+        assert_eq!(history.list("a").len(), 1);
+        let kept = std::fs::read_to_string(dir.path().join("h.json.damaged")).unwrap();
+        assert!(kept.ends_with("select"));
     }
 }

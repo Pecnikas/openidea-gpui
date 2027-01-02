@@ -10,7 +10,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// This repository's releases: a server is never installed from another project's builds.
-const RELEASES: &str = "https://github.com/Pecnikas/openidea-gpui/releases/download";
+const RELEASES: &str = concat!("https://github.com/", ide_core::repository_name!(), "/releases/download");
 
 /// Where [`fetch`] downloads a server from.
 #[derive(Clone, Debug)]
@@ -241,6 +241,7 @@ mod tests {
     }
 
     /// A release folder with `archive` as the server of Linux on x86_64, its signature file and a checksum that is right.
+    #[cfg(unix)]
     fn release(root: &Path, name: &str, archive: &[u8], signature: &str) -> String {
         let folder = root.join(name).join("v1.2.3");
         std::fs::create_dir_all(&folder).unwrap();
@@ -252,6 +253,7 @@ mod tests {
         format!("file://{}", root.join(name).display())
     }
 
+    #[cfg(unix)]
     fn file_http() -> IdeResult<Http> {
         Ok(Http::new(&ide_core::tool_path::search_path())?.allow_insecure())
     }

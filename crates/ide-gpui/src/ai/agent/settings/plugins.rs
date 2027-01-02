@@ -1,8 +1,8 @@
-//! Agent plugins (`AgentPluginsPage.tsx`, `pluginsModel.ts`): the Plugins page of Agent Settings lists the plugins
-//! each agent harness installed, grouped by harness and scope, turns them on or off in the harness's own
-//! configuration, and asks before enabling one whose MCP processes or hooks run commands. Marketplaces… registers
-//! marketplace sources (a GitHub repository or a local folder); Install Plugin… browses one, previews a plugin with its
-//! capabilities and the static scan's warnings, and installs it for one harness with the user's consent.
+//! Agent plugins: the Plugins page of Agent Settings lists the plugins each agent harness installed, grouped by harness
+//! and scope, turns them on or off in the harness's own configuration, and asks before enabling one whose MCP processes
+//! or hooks run commands. Marketplaces… registers marketplace sources (a GitHub repository or a local folder); Install
+//! Plugin… browses one, previews a plugin with its capabilities and the static scan's warnings, and installs it for one
+//! harness with the user's consent.
 
 use super::mcp::SettingsTab;
 use super::memory::entry_key;

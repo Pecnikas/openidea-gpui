@@ -1,21 +1,12 @@
-//! Memory footprint of everything OpenIDEA runs: the backend, its WebView helper
-//! processes, language servers and the processes started by Run / Debug /
-//! terminals.
+//! Memory footprint of everything OpenIDEA runs: the backend, language
+//! servers and the processes started by Run / Debug / terminals.
 //!
 //! Per process the number is what the OS reports as the process's memory:
 //! macOS `phys_footprint` (Activity Monitor's "Memory", `footprint -p`),
 //! Linux PSS (`/proc/<pid>/smaps_rollup`, else RSS), Windows private bytes.
 //! Process trees come from one [`ProcessTable`] snapshot per measurement.
-//!
-//! WebKit helpers on macOS are XPC services launched by launchd, not our
-//! children. Their pids come from each `WKWebView` ([`webkit_process_ids`]):
-//! exact per window, and also right for `tauri dev`, where the binary runs
-//! under a terminal and responsibility-based matching cannot tell our helpers
-//! from those of other apps started by that terminal. Responsibility
-//! ([`responsible_webkit_helpers`]) is the fallback for a bundled app.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -88,10 +79,10 @@ impl ProcessTable {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MemoryCategory {
-    /// The backend and its WebView processes.
+    /// The backend itself.
     App,
     LanguageServer,
     /// Debug adapters, Run processes, terminal shells and other children.
@@ -110,7 +101,7 @@ pub struct MemoryRoot {
 }
 
 /// Memory of one row of the breakdown.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProcessMemory {
     pub category: MemoryCategory,
@@ -127,21 +118,9 @@ pub struct ProcessMemory {
     pub cpu_percent: Option<f32>,
 }
 
-/// Recognises WebView helpers that are our children (WebKitGTK, WebView2).
-fn webview_helper_label(name: &str) -> Option<&'static str> {
-    let name = name.trim_end_matches(".exe");
-    match name {
-        "WebKitWebProcess" => Some("Web content"),
-        "WebKitNetworkProcess" => Some("Networking"),
-        "WebKitGPUProcess" => Some("GPU"),
-        "msedgewebview2" => Some("WebView2"),
-        _ => None,
-    }
-}
-
 /// Splits the processes of `self_pid` into rows. Each process is counted once:
-/// the backend first, then `roots` in order (WebKit helpers, language servers,
-/// runs, terminals), then whatever else descends from the backend, grouped by
+/// the backend first, then `roots` in order (language servers, runs,
+/// terminals), then whatever else descends from the backend, grouped by
 /// the backend's direct child and labelled with its process name.
 pub fn attribute(
     table: &ProcessTable,
@@ -187,10 +166,7 @@ pub fn attribute(
             continue;
         }
         let name = table.get(child).map(|e| e.name.clone()).unwrap_or_default();
-        match webview_helper_label(&name) {
-            Some(label) => push(MemoryCategory::App, label.into(), None, pids),
-            None => push(MemoryCategory::Process, name, None, pids),
-        }
+        push(MemoryCategory::Process, name, None, pids);
     }
     out
 }
@@ -285,57 +261,11 @@ pub fn fast_resident_bytes(pid: u32) -> Option<u64> {
     imp::fast_resident_bytes(pid)
 }
 
-/// Processes serving one `WKWebView` (0 = none / unknown).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct WebKitPids {
-    pub web_content: u32,
-    pub gpu: u32,
-    pub networking: u32,
-}
-
-/// Asks a `WKWebView` for its WebContent, GPU and Networking process ids
-/// (`_webProcessIdentifier` & co., WebKit SPI that Safari's tooling uses).
-/// Selectors the running WebKit lacks yield 0.
-///
-/// # Safety
-/// `webview` must be a live `WKWebView*`, and this must run on the main thread.
-#[cfg(target_os = "macos")]
-pub unsafe fn webkit_process_ids(webview: *mut std::ffi::c_void) -> WebKitPids {
-    // SAFETY: forwarded from the caller.
-    unsafe { imp::webkit_process_ids(webview) }
-}
-
-/// Fallback when the WebView cannot be asked: WebKit helpers whose
-/// "responsible process" is us. Only meaningful when we are our own
-/// responsible process (a bundled app), not under a terminal in `tauri dev`.
-/// Returns `(pid, label)` pairs.
-pub fn responsible_webkit_helpers(table: &ProcessTable, self_pid: u32) -> Vec<(u32, &'static str)> {
-    let Some(responsible) = imp::responsible_pid(self_pid) else { return Vec::new() };
-    if responsible != self_pid {
-        return Vec::new();
-    }
-    let mut out: Vec<(u32, &'static str)> = table
-        .entries
-        .values()
-        .filter_map(|e| {
-            let label = match e.name.as_str() {
-                n if n.starts_with("com.apple.WebKit.WebContent") => "Web content",
-                n if n.starts_with("com.apple.WebKit.GPU") => "GPU",
-                n if n.starts_with("com.apple.WebKit.Networking") => "Networking",
-                _ => return None,
-            };
-            (imp::responsible_pid(e.pid) == Some(self_pid)).then_some((e.pid, label))
-        })
-        .collect();
-    out.sort_unstable();
-    out
-}
-
 #[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 mod imp {
-    use super::{ProcEntry, WebKitPids};
-    use std::ffi::{c_char, c_void};
+    use super::ProcEntry;
+    use std::ffi::c_void;
 
     const PROC_PIDTBSDINFO: i32 = 3;
     const RUSAGE_INFO_V4: i32 = 4;
@@ -360,7 +290,6 @@ mod imp {
         fn proc_listallpids(buffer: *mut c_void, size: i32) -> i32;
         fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, buffer: *mut c_void, size: i32) -> i32;
         fn proc_pid_rusage(pid: i32, flavor: i32, buffer: *mut c_void) -> i32;
-        fn dlsym(handle: *mut c_void, symbol: *const c_char) -> *mut c_void;
         fn mach_timebase_info(info: *mut MachTimebaseInfo) -> i32;
         fn kill(pid: i32, signal: i32) -> i32;
     }
@@ -371,15 +300,6 @@ mod imp {
         numer: u32,
         denom: u32,
     }
-
-    #[link(name = "objc")]
-    unsafe extern "C" {
-        fn objc_msgSend();
-        fn sel_registerName(name: *const c_char) -> *const c_void;
-    }
-
-    /// `RTLD_DEFAULT` on Darwin.
-    const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
 
     fn c_name(bytes: &[u8]) -> String {
         let end = bytes.iter().position(|&b| b == 0).unwrap_or(bytes.len());
@@ -449,52 +369,6 @@ mod imp {
         // SAFETY: plain syscall.
         unsafe { kill(pid as i32, if force { 9 } else { 15 }) };
     }
-
-    /// `responsibility_get_pid_responsible_for_pid` (libsystem SPI used by
-    /// Activity Monitor), looked up at run time so a missing symbol only
-    /// disables the fallback.
-    pub fn responsible_pid(pid: u32) -> Option<u32> {
-        type F = unsafe extern "C" fn(i32) -> i32;
-        static FN: std::sync::OnceLock<Option<F>> = std::sync::OnceLock::new();
-        let f = FN.get_or_init(|| {
-            // SAFETY: dlsym with RTLD_DEFAULT and a NUL-terminated name.
-            let p = unsafe { dlsym(RTLD_DEFAULT, c"responsibility_get_pid_responsible_for_pid".as_ptr()) };
-            // SAFETY: the symbol has this C signature (pid_t -> pid_t).
-            (!p.is_null()).then(|| unsafe { std::mem::transmute::<*mut c_void, F>(p) })
-        });
-        // SAFETY: plain C call taking and returning a pid.
-        let r = unsafe { (*f)?(pid as i32) };
-        (r > 0).then_some(r as u32)
-    }
-
-    pub unsafe fn webkit_process_ids(webview: *mut c_void) -> WebKitPids {
-        if webview.is_null() {
-            return WebKitPids::default();
-        }
-        type Responds = unsafe extern "C" fn(*mut c_void, *const c_void, *const c_void) -> bool;
-        type GetPid = unsafe extern "C" fn(*mut c_void, *const c_void) -> i32;
-        // SAFETY: objc_msgSend must be called through a cast to the method's signature.
-        let responds: Responds = unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
-        // SAFETY: as above.
-        let get_pid: GetPid = unsafe { std::mem::transmute(objc_msgSend as unsafe extern "C" fn()) };
-        let query = |name: &std::ffi::CStr| -> u32 {
-            // SAFETY: NUL-terminated selector names; `webview` is a live object
-            // (caller contract) and the selector is only sent when implemented.
-            unsafe {
-                let responds_sel = sel_registerName(c"respondsToSelector:".as_ptr());
-                let sel = sel_registerName(name.as_ptr());
-                if !responds(webview, responds_sel, sel) {
-                    return 0;
-                }
-                get_pid(webview, sel).max(0) as u32
-            }
-        };
-        WebKitPids {
-            web_content: query(c"_webProcessIdentifier"),
-            gpu: query(c"_gpuProcessIdentifier"),
-            networking: query(c"_networkProcessIdentifier"),
-        }
-    }
 }
 
 #[cfg(target_os = "linux")]
@@ -537,10 +411,6 @@ mod imp {
 
     pub fn fast_resident_bytes(pid: u32) -> Option<u64> {
         kb_field(&std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?, "VmRSS:")
-    }
-
-    pub fn responsible_pid(_pid: u32) -> Option<u32> {
-        None
     }
 
     unsafe extern "C" {
@@ -718,10 +588,6 @@ mod imp {
         // SAFETY: `h` came from OpenProcess.
         unsafe { CloseHandle(h) };
     }
-
-    pub fn responsible_pid(_pid: u32) -> Option<u32> {
-        None
-    }
 }
 
 #[cfg(not(any(target_os = "macos", target_os = "linux", windows)))]
@@ -741,9 +607,6 @@ mod imp {
         None
     }
     pub fn terminate(_pid: u32, _force: bool) {}
-    pub fn responsible_pid(_pid: u32) -> Option<u32> {
-        None
-    }
 }
 
 #[cfg(test)]
@@ -756,7 +619,7 @@ mod tests {
 
     /// 100 = OpenIDEA; 200 jdtls (java) with a child; 300 rust-analyzer with a
     /// proc-macro server; 400 a terminal shell running cargo → rustc; 500 a
-    /// debug adapter; 600 a WebView2-style child; 900 an unrelated process.
+    /// debug adapter; 900 an unrelated process.
     fn table() -> ProcessTable {
         ProcessTable::from_entries([
             e(1, 0, "launchd"),
@@ -769,9 +632,7 @@ mod tests {
             e(401, 400, "cargo"),
             e(402, 401, "rustc"),
             e(500, 100, "codelldb"),
-            e(600, 100, "msedgewebview2.exe"),
-            e(601, 600, "msedgewebview2.exe"),
-            e(700, 1, "com.apple.WebKit.WebContent"),
+            e(700, 1, "helper"),
             e(900, 1, "Safari"),
         ])
     }
@@ -799,7 +660,7 @@ mod tests {
         let mut jdtls = root(200, MemoryCategory::LanguageServer, "jdtls", true);
         jdtls.detail = Some("idea".into());
         let roots = [
-            root(700, MemoryCategory::App, "Web content", false),
+            root(700, MemoryCategory::App, "Helper", false),
             jdtls,
             root(300, MemoryCategory::LanguageServer, "rust-analyzer", true),
             root(400, MemoryCategory::Process, "Terminal: zsh", true),
@@ -815,18 +676,17 @@ mod tests {
             summary,
             vec![
                 (MemoryCategory::App, "Backend", 1, Some(100_000_000)),
-                (MemoryCategory::App, "Web content", 1, Some(700_000_000)),
+                (MemoryCategory::App, "Helper", 1, Some(700_000_000)),
                 (MemoryCategory::LanguageServer, "jdtls", 2, Some(401_000_000)),
                 (MemoryCategory::LanguageServer, "rust-analyzer", 2, Some(601_000_000)),
                 // 401 has no readable footprint; the row still counts it.
                 (MemoryCategory::Process, "Terminal: zsh", 3, Some(802_000_000)),
                 (MemoryCategory::Process, "codelldb", 1, Some(500_000_000)),
-                (MemoryCategory::App, "WebView2", 2, Some(1_201_000_000)),
             ]
         );
         assert_eq!(rows[2].detail.as_deref(), Some("idea"));
         let pids: Vec<u32> = rows.iter().map(|r| r.pid).collect();
-        assert_eq!(pids, vec![100, 700, 200, 300, 400, 500, 600]);
+        assert_eq!(pids, vec![100, 700, 200, 300, 400, 500]);
         assert_eq!(rows[3].cpu_percent, Some(50.0));
         assert_eq!(rows[2].cpu_percent, None);
         assert!(!rows.iter().any(|r| r.label == "Safari"));
@@ -890,9 +750,6 @@ mod tests {
             }
             let used = cpu_time(me).unwrap() - before;
             assert!(used > Duration::from_millis(10) && used < Duration::from_secs(5), "{used:?}");
-        }
-        if cfg!(target_os = "macos") {
-            assert!(imp::responsible_pid(std::process::id()).is_some(), "responsibility SPI resolved");
         }
     }
 }

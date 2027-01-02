@@ -7,15 +7,11 @@
 pub(crate) mod external_tunnel;
 pub(crate) mod local_settings;
 pub mod plugin;
-pub(crate) mod route;
 pub mod secrets;
-pub mod tool_connection;
-mod tunnel_approval;
 pub(crate) mod watch;
 
 use ide_core::{IdeError, IdeResult, IpcPath, project_dir};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashSet};
 use std::path::Path;
 
@@ -23,7 +19,7 @@ pub(crate) const FILE: &str = "data-sources.toml";
 pub(crate) const DUCKDB_URL: &str = "jdbc:duckdb:";
 pub(crate) const FOLDERS_FILE: &str = "data-source-folders.toml";
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbDriver {
     Sqlite,
@@ -70,7 +66,7 @@ impl DbDriver {
     }
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbSslMode {
     Disable,
@@ -84,7 +80,7 @@ pub enum DbSslMode {
 }
 
 /// How a data source signs in (DataGrip's Authentication choice).
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbAuth {
     /// The user and password of the data source.
@@ -99,7 +95,7 @@ fn is_default_auth(auth: &DbAuth) -> bool {
 }
 
 /// IDEA's data source colours (tree node and console tab tint), e.g. red for production.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbColor {
     Red,
@@ -111,7 +107,7 @@ pub enum DbColor {
 }
 
 /// Transaction control of the data source's consoles.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbTxMode {
     #[default]
@@ -120,7 +116,7 @@ pub enum DbTxMode {
 }
 
 /// Options tab: session settings applied to every connection.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbOptions {
     pub transaction: DbTxMode,
@@ -139,7 +135,7 @@ pub struct DbOptions {
 }
 
 /// Schemas tab: the databases / schemas the tree shows. Names may use `*` and `?`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbIntrospection {
     pub all_databases: bool,
@@ -232,14 +228,14 @@ fn schema_matches(pattern: &str, name: &str) -> bool {
     p[pi..].iter().all(|&c| c == '*')
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct DbSchemaSelection {
     pub all: bool,
     pub names: Vec<String>,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum DbVisibilityChange {
     Databases { selection: DbSchemaSelection },
@@ -289,7 +285,7 @@ impl DbVisibilityChange {
 /// Advanced tab: a driver property. PostgreSQL: run-time parameters (and
 /// `application_name`); MySQL: session variables (and `charset`, `collation`);
 /// SQLite: pragmas. See [`crate::conn`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbProperty {
     pub name: String,
@@ -297,7 +293,7 @@ pub struct DbProperty {
 }
 
 /// A foreign key the user declared: the database has none, so only the IDE follows it.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbVirtualForeignKey {
     /// Database of the server both tables are in; empty: the one the data source connects to.
@@ -313,7 +309,7 @@ pub struct DbVirtualForeignKey {
 
 /// How a Snowflake data source signs in. The data source's one saved secret is what the
 /// method needs: the private key's passphrase, the password, or the token.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbSnowflakeAuth {
     /// RSA key pair: a JWT signed with the private key file.
@@ -331,7 +327,7 @@ pub enum DbSnowflakeAuth {
 
 /// Snowflake connection settings beyond the shared ones: the account identifier is
 /// [`DataSource::host`], the schema [`DbOptions::default_schema`].
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbSnowflake {
     pub warehouse: String,
@@ -346,7 +342,7 @@ pub struct DbSnowflake {
 pub use ide_core::remote_settings::SshAuth as DbSshAuth;
 
 /// Connect through an SSH tunnel: the database host and port are reached from `host`.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DbSsh {
     pub enabled: bool,
@@ -364,14 +360,14 @@ pub struct DbSsh {
 }
 
 /// A foreground program that forwards an IDE-assigned loopback port to the database.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbExternalTunnel {
     pub executable: String,
     pub arguments: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbDuckLakeKind {
     File,
@@ -379,7 +375,7 @@ pub enum DbDuckLakeKind {
 }
 
 /// How to open an existing DuckLake catalog read-only through DuckDB.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DbDuckLake {
     pub kind: DbDuckLakeKind,
@@ -390,7 +386,7 @@ pub struct DbDuckLake {
     pub data_path: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct DataSource {
     pub id: String,
@@ -865,6 +861,11 @@ struct SourcesFile {
     sources: Vec<DataSource>,
 }
 
+/// What every path that runs SQL answers for a MongoDB data source.
+pub(crate) fn no_statements() -> IdeError {
+    IdeError::invalid("MongoDB data sources can only be browsed: running statements is not supported yet")
+}
+
 /// The project's data sources.
 pub fn load(root: &Path) -> IdeResult<Vec<DataSource>> {
     let mut sources = read(&project_dir::path(root, FILE))?;
@@ -960,7 +961,7 @@ fn read(path: &Path) -> IdeResult<Vec<DataSource>> {
 }
 
 /// A data source left out because this version has no driver for it: a newer one wrote it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbSkippedSource {
     pub id: String,
@@ -1011,6 +1012,8 @@ fn write(path: &Path, sources: &[DataSource]) -> IdeResult<()> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => String::new(),
         Err(e) => return Err(e.into()),
     };
+    // What does not load is not in `sources`, and would be lost.
+    read(path)?;
     for s in sources {
         if s.id.is_empty() || s.name.trim().is_empty() {
             return Err(IdeError::invalid("every data source needs an id and a name"));
@@ -1034,7 +1037,7 @@ fn write(path: &Path, sources: &[DataSource]) -> IdeResult<()> {
 }
 
 /// A user folder grouping data sources in one project's Database tree.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbSourceFolder {
     pub id: String,
@@ -1081,6 +1084,8 @@ pub fn load_folders(root: &Path) -> IdeResult<Vec<DbSourceFolder>> {
 /// Replaces the project's data source folders after validating ids, parents and memberships.
 pub fn save_folders(root: &Path, folders: &[DbSourceFolder]) -> IdeResult<()> {
     validate_folders(folders)?;
+    // As the data sources: a file that does not load stays.
+    load_folders(root)?;
     let path = project_dir::path(root, FOLDERS_FILE);
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -1173,6 +1178,25 @@ mod tests {
             read.len(),
             read.first()
         );
+    }
+
+    #[test]
+    fn saving_over_a_file_that_does_not_load_fails_and_keeps_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let source = DataSource { id: "a".into(), name: "a".into(), ..Default::default() };
+        // Cut off, and a value of another type.
+        for damaged in ["[[data-source]]\nname = \"shop", "[[data-source]]\nid = 1\n"] {
+            for file in [project_dir::path(tmp.path(), FILE), project_dir::path(tmp.path(), FOLDERS_FILE)] {
+                std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+                std::fs::write(&file, damaged).unwrap();
+            }
+            assert!(save(tmp.path(), std::slice::from_ref(&source)).is_err());
+            assert_eq!(std::fs::read_to_string(project_dir::path(tmp.path(), FILE)).unwrap(), damaged);
+        }
+        let folders = project_dir::path(tmp.path(), FOLDERS_FILE);
+        std::fs::write(&folders, "[[folder]]\nname = \"Work").unwrap();
+        assert!(save_folders(tmp.path(), &[]).is_err());
+        assert_eq!(std::fs::read_to_string(&folders).unwrap(), "[[folder]]\nname = \"Work");
     }
 
     #[test]

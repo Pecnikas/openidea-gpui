@@ -3,6 +3,7 @@
 //! stylesheet only.
 
 use ide_host::ops::nav::SassMember;
+use ide_text::{line_end, line_start};
 use ide_workspace::sass_members::SassMemberKind as Kind;
 use regex::{Captures, Regex};
 use std::ops::Range;
@@ -30,7 +31,7 @@ pub struct Prefix {
 
 macro_rules! regex {
     ($name:ident, $pattern:expr) => {
-        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).unwrap());
+        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($pattern).expect("a valid pattern"));
     };
 }
 
@@ -134,7 +135,7 @@ pub fn declares(text: &str, reference: &Reference) -> bool {
             // The last one is a header without its closing parenthesis yet.
             has(format!(r"\${name}\s*:|@for\s+\${same}|@(?:function|mixin)\s[^(){{}};]*\([^(){{}};]*\${same}"), &code)
                 || EACH.captures_iter(&code).any(|c| {
-                    let names = EACH_IN.split(c.get(1).unwrap().as_str()).next().unwrap_or_default();
+                    let names = EACH_IN.split(&c[1]).next().unwrap_or_default();
                     has(format!(r"\${same}"), names)
                 })
         }
@@ -178,8 +179,8 @@ fn stylesheet<'a>(language: &str, text: &'a str, offset: usize) -> Option<&'a st
 
 /// The line of `offset` in `text`: its start, and the line.
 fn line_at(text: &str, offset: usize) -> (usize, &str) {
-    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[offset..].find('\n').map_or(text.len(), |i| offset + i);
+    let start = line_start(text, offset);
+    let end = line_end(text, offset);
     (start, &text[start..end])
 }
 

@@ -9,7 +9,6 @@ license.workspace = true
 ide-core.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-specta.workspace = true
 tempfile.workspace = true
 tokio.workspace = true
 tracing.workspace = true
@@ -32,6 +31,8 @@ tokio-rustls = { version = "0.26", default-features = false }
 libgssapi = { version = "0.11", default-features = false }
 
 [features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
 # `testing`: an in-process SSH / SFTP server for tests of crates built on this one,
 # and an in-memory credential store in place of the OS one.
 testing = ["keyring-core/sample"]

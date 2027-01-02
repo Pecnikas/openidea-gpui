@@ -4,19 +4,20 @@
 
 use crate::app::locale::text as tr;
 use crate::backend::Backend;
+use crate::code::analysis::CHECK_DELAY;
 use crate::edit::editor::DocView;
 use crate::lang::markup::mdreference::{label_end, span};
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
-use ide_core::{Diagnostic, Pos, Severity};
+use ide_core::{Diagnostic, Severity};
 use ide_host::formats::markdown as links;
+use ide_text::pos_of;
 use markdown::mdast::Node;
 use regex::Regex;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::sync::LazyLock;
-use std::time::Duration;
 
 pub const OUTDATED_TOC: &str = "markdown-outdated-toc";
 pub const HEADER_SPACE: &str = "markdown-header-space";
@@ -25,7 +26,6 @@ pub const DUPLICATE_DEFINITION: &str = "markdown-duplicate-link-definition";
 pub const PRODUCERS: [&str; 4] = [OUTDATED_TOC, HEADER_SPACE, UNUSED_DEFINITION, DUPLICATE_DEFINITION];
 /// Those the host reports, `ide_formats::markdown`.
 const LINKS: [&str; 4] = [links::MISSING_FILE, links::MISSING_HEADING, links::UNDEFINED_LABEL, links::MISSING_NOTE];
-const DELAY: Duration = Duration::from_millis(300);
 const MAX_TEXT: usize = 100_000;
 
 struct Problem {
@@ -103,7 +103,7 @@ struct Labels<'t> {
 fn walk<'t>(text: &str, node: &'t Node, labels: &mut Labels<'t>, out: &mut Vec<Problem>) {
     // `#12` is an issue number, and `#` with U+FE0F or U+20E3 the start of a keycap emoji.
     static MISSING_SPACE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^(#{1,6})[^#\s\d\u{FE0F}\u{20E3}]\S*").unwrap());
+        LazyLock::new(|| Regex::new(r"^(#{1,6})[^#\s\d\u{FE0F}\u{20E3}]\S*").expect("a valid pattern"));
     match node {
         Node::Paragraph(_) => {
             let at = span(node).start;
@@ -156,11 +156,6 @@ fn problems(syntax: &ide_language::Syntax, text: &str) -> Vec<Problem> {
     out
 }
 
-fn position(text: &str, at: usize) -> Pos {
-    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    Pos { line: text[..at].matches('\n').count() as u32, col: text[start..at].encode_utf16().count() as u32 }
-}
-
 /// Checks the file again once its text has rested (`now`: at once).
 pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     if view.language != "markdown" {
@@ -168,13 +163,13 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.mdproblems = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let Ok((host, text)) = this.update(cx, |v, cx| (v.backend.host.clone(), v.text(cx))) else { return };
         let of = stamp(&text);
         let found = cx.background_executor().spawn(async move {
             let diagnostic = |p: Problem| Diagnostic {
-                range: ide_core::Range { start: position(&text, p.range.start), end: position(&text, p.range.end) },
+                range: ide_core::Range { start: pos_of(&text, p.range.start), end: pos_of(&text, p.range.end) },
                 severity: Severity::Warning,
                 message: tr(message(p.producer)).to_string(),
                 source: Some("Markdown".into()),

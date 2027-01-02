@@ -8,6 +8,7 @@ use crate::jbuild::tests::outputs::lib_named;
 use ide_core::CancellationToken;
 #[cfg(unix)]
 use ide_core::needs;
+#[cfg(unix)]
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -39,6 +40,7 @@ fn with_output(folder: &str) -> String {
 }
 
 /// The files below `dir`, with their content.
+#[cfg(unix)]
 fn tree(dir: &Path) -> BTreeMap<PathBuf, Vec<u8>> {
     let mut files = BTreeMap::new();
     let mut pending = vec![dir.to_path_buf()];

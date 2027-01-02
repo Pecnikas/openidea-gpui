@@ -1,6 +1,7 @@
 //! Swift source without the text of its comments and literals, for the scan that finds tests.
 
 use fancy_regex::Regex;
+use ide_text::{line_end, line_start};
 use std::sync::LazyLock;
 
 /// An open string literal, or the code of an interpolation in one.
@@ -9,17 +10,20 @@ enum Frame {
     Code { parens: u32 },
 }
 
-static TOKEN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r##"//|/\*|#+/|/|#*"|`[^`\n]+`|[()\n]"##).unwrap());
+static TOKEN: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r##"//|/\*|#+/|/|#*"|`[^`\n]+`|[()\n]"##).expect("a valid pattern"));
 /// What a `/…/` literal follows; after anything else (`n!/2` too) the slash is an operator.
 static BEFORE_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:^|[(,=:\[{&|;]|(?:^|[\s(,=:\[{&|])[!?]+|\b(?:return|in|case|try|await|if|while|guard|else|throw|where))\s*$").unwrap()
+    Regex::new(r"(?:^|[(,=:\[{&|;]|(?:^|[\s(,=:\[{&|])[!?]+|\b(?:return|in|case|try|await|if|while|guard|else|throw|where))\s*$").expect("a valid pattern")
 });
-static REGEX: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\A/(?![\s/*])(?:\\.|[^\\\n/])*/").unwrap());
+static REGEX: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\A/(?![\s/*])(?:\\.|[^\\\n/])*/").expect("a valid pattern"));
 /// A `#/…/#` literal: on one line, or over several when nothing follows the opening mark.
-static POUND_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\A(#+)/(?:(?:\\.|[^\\\n])*?|[ \t\r]*\n(?:\\(?s:.)|[^\\])*?)/\1").unwrap());
-static TRAILING_COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/\*.*\*/\s*$").unwrap());
-static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[[^\]]*\]").unwrap());
+static POUND_REGEX: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\A(#+)/(?:(?:\\.|[^\\\n])*?|[ \t\r]*\n(?:\\(?s:.)|[^\\])*?)/\1").expect("a valid pattern")
+});
+static TRAILING_COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"/\*.*\*/\s*$").expect("a valid pattern"));
+static ESCAPED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\.|\[[^\]]*\]").expect("a valid pattern"));
 
 /// The end of the regex literal that starts at `at`.
 fn regex_end(src: &str, at: usize) -> Option<usize> {
@@ -28,7 +32,7 @@ fn regex_end(src: &str, at: usize) -> Option<usize> {
         return POUND_REGEX.find(rest).ok().flatten().map(|m| at + m.end());
     }
     let text = REGEX.find(rest).ok().flatten()?.as_str();
-    let line = src[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = line_start(src, at);
     let before = TRAILING_COMMENT.replace(&src[line..at], "");
     if text[..text.len() - 1].ends_with(char::is_whitespace) || !BEFORE_REGEX.is_match(&before).unwrap_or(false) {
         return None;
@@ -172,7 +176,7 @@ pub fn blank(src: &str) -> String {
             }
             _ => {
                 let end = match text {
-                    "//" => Some(src[i..].find('\n').map_or(src.len(), |eol| i + eol)),
+                    "//" => Some(line_end(src, i)),
                     "/*" => comment_end(src, at),
                     _ => regex_end(src, at),
                 };

@@ -1,0 +1,97 @@
+//! JSON files with what the user made by hand (lists, bookmarks, connections): a damaged one is not an empty one.
+
+use crate::{IdeError, IdeResult};
+use serde::de::DeserializeOwned;
+use std::io::ErrorKind;
+use std::path::{Path, PathBuf};
+
+/// The value in `file`, `None` when there is no file. Damaged and unreadable files are errors that name the file.
+pub fn read_json<T: DeserializeOwned>(file: &Path) -> IdeResult<Option<T>> {
+    let Some(bytes) = read(file)? else { return Ok(None) };
+    serde_json::from_slice(&bytes)
+        .map(Some)
+        .map_err(|e| IdeError::invalid(format!("{} is damaged: {e}", file.display())))
+}
+
+/// The bytes of `file`, `None` when there is no file.
+pub fn read(file: &Path) -> IdeResult<Option<Vec<u8>>> {
+    match std::fs::read(file) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+        Err(e) => {
+            let message = format!("Cannot read {}: {e}", file.display());
+            Err(IdeError { message, ..e.into() })
+        }
+    }
+}
+
+/// Call before `file` is replaced by a store that starts empty when it cannot load it: a file that is no `T` moves to
+/// a free name beside it, which is returned. One that cannot be read is an error, as nobody has seen what it holds.
+pub fn keep_damaged<T: DeserializeOwned>(file: &Path) -> IdeResult<Option<PathBuf>> {
+    keep_unless(file, |bytes| serde_json::from_slice::<T>(bytes).map(drop).map_err(|e| e.to_string()))
+}
+
+/// [`keep_damaged`] for another format: `check` says what is wrong with the bytes.
+pub fn keep_unless(file: &Path, check: impl FnOnce(&[u8]) -> Result<(), String>) -> IdeResult<Option<PathBuf>> {
+    let Some(Err(damage)) = read(file)?.map(|bytes| check(&bytes)) else { return Ok(None) };
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let free =
+        |n: u32| file.with_file_name(if n == 1 { format!("{name}.damaged") } else { format!("{name}.damaged-{n}") });
+    let aside = (1..).map(free).find(|p| !p.exists()).unwrap_or_else(|| free(1));
+    std::fs::rename(file, &aside)?;
+    tracing::warn!("{} is damaged ({damage}): kept as {}", file.display(), aside.display());
+    Ok(Some(aside))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+
+    type Lists = BTreeMap<String, Vec<u32>>;
+
+    #[test]
+    fn damaged_files_are_errors_and_move_aside_under_free_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lists.json");
+        assert_eq!(read_json::<Lists>(&file).unwrap(), None);
+        assert_eq!(keep_damaged::<Lists>(&file).unwrap(), None);
+        // Cut off, empty after a crash, and the JSON of something else.
+        for (text, kept) in
+            [(r#"{"a": ["#, "lists.json.damaged"), ("", "lists.json.damaged-2"), ("[1]", "lists.json.damaged-3")]
+        {
+            std::fs::write(&file, text).unwrap();
+            assert!(read_json::<Lists>(&file).unwrap_err().message.contains("lists.json is damaged"));
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text, "reading changes nothing");
+            let kept = dir.path().join(kept);
+            assert_eq!(keep_damaged::<Lists>(&file).unwrap().as_ref(), Some(&kept));
+            assert_eq!(std::fs::read_to_string(kept).unwrap(), text);
+            assert!(!file.exists());
+        }
+        std::fs::write(&file, r#"{"a": [1]}"#).unwrap();
+        assert_eq!(keep_damaged::<Lists>(&file).unwrap(), None);
+        assert_eq!(read_json::<Lists>(&file).unwrap().unwrap()["a"], [1]);
+    }
+
+    #[test]
+    fn a_file_cut_anywhere_is_damaged() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lists.json");
+        let whole = r#"{"é": [1, 23], "b": [], "c\n": [4]}"#;
+        for end in 0..whole.len() {
+            std::fs::write(&file, &whole.as_bytes()[..end]).unwrap();
+            assert!(read_json::<Lists>(&file).is_err(), "cut at {end}");
+        }
+    }
+
+    #[test]
+    fn a_file_that_cannot_be_read_stays() {
+        let dir = tempfile::tempdir().unwrap();
+        // A folder cannot be read as a file, for any user.
+        let file = dir.path().join("lists.json");
+        std::fs::create_dir(&file).unwrap();
+        assert!(read_json::<Lists>(&file).is_err());
+        assert!(keep_damaged::<Lists>(&file).is_err());
+        assert!(file.is_dir());
+    }
+}

@@ -6,6 +6,7 @@ use crate::lang::jvm::java::javanav::{PackageSegment, segment_in};
 use ide_core::{Location, Pos, Range};
 use ide_host::Host;
 use ide_host::ops;
+use ide_text::line_start;
 use regex::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -21,14 +22,15 @@ pub enum Name {
 }
 
 fn without_comments(text: &str) -> String {
-    static COMMENT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/|//[^\r\n]*").unwrap());
+    static COMMENT: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?s)/\*.*?\*/|//[^\r\n]*").expect("a valid pattern"));
     COMMENT.replace_all(text, |c: &regex::Captures| " ".repeat(c[0].len())).into_owned()
 }
 
 /// The package segment or module name at byte `offset` of the descriptor `text`. A directive can span lines.
 pub fn name_at(text: &str, offset: usize) -> Option<Name> {
-    static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bmodule\s+[\w.]+\s*\{").unwrap());
-    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w.]+").unwrap());
+    static HEADER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bmodule\s+[\w.]+\s*\{").expect("a valid pattern"));
+    static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\w.]+").expect("a valid pattern"));
     let code = without_comments(text);
     let header = HEADER.find(&code)?.end();
     if offset < header {
@@ -57,10 +59,10 @@ pub fn name_at(text: &str, offset: usize) -> Option<Name> {
 
 /// The name a `module-info.java` gives its module, and where.
 fn declared(text: &str) -> Option<(String, Pos)> {
-    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bmodule\s+([\w.]+)\s*\{").unwrap());
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bmodule\s+([\w.]+)\s*\{").expect("a valid pattern"));
     let code = without_comments(text);
     let name = NAME.captures(&code)?.get(1)?;
-    let line = code[..name.start()].rfind('\n').map_or(0, |i| i + 1);
+    let line = line_start(&code, name.start());
     let row = code[..line].matches('\n').count() as u32;
     Some((name.as_str().to_owned(), Pos::new(row, text[line..name.start()].encode_utf16().count() as u32)))
 }
@@ -82,7 +84,7 @@ fn header_is(line: &str, header: &str) -> bool {
 
 /// The module name the JDK derives from a JAR's file name: no version, other characters as single dots.
 fn file_module(jar: &Path) -> Option<String> {
-    static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-\d+(?:\.|$)").unwrap());
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"-\d+(?:\.|$)").expect("a valid pattern"));
     let stem = jar.file_stem()?.to_string_lossy();
     let stem = &stem[..VERSION.find(&stem).map_or(stem.len(), |v| v.start())];
     let parts: Vec<&str> = stem.split(|c: char| !c.is_ascii_alphanumeric()).filter(|p| !p.is_empty()).collect();

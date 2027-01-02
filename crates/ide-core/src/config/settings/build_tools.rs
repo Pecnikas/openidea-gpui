@@ -3,11 +3,10 @@
 use super::*;
 
 /// Absent profiles retain automatic discovery for existing projects.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CMakeSettings {
     /// Serialized as `null` when absent, so `cmake.profiles` stays a known settings key.
-    #[specta(optional)]
     pub profiles: Option<Vec<CMakeProfile>>,
     /// `true` ignores `CMakePresets.json` / `CMakeUserPresets.json`; otherwise every visible
     /// configure preset whose condition holds is listed after the explicit profiles.
@@ -21,30 +20,26 @@ pub struct CMakeSettings {
 }
 
 /// The presets a profile made from `CMakePresets.json` runs with.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CMakePresetRef {
     pub configure: String,
     /// The first build preset of `configure`, used by `cmake --build --preset`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub build: Option<String>,
     /// The first test preset of `configure`, used by `ctest --preset`.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub test: Option<String>,
     /// Cache variables the resolved preset sets itself, read when presets are loaded (never
     /// saved): a toolchain does not override them.
     #[serde(skip)]
-    #[specta(skip)]
     pub cache_variables: Vec<String>,
     /// The preset names a toolchain file, which picks the compilers.
     #[serde(skip)]
-    #[specta(skip)]
     pub toolchain_file: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CMakeProfile {
     pub name: String,
@@ -62,20 +57,16 @@ pub struct CMakeProfile {
     /// Set only on the profiles made from presets: configure with `cmake --preset`, and the
     /// generator and cache variables come from the preset.
     #[serde(skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub preset: Option<CMakePresetRef>,
     /// Resolved from the toolchain when profiles are put to use (never saved): the `cmake`
     /// to run (`ctest` next to it) and the debugger to prefer.
     #[serde(skip)]
-    #[specta(skip)]
     pub cmake_program: Option<std::path::PathBuf>,
     #[serde(skip)]
-    #[specta(skip)]
     pub debugger: Option<std::path::PathBuf>,
     /// Set from the toolchain when profiles are put to use (never saved): a Docker toolchain
     /// runs the profile's commands in a container, where this machine's paths mean nothing.
     #[serde(skip)]
-    #[specta(skip)]
     pub container: bool,
 }
 
@@ -140,7 +131,7 @@ pub fn cache_holds(cache: &str, defines: &[String]) -> bool {
     })
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ToolchainKind {
     /// Tools from the chosen paths, else from `PATH`.
@@ -159,7 +150,7 @@ pub enum ToolchainKind {
 
 /// Build, Execution, Deployment › Toolchains (IDE-wide, as in CLion). Empty fields are
 /// detected: from the MinGW directory, else from `PATH`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Toolchain {
     pub name: String,
@@ -184,7 +175,7 @@ pub struct Toolchain {
 
 /// Build › Compiler › Kotlin Compiler. Gradle builds get it through an init script that sets the
 /// `compilerOptions` of every Kotlin compile task; empty values keep the build script's own.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct KotlinSettings {
     /// `-language-version` (`2.0`); empty = the build's.
@@ -205,7 +196,7 @@ impl KotlinSettings {
 
 /// Languages & Frameworks › Detekt: static analysis of Kotlin files. Empty paths use the tool's and the
 /// project's usual places.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DetektSettings {
     /// Check a Kotlin file when it is saved.
@@ -221,7 +212,7 @@ pub struct DetektSettings {
 }
 
 /// Build Tools › Gradle.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GradleSettings {
     /// Linked build directories; absent preserves automatic discovery, empty unlinks all builds.
@@ -243,7 +234,7 @@ pub struct GradleSettings {
 }
 
 /// IDEA's "Build and run using" for Gradle builds; IDEA defaults to Gradle.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GradleRunUsing {
     /// A `JavaExec` task on the source set's runtime classpath (`gradleRun.gradle`).
@@ -253,7 +244,7 @@ pub enum GradleRunUsing {
     Ide,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum GradleDistribution {
     #[default]
@@ -262,7 +253,7 @@ pub enum GradleDistribution {
 }
 
 /// Build Tools › sbt.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SbtSettings {
     /// Linked build directories; absent preserves automatic discovery, empty unlinks all builds.
@@ -274,7 +265,7 @@ pub struct SbtSettings {
 }
 
 /// Build Tools › Maven.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MavenSettings {
     /// JDK home used to run Maven; empty = Project JDK, else the POM's Java version.
@@ -355,7 +346,7 @@ impl MavenSettings {
 
 /// Build Tools › Maven › Run tests using. IDEA runs a Maven project's tests itself unless its build
 /// and run actions are delegated to Maven.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MavenRunTestsUsing {
     /// OpenIDEA's JUnit Platform runner on the language server's test classpath (`toolkits/java/junit-runner`).

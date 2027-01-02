@@ -16,6 +16,8 @@ pub mod curl;
 pub mod env;
 pub mod exec;
 pub mod filename;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 pub mod grpc;
 pub mod history;
 mod import_run;
@@ -34,7 +36,7 @@ pub use exec::{HttpResponse, HttpStreamEvent, PreparedRedirect, PreparedRequest,
 pub use history::{History, HistoryEntry, HttpExchange};
 pub use import_run::{RunStep, resolve_run, resolve_run_cancellable};
 pub use parse::HttpRequestBlock;
-pub use script::{GlobalsDelta, HttpPreScriptResult, HttpScriptResult, HttpScriptTest};
+pub use script::{GlobalsDelta, HttpPreScriptResult, HttpScriptResult, HttpScriptTest, SCRIPT_TIME};
 
 use cookies::RequestCookies;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath};
@@ -44,6 +46,7 @@ use std::collections::HashMap;
 use std::path::Path;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::Duration;
 
 /// Where a request comes from and how to resolve it.
 pub struct RunInput<'a> {
@@ -65,6 +68,8 @@ pub struct RunInput<'a> {
     pub env_dir: Option<&'a Path>,
     /// Saved cookies, for pre-request scripts to read those of the request's URL.
     pub cookies: Option<&'a Arc<CookieJar>>,
+    /// How long each pre-request script may run.
+    pub script_time: Duration,
 }
 
 impl<'a> RunInput<'a> {
@@ -87,6 +92,7 @@ impl<'a> RunInput<'a> {
             env_mount: None,
             env_dir: None,
             cookies: None,
+            script_time: SCRIPT_TIME,
         }
     }
 }
@@ -140,6 +146,7 @@ pub async fn run(
     let env_mount = input.env_mount.map(Path::to_path_buf);
     let env_dir = input.env_dir.map(Path::to_path_buf);
     let jar = input.cookies.cloned();
+    let script_time = input.script_time;
     let cookies = jar.clone();
     let globals_prepare = globals.clone();
     let cancel_prepare = cancel.clone();
@@ -156,6 +163,7 @@ pub async fn run(
                 env_mount: env_mount.as_deref(),
                 env_dir: env_dir.as_deref(),
                 cookies: cookies.as_ref(),
+                script_time,
             },
             &globals_prepare,
             &cancel_prepare,
@@ -559,7 +567,9 @@ fn prepare_unchecked(
     let (request_vars, pre_globals, pre_result, cookies_read) = if raw.pre_scripts.is_empty() {
         (HashMap::new(), GlobalsDelta::default(), None, Vec::new())
     } else {
-        let budget = Rc::new(budget::Budget::new(cancel));
+        let mut budget = budget::Budget::new(cancel);
+        budget.time = input.script_time;
+        let budget = Rc::new(budget);
         let scripts = load_pre_scripts(&raw.pre_scripts, base_dir.as_deref(), input.root, &budget)?;
         let outcome = script::run_pre_request(&script::PreRequestInput {
             scripts: &scripts,
@@ -629,7 +639,7 @@ fn prepare_unchecked(
 
 struct ScriptSource {
     text: String,
-    remaining: std::time::Duration,
+    remaining: Duration,
 }
 
 /// The sources of the pre-request scripts, all read before any of them runs. A file is checked
@@ -644,7 +654,7 @@ fn load_pre_scripts(
     scripts
         .iter()
         .map(|source| {
-            let deadline = std::time::Instant::now() + script::HANDLER_BUDGET;
+            let deadline = std::time::Instant::now() + budget.time;
             budget.deadline.set(Some(deadline));
             let full = || IdeError::invalid("pre-request script: out of memory loading sources");
             if !budget.charge(size_of::<ScriptSource>()) {

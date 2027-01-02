@@ -1,7 +1,7 @@
-//! Interactively Rebase from Here (`RebasePlanDialog.tsx`): the commits from the chosen one to HEAD, oldest first,
-//! each with pick, edit, reword, squash, fixup or drop; rows move with drag and drop or Alt+Up/Down; a squash group
-//! and a reworded commit get their message here; Autosquash puts `fixup!`, `squash!` and `amend!` commits after
-//! their targets. A rebase that stops (Edit, a conflict) is continued, skipped or aborted from the Commit window.
+//! Interactively Rebase from Here: the commits from the chosen one to HEAD, oldest first, each with pick, edit, reword,
+//! squash, fixup or drop; rows move with drag and drop or Alt+Up/Down; a squash group and a reworded commit get their
+//! message here; Autosquash puts `fixup!`, `squash!` and `amend!` commits after their targets. A rebase that stops
+//! (Edit, a conflict) is continued, skipped or aborted from the Commit window.
 
 use super::rewrite::{Prepared, autosquash_target, combined_message};
 use crate::ui::prompt::{Choice, Prompt};
@@ -534,7 +534,7 @@ impl Render for RebasePlanDialog {
                         div()
                             .w(px(72.))
                             .flex_none()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .text_color(p.fg_muted)
                             .child(r.commit.short_id.clone()),
                     )

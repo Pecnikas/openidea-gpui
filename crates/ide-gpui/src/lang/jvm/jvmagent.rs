@@ -1,5 +1,5 @@
 //! Debug of Maven and Gradle configurations: the build tool starts the JVM with a JDWP agent that waits, and when
-//! it reports its port the Java debugger attaches (web: `features/run/javaDebug.ts`).
+//! it reports its port the Java debugger attaches.
 
 use ide_run::RunConfig;
 use regex::Regex;
@@ -15,10 +15,10 @@ const GRADLE_FLAG: &str = "-Dopenidea.run.debug=true";
 const AGENT: &str = "-agentlib:jdwp=transport=dt_socket,server=y,suspend=y,address=127.0.0.1:0";
 
 static LISTENING: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"Listening for transport dt_socket at address:\s*(?:[\w.\[\]:-]*:)?(\d+)\s*$").unwrap()
+    Regex::new(r"Listening for transport dt_socket at address:\s*(?:[\w.\[\]:-]*:)?(\d+)\s*$").expect("a valid pattern")
 });
-static BANNER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\[INFO\])?\s*T E S T S$").unwrap());
-static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new("\x1b\\[[0-9;]*m").unwrap());
+static BANNER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:\[INFO\])?\s*T E S T S$").expect("a valid pattern"));
+static ESCAPE: LazyLock<Regex> = LazyLock::new(|| Regex::new("\x1b\\[[0-9;]*m").expect("a valid pattern"));
 
 fn names(config: &RunConfig, kind: &str, programs: [&str; 2]) -> bool {
     let name = config.command.rsplit(['/', '\\']).next().unwrap_or("");
@@ -47,7 +47,7 @@ pub fn is_gradle_jvm_task(a: &str) -> bool {
 /// A Maven goal that runs the application in Maven's own JVM (`tomcat7:run`, `exec:java`).
 fn is_maven_in_process_goal(a: &str) -> bool {
     static GOAL: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[\w.-]+(:[\w.-]+)*:(run|run-war|run-exploded|java)$").unwrap());
+        LazyLock::new(|| Regex::new(r"^[\w.-]+(:[\w.-]+)*:(run|run-war|run-exploded|java)$").expect("a valid pattern"));
     GOAL.is_match(a)
 }
 

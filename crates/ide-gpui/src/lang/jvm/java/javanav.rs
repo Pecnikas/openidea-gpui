@@ -8,10 +8,12 @@ use ide_core::{IdeResult, Location, Pos, Range, RequestId};
 use ide_host::Host;
 use ide_host::ops::{self, Channel};
 use ide_search::{FileMatches, SearchQuery, SearchScope};
+use ide_text::line_start;
 use ide_workspace::roots::RootKind;
+use parking_lot::Mutex;
 use regex::Regex;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock};
 
 pub fn applies(path: &Path) -> bool {
     matches!(path.extension().and_then(|e| e.to_str()), Some("java" | "kt" | "kts")) || is_pom(path)
@@ -38,7 +40,7 @@ pub struct PackageSegment {
 /// server's to answer.
 pub fn package_segment_at(line: &str, col: usize) -> Option<PackageSegment> {
     static LINE: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^\s*(package|import)(?:\s+static)?\s+([\w.]+)").unwrap());
+        LazyLock::new(|| Regex::new(r"^\s*(package|import)(?:\s+static)?\s+([\w.]+)").expect("a valid pattern"));
     let found = LINE.captures(line)?;
     let (import, name) = (&found[1] == "import", found.get(2)?);
     let mut parts: Vec<&str> = name.as_str().split('.').collect();
@@ -67,7 +69,7 @@ pub fn segment_in(parts: &[&str], mut at: usize, col: usize) -> Option<PackageSe
 /// Where the packages of the file at `path` start: its own source root, by its `package` line, then the matching main
 /// or test root, each for Java and Kotlin.
 pub fn package_roots(path: &Path, text: &str) -> Vec<PathBuf> {
-    static OWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\w.]+)").unwrap());
+    static OWN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?m)^\s*package\s+([\w.]+)").expect("a valid pattern"));
     let Some(dir) = path.parent() else { return Vec::new() };
     let own = OWN.captures(text).map(|c| c[1].replace('.', "/")).unwrap_or_default();
     if !dir.ends_with(&own) {
@@ -160,7 +162,7 @@ pub fn property_key_at(line: &str, col: usize) -> Option<PropertyKey> {
 
 fn key_in_literal(text: &str, col: usize) -> Option<PropertyKey> {
     static KEY: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"^[\w-]+(?:\[\d+\])?(?:\.[\w-]+(?:\[\d+\])?)*$").unwrap());
+        LazyLock::new(|| Regex::new(r"^[\w-]+(?:\[\d+\])?(?:\.[\w-]+(?:\[\d+\])?)*$").expect("a valid pattern"));
     // Kotlin writes the placeholder `\${key}`. Braces nest (`${a:${b:1}}`), so the first pair to close around `col`
     // is the innermost placeholder. Each: where its key starts, its first colon, whether a `$` opens it.
     let mut open: Vec<(usize, Option<usize>, bool)> = Vec::new();
@@ -185,7 +187,8 @@ fn key_in_literal(text: &str, col: usize) -> Option<PropertyKey> {
 
 /// The dotted path of the mapping key on `line` of a YAML file, from the keys above it with less indent.
 fn yaml_key_path(lines: &[&str], line: usize) -> Option<String> {
-    static ENTRY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(\s*)([^\s#:-][^:#]*?)\s*:(?:\s|$)").unwrap());
+    static ENTRY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"^(\s*)([^\s#:-][^:#]*?)\s*:(?:\s|$)").expect("a valid pattern"));
     let unquote = |s: &str| s.trim_matches(['"', '\'']).to_owned();
     let own = ENTRY.captures(lines.get(line)?)?;
     let mut path = vec![unquote(&own[2])];
@@ -208,7 +211,7 @@ async fn search(host: &Host, w: &str, pattern: String, include: &[&str]) -> IdeR
         let files = files.clone();
         Channel::new(move |event| {
             if let ops::search::SearchEvent::File { file } = event {
-                files.lock().unwrap().push(file);
+                files.lock().push(file);
             }
         })
     };
@@ -226,7 +229,7 @@ async fn search(host: &Host, w: &str, pattern: String, include: &[&str]) -> IdeR
         skip_large_files: true,
     };
     ops::search::search_start(host, w, RequestId::next(), query, sink).await?;
-    let mut files = std::mem::take(&mut *files.lock().unwrap());
+    let mut files = std::mem::take(&mut *files.lock());
     files.sort_by(|a, b| a.rel_path.cmp(&b.rel_path));
     Ok(files)
 }
@@ -274,7 +277,7 @@ pub async fn definitions(
     offset: usize,
     libraries: Vec<PathBuf>,
 ) -> Vec<Location> {
-    let start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, offset);
     let line = text[start..].lines().next().unwrap_or_default();
     let col = offset - start;
     if is_pom(path) {

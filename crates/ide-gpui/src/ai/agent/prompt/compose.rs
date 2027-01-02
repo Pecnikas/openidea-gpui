@@ -1,6 +1,5 @@
-//! The composer's behaviour beyond typing (`Composer.tsx`, `ConfigPickers.tsx`, `SessionComposer.tsx`): `/` and `@`
-//! completion, the session's model, mode and effort, a new task's worktree and base branch, `!` shell commands, the
-//! queue of messages sent during a turn, and recalling sent messages.
+//! The composer's behaviour beyond typing: `/` and `@` completion, the session's model, mode and effort, a new task's
+//! worktree and base branch, `!` shell commands, the queue of messages sent during a turn, and recalling sent messages.
 
 use super::composer::{self, token_at};
 use crate::ai::agent::{AgentPanel, Picker};
@@ -113,7 +112,6 @@ impl AgentPanel {
         let call = self
             .backend
             .call(cx, move |host, w| async move { ops::nav::find_files(&host, &w, query, FILE_LIMIT).await });
-        #[cfg(feature = "test-support")]
         let call = match self.file_completion_gate.take() {
             Some((ready, release)) => cx.spawn(async move |_, _| {
                 let result = call.await;

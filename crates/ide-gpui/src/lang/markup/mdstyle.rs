@@ -5,6 +5,7 @@
 use crate::edit::actions::{Out, Sel};
 use crate::edit::editor::DocView;
 use gpui_kit::*;
+use ide_text::{line_end, line_start};
 use std::ops::Range;
 
 actions!(markdown, [ToggleBold, ToggleItalic, ToggleStrikethrough, ToggleCodeSpan, CreateLink]);
@@ -97,10 +98,11 @@ pub(crate) fn inlines(text: &str, span: &Span) -> Vec<Inline> {
                     at += ticks;
                 }
             }
-            b'!' if bytes.get(at + 1) == Some(&b'[') && link(text, at + 1, span.end).is_some() => {
-                let all = at..link(text, at + 1, span.end).unwrap().1;
-                at = all.end;
-                out.push(Inline { style: None, all: all.clone(), content: all });
+            b'!' if bytes.get(at + 1) == Some(&b'[')
+                && let Some((_, end)) = link(text, at + 1, span.end) =>
+            {
+                out.push(Inline { style: None, all: at..end, content: at..end });
+                at = end;
             }
             b'[' => {
                 if let Some((close, end)) = link(text, at, span.end) {
@@ -357,13 +359,17 @@ fn wrap(text: &str, span: Span, style: Style, removed: &[Span], edits: &mut Vec<
         if forward { text[at..].chars().next() } else { text[..at].chars().next_back() }
     };
     let markup = |c: char| matches!(c, '[' | ']' | '(' | ')' | '`' | '!' | '<' | '>' | '*' | '_' | '~');
-    let loose = |c: Option<char>| c.is_some_and(|c| !c.is_alphanumeric() && !markup(c));
-    while !span.is_empty() && word(kept(span.start, false)) && loose(text[span.clone()].chars().next()) {
-        span.start += text[span.clone()].chars().next().unwrap().len_utf8();
+    let loose = |c: &char| !c.is_alphanumeric() && !markup(*c);
+    while word(kept(span.start, false))
+        && let Some(first) = text[span.clone()].chars().next().filter(loose)
+    {
+        span.start += first.len_utf8();
         span = trimmed(text, span);
     }
-    while !span.is_empty() && word(kept(span.end, true)) && loose(text[span.clone()].chars().next_back()) {
-        span.end -= text[span.clone()].chars().next_back().unwrap().len_utf8();
+    while word(kept(span.end, true))
+        && let Some(last) = text[span.clone()].chars().next_back().filter(loose)
+    {
+        span.end -= last.len_utf8();
         span = trimmed(text, span);
     }
     if span.is_empty() {
@@ -411,8 +417,8 @@ pub fn toggle(text: &str, sels: &[Sel], style: Style) -> Option<Out> {
         let range = sel.anchor.min(sel.head)..sel.anchor.max(sel.head);
         if range.is_empty() {
             let at = range.start;
-            let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
-            let line = line..text[line..].find('\n').map_or(text.len(), |i| line + i);
+            let line = line_start(text, at);
+            let line = line..line_end(text, line);
             // The space typed after a line's last word is not in its block.
             let found = blocks.iter().position(|(b, _)| b.start <= at && at <= b.end).or_else(|| {
                 let last = blocks.iter().rposition(|(b, _)| line.start <= b.start && b.end < at)?;
@@ -558,8 +564,8 @@ pub fn toggle(text: &str, sels: &[Sel], style: Style) -> Option<Out> {
 
 /// Whether the line at `at` is in a fence, front matter or an HTML block: a letter put there makes no text block.
 pub(crate) fn in_code(text: &str, at: usize) -> bool {
-    let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[line..].find('\n').map_or(text.len(), |i| line + i);
+    let line = line_start(text, at);
+    let end = line_end(text, line);
     let probe = format!("{}a{}", &text[..line], &text[end..]);
     !blocks(&probe).iter().any(|b| b.start == line)
 }

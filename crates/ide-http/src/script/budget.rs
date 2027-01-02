@@ -3,12 +3,14 @@ use ide_core::{CancellationToken, IdeError, IdeResult};
 use std::cell::Cell;
 use std::io::Read;
 use std::path::Path;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 pub(crate) const MAX_BYTES: usize = 64 << 20;
 
 pub(crate) struct Budget {
     pub cancel: CancellationToken,
+    /// What one script may take.
+    pub time: Duration,
     pub deadline: Cell<Option<Instant>>,
     remaining: Cell<usize>,
     exhausted: Cell<bool>,
@@ -24,6 +26,7 @@ impl Budget {
     pub fn new(cancel: &CancellationToken) -> Self {
         Self {
             cancel: cancel.clone(),
+            time: super::SCRIPT_TIME,
             deadline: Cell::new(None),
             remaining: Cell::new(MAX_BYTES),
             exhausted: Cell::new(false),
@@ -46,12 +49,16 @@ impl Budget {
         !self.exhausted.get() && !self.cancel.is_cancelled() && self.deadline.get().is_none_or(|at| Instant::now() < at)
     }
 
+    pub fn timed_out(&self) -> String {
+        format!("timed out after {} ms", self.time.as_millis())
+    }
+
     pub fn check(&self) -> IdeResult<()> {
         if self.cancel.is_cancelled() {
             return Err(IdeError::cancelled());
         }
         if self.deadline.get().is_some_and(|at| Instant::now() >= at) {
-            return Err(IdeError::invalid("pre-request script: timed out after 500 ms"));
+            return Err(IdeError::invalid(format!("pre-request script: {}", self.timed_out())));
         }
         if self.exhausted.get() {
             return Err(IdeError::invalid("pre-request script: out of memory (64 MB native work limit)"));

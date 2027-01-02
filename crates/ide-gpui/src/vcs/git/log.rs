@@ -1,5 +1,5 @@
-//! The Git tool window at the bottom, as the web log: branches tree, commit list with its graph, filter bar,
-//! details of the selected commit, and the diff of the shown commit or file.
+//! The Git tool window at the bottom: branches tree, commit list with its graph, filter bar, details of the selected
+//! commit, and the diff of the shown commit or file.
 
 mod branches;
 pub(crate) mod checks;
@@ -469,12 +469,19 @@ impl LogPanel {
             ide_host::ops::vcs::vcs_not_cherry_picked(&host, &w, None, source, "HEAD".into(), request).await
         });
         cx.spawn(async move |this, cx| {
-            let ids = task.await.ok().flatten();
+            let found = task.await;
             this.update(cx, |this, cx| {
-                if this.cherry_serial == serial {
-                    this.cherry = ids.map(|ids| ids.into_iter().collect());
-                    cx.notify();
+                if this.cherry_serial != serial {
+                    return;
                 }
+                match found {
+                    Ok(ids) => this.cherry = ids.map(|ids| ids.into_iter().collect()),
+                    Err(e) => {
+                        this.cherry_on = false;
+                        this.git.update(cx, |g, cx| g.fail(e.message, cx));
+                    }
+                }
+                cx.notify();
             })
             .ok();
         })

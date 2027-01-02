@@ -10,17 +10,19 @@
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
+
 use ide_core::error::ErrorKind;
 use ide_core::{ChangeSet, IdeError, IdeResult, Pos, Range, TextChange, TextEdit};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::borrow::Cow;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 pub use ropey;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LineEnding {
     #[default]
@@ -817,9 +819,35 @@ impl Document {
     }
 }
 
+/// The start of the line byte `at` of `text` is in.
+pub fn line_start(text: &str, at: usize) -> usize {
+    text[..at].rfind('\n').map_or(0, |i| i + 1)
+}
+
+/// The end of the line byte `at` of `text` is in, without its break.
+pub fn line_end(text: &str, at: usize) -> usize {
+    text[at..].find('\n').map_or(text.len(), |i| at + i)
+}
+
+/// The position of byte `at` of `text`. It reads the text up to there: a [`Document`] is quicker for many positions.
+pub fn pos_of(text: &str, at: usize) -> Pos {
+    let start = line_start(text, at);
+    Pos::new(text[..start].matches('\n').count() as u32, text[start..at].encode_utf16().count() as u32)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_byte_has_a_line_and_a_utf16_column() {
+        let text = "ab\né😀x\n";
+        let at = text.find('x').unwrap();
+        assert_eq!((line_start(text, at), line_end(text, at)), (3, text.len() - 1));
+        assert_eq!(pos_of(text, at), Pos::new(1, 3));
+        assert_eq!(pos_of(text, text.len()), Pos::new(2, 0));
+        assert_eq!(line_end("ab", 1), 2);
+    }
 
     fn tc(from: u32, to: u32, insert: &str) -> TextChange {
         TextChange { from, to, insert: insert.into() }

@@ -1,4 +1,4 @@
-//! The IDE's MCP server in the native window (`features/mcp`): a tool call that changes the project asks here first
+//! The IDE's MCP server in the native window: a tool call that changes the project asks here first
 //! (Allow / Deny); the server follows the `mcpServer.enabled` setting, switched in Tools and shown in the status bar.
 
 use crate::backend::Backend;
@@ -105,7 +105,7 @@ pub fn respond_with(
 }
 
 /// The run configuration of the agent tab `name` (`run_command`): the shell line runs with the terminal's shell and
-/// environment, on the target the user approved (`agentConfig.ts`).
+/// environment, on the target the user approved.
 pub fn agent_config(
     name: &str,
     command: &str,
@@ -146,12 +146,14 @@ pub fn unload_background(backend: &Backend, root: ide_core::IpcPath, cx: &App) -
     backend.call(cx, move |host, _| async move { mcp::mcp_unload_background_project(&host, root).await })
 }
 
-/// The focused editor as the server reports it: the selection in lines and UTF-16 columns, and its text up to 65536
-/// UTF-16 units.
+/// Most UTF-16 units of a selection the server hands out.
+const SELECTION_LIMIT: usize = 65_536;
+
+/// The focused editor as the server reports it: the selection in lines and UTF-16 columns, and its text up to
+/// [`SELECTION_LIMIT`].
 pub fn focused_editor(path: &std::path::Path, text: &str, sel: std::ops::Range<usize>) -> ide_host::mcp::FocusedEditor {
     let at = |offset: usize| {
-        let offset = offset.min(text.len());
-        let before = &text[..offset];
+        let before = &text[..text.floor_char_boundary(offset)];
         let line = before.matches('\n').count() as u32;
         let start = before.rfind('\n').map_or(0, |i| i + 1);
         ide_core::Pos { line, col: before[start..].encode_utf16().count() as u32 }
@@ -162,7 +164,7 @@ pub fn focused_editor(path: &std::path::Path, text: &str, sel: std::ops::Range<u
         .chars()
         .scan(0usize, |units, c| {
             *units += c.len_utf16();
-            (*units <= 65536).then_some(c)
+            (*units <= SELECTION_LIMIT).then_some(c)
         })
         .collect();
     ide_host::mcp::FocusedEditor {
@@ -261,7 +263,7 @@ impl Render for Confirm {
                         .p_2()
                         .rounded(metrics::control_radius())
                         .bg(p.island)
-                        .font_family(theme::CODE_FONT)
+                        .font_family(theme::code_family())
                         .text_size(metrics::fs_small())
                         .children(detail.lines().map(|l| div().child(l.to_owned())).collect::<Vec<_>>()),
                 )

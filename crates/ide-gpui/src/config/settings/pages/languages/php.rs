@@ -1,6 +1,6 @@
-//! Languages & Frameworks › PHP (web: `LanguagePages.tsx` `PhpPage`): the language level, formatter and folders the
-//! language server indexes, the project's PHPStan and Pint configurations, and the `php` that runs scripts, tests and
-//! tools, on this machine or in a run target. Writing a `languages.php.*` key reconfigures the language servers.
+//! Languages & Frameworks › PHP: the language level, formatter and folders the language server indexes, the project's
+//! PHPStan and Pint configurations, and the `php` that runs scripts, tests and tools, on this machine or in a run
+//! target. Writing a `languages.php.*` key reconfigures the language servers.
 
 use crate::app::locale::Note;
 use crate::config::settings::pages::sdk_picker;
@@ -231,7 +231,7 @@ fn version(draft: &Entity<Draft>, scope: PageScope, _: &mut Window, cx: &mut App
 }
 
 /// The version text the page shows, for tests.
-#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub fn version_for_test(cx: &App) -> Option<Result<(String, Option<String>), String>> {
     cx.try_global::<Version>()?.answer.clone().map(|a| a.map_err(|e| e.show()))
 }

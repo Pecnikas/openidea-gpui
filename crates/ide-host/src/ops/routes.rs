@@ -8,7 +8,6 @@ use ide_command::command;
 use ide_core::IdeResult;
 use rayon::prelude::*;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::cell::LazyCell;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
@@ -601,7 +600,7 @@ async fn route_sources(host: &Host, window: &str, kinds: &'static [RouteFiles]) 
 }
 
 /// One HTTP endpoint found in a route source.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Endpoint {
     /// `GET`, `POST`, ..., or `ANY` for a mapping without a method.
@@ -631,7 +630,7 @@ impl Endpoint {
 }
 
 /// A caller of an endpoint, as Find Clients lists it.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EndpointClient {
     /// `Class.method`
@@ -911,7 +910,7 @@ pub async fn routes_request(
 }
 
 /// Where the routes are that a call of an HTTP client in Python asks.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteCall {
     /// The path of the call, without its quotes: bytes of the asked text.
@@ -947,7 +946,7 @@ pub async fn routes_url(host: &Host, window: &str, endpoint: Endpoint) -> IdeRes
 }
 
 /// What Axum refuses about a path when it builds the router.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum RouteMistake {
     /// The path doesn't start with `/`.
@@ -962,7 +961,7 @@ pub enum RouteMistake {
     Captures { path: u32, handler: u32 },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RouteProblem {
     /// The path as it is written, with its quotes.

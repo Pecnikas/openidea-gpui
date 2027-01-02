@@ -8,11 +8,10 @@ use crate::model::session::{
 use ide_core::IpcPath;
 use ide_core::settings::AgentSkillMode;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
 /// Why a task needs the user's attention (native / in-app notify).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentAttentionReason {
     Finished,
@@ -20,7 +19,7 @@ pub enum AgentAttentionReason {
     Failed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentStatus {
     /// Creating the worktree / starting the agent.
@@ -38,7 +37,7 @@ pub enum AgentStatus {
 
 /// What a task's agent can do beyond a plain conversation, as it reported when its
 /// session started.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct AgentCapabilities {
     /// Images in messages.
@@ -55,11 +54,9 @@ pub struct AgentCapabilities {
     pub context_usage: bool,
     /// Audio in messages (`promptCapabilities.audio`).
     #[serde(default, skip_serializing_if = "is_false")]
-    #[specta(optional)]
     pub audio: bool,
     /// Native document attachments (e.g. PDF document blocks or document blobs).
     #[serde(default, skip_serializing_if = "is_false")]
-    #[specta(optional)]
     pub documents: bool,
 }
 
@@ -75,7 +72,7 @@ pub enum AgentShutdownReason {
 }
 
 /// Why an in-flight turn stopped before completing.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum InterruptionReason {
     WindowClose,
@@ -101,7 +98,7 @@ impl From<AgentShutdownReason> for InterruptionReason {
 }
 
 /// Recovery metadata recorded when an active turn was interrupted before finishing.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentInterrupted {
     pub reason: InterruptionReason,
@@ -115,7 +112,7 @@ pub struct AgentInterrupted {
 }
 
 /// Summary returned when reconciling interrupted tasks for a connected project window.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRecoveryReport {
     /// Unique identifier of this `AgentManager` process incarnation.
@@ -132,7 +129,7 @@ pub(super) fn is_false(b: &bool) -> bool {
     !*b
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Isolation {
     /// A new git worktree on its own branch.
@@ -143,7 +140,7 @@ pub enum Isolation {
 }
 
 /// File copies removed by checkpoint retention. Turn indices are zero-based.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExpiredCheckpoints {
     pub baseline: bool,
@@ -151,7 +148,7 @@ pub struct ExpiredCheckpoints {
     pub turns: u32,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTask {
     /// Original project folder; absent in tasks saved before per-task roots.
@@ -166,11 +163,9 @@ pub struct AgentTask {
     pub status: AgentStatus,
     /// The task's own turn has ended; only its subagents work or wait for input.
     #[serde(default, skip_serializing_if = "is_false")]
-    #[specta(optional)]
     pub turn_ended: bool,
     /// This task was imported from an external session.
     #[serde(default)]
-    #[specta(optional)]
     pub imported: bool,
     /// Next prompts the agent suggests (`prompt_suggestions_update`); gone once a turn starts, never saved.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -193,7 +188,6 @@ pub struct AgentTask {
     pub updated_ms: f64,
     /// Which file rollback points were removed by checkpoint retention.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub expired_checkpoints: Option<Box<ExpiredCheckpoints>>,
     /// The session's settings (model, mode, thinking effort…) as last reported, with the
     /// user's choices applied.
@@ -206,7 +200,6 @@ pub struct AgentTask {
     pub queue: Vec<AgentQueued>,
     /// Messages sent into the running turn that the agent has not taken yet, oldest first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[specta(optional)]
     pub steering: Vec<AgentQueued>,
     #[serde(default)]
     pub capabilities: AgentCapabilities,
@@ -229,7 +222,6 @@ pub struct AgentTask {
     pub skill_overrides: BTreeMap<String, AgentSkillMode>,
     /// Per-session memory overrides (auto-memory mode and per-entry modes), boxed to keep `AgentEvent::Task` small.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub memory_overrides: Option<Box<AgentMemoryOverrides>>,
     /// Token counts of the last turn and context compressions, when the agent reports them.
     // Boxed so that `AgentEvent::Task` stays within clippy's `large_enum_variant` bound on Windows.
@@ -247,11 +239,10 @@ pub struct AgentTask {
     pub recovery_window_mins: Option<u32>,
     /// Provenance metadata when this task was created or continued by an [`crate::automation::AgentAutomation`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub automation: Option<Box<crate::automation::AgentTaskAutomation>>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentSessionStats {
     /// The last turn's tokens (`session/prompt` result `usage`).
@@ -267,7 +258,7 @@ impl AgentImage {
     /// bytes, and a pasted image's declared type can be wrong (a browser's JPEG or WebP copied as
     /// `image/png`). Falls back to `mime_type` for formats not recognised here.
     pub fn media_type(&self) -> &str {
-        let head = crate::acp::normalize_base64(&self.data[..self.data.len().min(16)]);
+        let head = crate::model::base64(&self.data[..self.data.len().min(16)]);
         match head.as_slice() {
             [0x89, b'P', b'N', b'G', ..] => "image/png",
             [0xFF, 0xD8, 0xFF, ..] => "image/jpeg",
@@ -279,7 +270,7 @@ impl AgentImage {
 }
 
 /// A message to the agent: text, plus files to look at and images.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentPrompt {
     pub text: String,
@@ -288,12 +279,11 @@ pub struct AgentPrompt {
     /// The file open in the editor when the message was sent. Only a hint of where the user
     /// is looking; unlike `files`, its text is never embedded.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub editor: Option<EditorContext>,
 }
 
 /// The editor state the user's message was sent from.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorContext {
     pub path: IpcPath,
@@ -318,25 +308,24 @@ pub struct ScheduledTurnMeta {
     pub session_schedule_id: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentQueued {
     pub id: String,
     pub prompt: AgentPrompt,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(skip)]
     pub scheduled: Option<ScheduledTurnMeta>,
 }
 
 /// A setting chosen for a new task, by [`AgentConfigOption::id`].
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentConfigChoice {
     pub id: String,
     pub value: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentToolStatus {
     Pending,
@@ -345,7 +334,7 @@ pub enum AgentToolStatus {
     Failed,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct NewAgentTask {
     /// Validated by the host; defaults to the window project root.
@@ -366,7 +355,6 @@ pub struct NewAgentTask {
     pub skill_overrides: BTreeMap<String, AgentSkillMode>,
     /// Per-session memory overrides (auto-memory mode and per-entry modes).
     #[serde(default)]
-    #[specta(optional)]
     pub memory_overrides: Option<AgentMemoryOverrides>,
     /// Creates the task without sending `prompt` (it only names the task): the composer's
     /// `!` command runs in it first.
@@ -380,7 +368,7 @@ pub struct NewAgentTask {
 
 /// A file the task changed: against [`AgentTask::base_commit`], or against `HEAD` in the
 /// grouped view. A file already changed as the task started is compared with how it was then.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentChange {
     pub path: IpcPath,
@@ -395,7 +383,7 @@ pub struct AgentChange {
 }
 
 /// A commit made while the task ran, with the files it changed against its first parent.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCommit {
     pub id: String,
@@ -409,7 +397,7 @@ pub struct AgentCommit {
 }
 
 /// What one turn changed: how many files, and the lines it added and removed among them.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentTurnSummary {
     pub files: u32,
@@ -429,7 +417,7 @@ impl AgentTurnSummary {
 }
 
 /// Which comparison a rollback of the task's changes uses.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentChangesView {
     /// Everything since the task started: against the commit then, or the user's uncommitted
@@ -443,7 +431,7 @@ pub enum AgentChangesView {
 }
 
 /// A task's uncommitted files and the commits made since it started.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentChanges {
     /// Files changed against `HEAD`, less those changed before the task started and untouched since.
@@ -454,7 +442,7 @@ pub struct AgentChanges {
 }
 
 /// What accepting a worktree task's changes copied into the local checkout.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentAcceptOutcome {
     /// Relative paths copied into the checkout (uncommitted), including ones already identical.
@@ -464,7 +452,7 @@ pub struct AgentAcceptOutcome {
 }
 
 /// A file accept left alone, with why.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentAcceptSkipped {
     pub path: String,

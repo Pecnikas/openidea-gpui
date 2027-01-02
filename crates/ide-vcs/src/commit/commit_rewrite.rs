@@ -285,7 +285,7 @@ pub(crate) fn amend(
     let index_path = git.index_path();
     let index = read_index(&index_path)?;
     let scratch = tempfile::tempdir_in(&repo.git_dir)?;
-    let chosen = TempIndex::new(repo);
+    let chosen = TempIndex::new(&repo.git_dir);
     if let Some(index) = &index {
         fs::write(chosen.path(), index)?;
         // Split indexes refer to objects in the original per-worktree Git directory.
@@ -465,7 +465,7 @@ fn path_parents(path: &[u8]) -> impl Iterator<Item = &[u8]> {
 fn affected_index_entries(repo: &Repo, head: &str, index: Option<&[u8]>, paths: &[u8]) -> IdeResult<blake3::Hash> {
     let mut hash = blake3::Hasher::new();
     if let Some(index) = index {
-        let temp = TempIndex::new(repo);
+        let temp = TempIndex::new(&repo.git_dir);
         fs::write(temp.path(), index)?;
         let output = run_env(repo.root(), &["ls-files", "-v", "--stage", "-z"], None, &temp.env())?;
         let paths: HashSet<_> = paths.split(|&byte| byte == 0).filter(|path| !path.is_empty()).collect();
@@ -510,7 +510,7 @@ fn index_after_amend(repo: &Repo, original: Option<&[u8]>, paths: &[u8], selecte
     if paths.is_empty() {
         return Ok(None);
     }
-    let next = TempIndex::new(repo);
+    let next = TempIndex::new(&repo.git_dir);
     if let Some(original) = original {
         fs::write(next.path(), original)?;
     } else {
@@ -598,7 +598,7 @@ fn remaining_tree(repo: &Repo, id: &str, commit: &Commit, paths: &[PathBuf]) -> 
     }
     .stdout_str();
     let source = format!("--source={}", source_tree.trim());
-    let index = TempIndex::new(repo);
+    let index = TempIndex::new(&repo.git_dir);
     let env = index.env();
     let config = ["-c", "core.sparseCheckout=false", "-c", "index.sparse=false"];
     run_env(repo.root(), &[&config[..], &["read-tree", id]].concat(), None, &env)?;

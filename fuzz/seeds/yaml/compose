@@ -1,0 +1,12 @@
+services:
+  web:
+    image: "nginx:${TAG:-1}"
+    build: {context: ., target: app}
+    ports: ["80:80"]
+    depends_on: [db]
+    env_file: .env
+  db:
+    extends: web
+    networks: [n]
+networks:
+  n:

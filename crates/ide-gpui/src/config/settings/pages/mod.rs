@@ -1,6 +1,4 @@
-//! The built-in pages, registered the first time the Settings window opens. Each module mirrors a
-//! page group of the web version (`features/settings/pages/`) and lists the options the native app
-//! acts on.
+//! The built-in pages, registered the first time the Settings window opens.
 
 mod actions_on_save;
 mod appearance;
@@ -102,7 +100,7 @@ struct Detected {
 impl Global for Detected {}
 
 /// Supply an empty JDK scan for this test application, independent of the host's installations.
-#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub fn no_detected_jdks_for_test(cx: &mut App) {
     let cache = cx.default_global::<Detected>();
     cache.entries.retain(|(kind, _, _)| *kind != SdkKind::Jdk);

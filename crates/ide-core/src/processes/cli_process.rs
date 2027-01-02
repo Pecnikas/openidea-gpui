@@ -21,7 +21,7 @@ const KILL_GRACE: Duration = Duration::from_millis(20);
 
 /// How long output may keep arriving after the child exits before a run stops reading it.
 /// Absolute: a descendant that keeps writing must not hold the call open.
-const OUTPUT_AFTER_EXIT: Duration = Duration::from_secs(1);
+pub const OUTPUT_AFTER_EXIT: Duration = Duration::from_secs(1);
 
 /// How many of a streamed child's last non-blank stderr lines are kept for its error message.
 const STDERR_TAIL: usize = 20;
@@ -215,6 +215,21 @@ pub fn keep_stderr_line(tail: &mut Vec<String>, line: String) {
     }
 }
 
+/// A pipe of a child that is read while the child runs, for a caller that drives its own loop. A thread that reads to
+/// the end and is joined waits for ever when a program the child left running holds the pipe.
+pub struct PipeReader(SharedPipe);
+
+impl PipeReader {
+    pub fn start(pipe: impl Read + Send + 'static) -> Self {
+        Self(read_shared(pipe))
+    }
+
+    /// What the child wrote; call it once the child has exited.
+    pub fn finish(self) -> Vec<u8> {
+        collect_bytes(self.0, Instant::now() + OUTPUT_AFTER_EXIT)
+    }
+}
+
 type SharedPipe = (Arc<Mutex<Vec<u8>>>, mpsc::Receiver<()>);
 
 fn read_shared(mut pipe: impl Read + Send + 'static) -> SharedPipe {
@@ -235,15 +250,17 @@ fn read_shared(mut pipe: impl Read + Send + 'static) -> SharedPipe {
 }
 
 fn collect_shared(pipe: Option<SharedPipe>, deadline: Instant, decoding: Decoding) -> String {
-    let Some((buf, rx)) = pipe else { return String::new() };
+    pipe.map_or_else(String::new, |pipe| decoding.decode(&collect_bytes(pipe, deadline)).into_owned())
+}
+
+fn collect_bytes((buf, rx): SharedPipe, deadline: Instant) -> Vec<u8> {
     let left = deadline.saturating_duration_since(Instant::now());
     if left.is_zero() {
         let _ = rx.try_recv();
     } else {
         let _ = rx.recv_timeout(left);
     }
-    let bytes = buf.lock().clone();
-    decoding.decode(&bytes).into_owned()
+    std::mem::take(&mut *buf.lock())
 }
 
 enum Event {
