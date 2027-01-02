@@ -8,6 +8,7 @@
 //! A word that may be something else is left alone: `get` of a map or of another library is an ordinary function.
 
 mod api;
+mod imported;
 mod lexical;
 mod routes;
 mod scan;
@@ -72,6 +73,7 @@ pub fn kotlin_paints(text: &str, ktor: KtorVersion) -> Vec<(Range<usize>, Kotlin
     let tokens = scan::tokens(text);
     let mut reader = Reader::new(text, &tokens, ktor);
     reader.read();
+    imported::paint(text, &tokens, &mut reader.found);
     // The brace that closes a lambda is found with the one that opens it.
     reader.found.sort_unstable_by_key(|(range, _)| range.start);
     reader.found.dedup_by(|next, last| next.0.start < last.0.end);

@@ -1787,7 +1787,55 @@ fn the_run_point_at_a_line_is_the_innermost_declaration_around_it() {
 }
 
 #[test]
+fn tests_in_a_browser_run_with_their_own_runner() {
+    use crate::testing::testtree::{Framework, framework_of};
+    let dir = tempfile::tempdir().unwrap();
+    let suite = "test.describe('cart', () => {\n  test('adds (1)', async ({ page }) => {});\n});\n";
+    let imported = format!("import {{ test }} from '@playwright/test';\n{suite}");
+    let files = [
+        // Unit tests run with Vitest beside both.
+        ("package.json", r#"{"scripts": {"test": "vitest"}, "devDependencies": {"vitest": "^4", "cypress": "^16"}}"#),
+        ("playwright.config.ts", "export default defineConfig({ testDir: './e2e' });\n"),
+        ("e2e/cart.spec.ts", imported.as_str()),
+        ("e2e/own.spec.ts", suite),
+        ("src/cart.test.ts", "test('adds', () => {});\n"),
+        ("cypress.config.ts", "export default defineConfig({\n  e2e: {},\n  component: { devServer },\n});\n"),
+        ("cypress/e2e/cart.cy.ts", "describe('cart', () => {\n  it('adds', () => {});\n});\n"),
+        ("src/Cart.cy.tsx", "describe('cart', () => {\n  it('adds', () => {});\n});\n"),
+        ("tools/a.test.ts", "import { test } from \"bun:test\";\ntest('a', () => {});\n"),
+    ];
+    for (rel, text) in files {
+        let path = dir.path().join(rel);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let run = |rel: &str, at: usize| {
+        let text = std::fs::read_to_string(dir.path().join(rel)).unwrap();
+        config(&find(rel, &text)[at], &dir.path().join(rel), rel).unwrap()
+    };
+    let test = run("e2e/cart.spec.ts", 1);
+    assert_eq!(test.args, ["playwright", "test", "e2e/cart.spec.ts", "-g", r" cart adds \(1\)( @.*)?$"]);
+    assert_eq!((framework_of(&test), test.debug_adapter.as_deref()), (Some(Framework::Playwright), Some("js-debug")));
+    assert_eq!(run("e2e/cart.spec.ts", 0).args[4], " cart ");
+    assert_eq!(run("e2e/own.spec.ts", 1).args[0], "playwright", "the folder of its configuration");
+    assert_eq!(run("src/cart.test.ts", 0).args[0], "vitest");
+
+    let spec = run("cypress/e2e/cart.cy.ts", 1);
+    assert_eq!(spec.args, ["cypress", "run", "--spec", "cypress/e2e/cart.cy.ts"]);
+    assert_eq!((framework_of(&spec), spec.debug_adapter.as_deref()), (Some(Framework::Cypress), None));
+    assert_eq!(run("src/Cart.cy.tsx", 1).args[3..], ["src/Cart.cy.tsx", "--component"]);
+    let bun = run("tools/a.test.ts", 0);
+    assert_eq!(
+        (bun.command.as_str(), bun.args),
+        ("bun", vec!["test".into(), "./tools/a.test.ts".into(), "-t".into(), "^a$".into()])
+    );
+}
+
+#[test]
 fn test_scripts_name_their_runner() {
+    assert_eq!(script_runner("playwright test --ui"), Some(JsTestRunner::Playwright));
+    assert_eq!(script_runner("playwright install && cypress open"), None);
+    assert_eq!(script_runner("cypress run"), Some(JsTestRunner::Cypress));
     assert_eq!(script_runner("node --test --test-concurrency=1"), Some(JsTestRunner::NodeTest));
     assert_eq!(script_runner("node server.js --test"), None, "an argument of the program");
     assert_eq!(script_runner("tsc && mocha 'test/**/*.js'"), Some(JsTestRunner::Mocha));

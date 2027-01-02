@@ -155,7 +155,13 @@ impl Render for PlotsPanel {
                 .flex()
                 .justify_center()
                 .text_color(p.fg_muted)
-                .child("Figures that Python code shows with plt.show() appear here.")
+                // Without a width of its own the sentence would run out of a narrow window instead of wrapping.
+                .child(
+                    div()
+                        .min_w_0()
+                        .text_center()
+                        .child(crate::app::locale::text("Figures that Python code shows with plt.show() appear here.")),
+                )
                 .into_any_element();
         }
         let selected = self.selected.is_some();

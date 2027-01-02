@@ -1,4 +1,4 @@
-//! node:test, Mocha and Jasmine results: the reporter and hooks in `data/`, loaded
+//! node:test, Mocha, Jasmine and Playwright results: the reporter and hooks in `data/`, loaded
 //! through `NODE_OPTIONS`, print a record per finished test (`@@openidea:test@@{…}`). The test
 //! tree reads the records; the console hides them. Jest and Vitest print their own JSON report instead
 //! ([`ReportParser`]).
@@ -14,12 +14,14 @@ pub const MARK: &str = "@@openidea:test@@";
 const NODE_TEST_REPORTER: &str = include_str!("../../../data/nodeTestReporter.js");
 const MOCHA_HOOK: &str = include_str!("../../../data/mochaHook.js");
 const JASMINE_HOOK: &str = include_str!("../../../data/jasmineHook.js");
+const PLAYWRIGHT_HOOK: &str = include_str!("../../../data/playwrightHook.js");
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Runner {
     NodeTest,
     Mocha,
     Jasmine,
+    Playwright,
 }
 
 fn data_url(source: &str) -> String {
@@ -29,6 +31,8 @@ fn data_url(source: &str) -> String {
 static REPORTER: LazyLock<String> = LazyLock::new(|| format!("--test-reporter={}", data_url(NODE_TEST_REPORTER)));
 static MOCHA: LazyLock<String> = LazyLock::new(|| format!("--import={}", data_url(MOCHA_HOOK)));
 static JASMINE: LazyLock<String> = LazyLock::new(|| format!("--import={}", data_url(JASMINE_HOOK)));
+
+static PLAYWRIGHT: LazyLock<String> = LazyLock::new(|| format!("--import={}", data_url(PLAYWRIGHT_HOOK)));
 
 fn add_options(env: &mut BTreeMap<String, String>, added: &[&str]) {
     let options = env.get("NODE_OPTIONS").map(String::as_str).unwrap_or_default();
@@ -51,6 +55,7 @@ pub fn with_reporting(runner: Runner, env: &mut BTreeMap<String, String>) {
         }
         Runner::Mocha if !options.contains(MOCHA.as_str()) => add_options(env, &[&MOCHA]),
         Runner::Jasmine if !options.contains(JASMINE.as_str()) => add_options(env, &[&JASMINE]),
+        Runner::Playwright if !options.contains(PLAYWRIGHT.as_str()) => add_options(env, &[&PLAYWRIGHT]),
         _ => {}
     }
 }

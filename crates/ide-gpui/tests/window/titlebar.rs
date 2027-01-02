@@ -227,3 +227,32 @@ fn the_saved_choice_of_when_the_build_window_opens_wins(cx: &mut TestAppContext)
     build_project(&mut rig);
     assert!(!build_shown(&rig), "never: closed even after a failure");
 }
+
+/// Linux and Windows draw no menu by themselves: the button and the key open it in place of the toolbar.
+#[cfg(not(target_os = "macos"))]
+#[gpui_kit::test]
+fn the_main_menu_opens_from_its_button_and_its_key(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    rig.cx.run_until_parked();
+    let shown = |rig: &mut common::Rig| {
+        rig.cx.run_until_parked();
+        (rig.cx.debug_bounds("main-menu-bar").is_some(), rig.cx.debug_bounds("run-chooser").is_some())
+    };
+    assert_eq!(shown(&mut rig), (false, true));
+    let button = rig.cx.debug_bounds("main-menu").expect("the button");
+    rig.cx.simulate_click(button.center(), Modifiers::default());
+    assert_eq!(shown(&mut rig), (true, false));
+    rig.cx.simulate_keystrokes("escape");
+    assert_eq!(shown(&mut rig), (false, true));
+    rig.cx.simulate_keystrokes("alt-\\");
+    assert_eq!(shown(&mut rig), (true, false));
+}
+
+#[gpui_kit::test]
+fn about_names_the_version(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    rig.cx.update(|window, cx| rig.ws.update(cx, |w, cx| w.about(window, cx)));
+    let body = rig.ws.read_with(&rig.cx, |w, cx| w.overlay().read(cx).body().map(str::to_owned));
+    assert!(body.is_some_and(|b| b.contains(env!("CARGO_PKG_VERSION"))));
+}

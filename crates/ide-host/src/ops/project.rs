@@ -34,7 +34,7 @@ pub fn info(project: &Project) -> ProjectInfo {
     } else {
         custom.to_owned()
     };
-    let workspace = ide_workspace::workspace::Workspace::load(&project.root).ok().flatten();
+    let workspace = crate::project::workspace_of(&project.root, project.reach());
     ProjectInfo {
         trusted: project.is_trusted(),
         display_name: workspace

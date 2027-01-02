@@ -262,13 +262,21 @@ impl Run {
         // Swift Testing's event stream shares stdout with the readable output; the console shows only the latter.
         let swift = (testtree::framework_of(&config) == Some(testtree::Framework::Swift))
             .then(|| parking_lot::Mutex::new(crate::lang::native::swifttest::ConsoleFilter::default()));
+        // The JSON of Dart's reporter as readable lines.
+        let dart = crate::lang::mobile::flutter::darttests::reports(&config)
+            .then(|| parking_lot::Mutex::new(crate::lang::mobile::flutter::darttests::Console::default()));
         // The records of the IDE's JS test reporter are the test tree's, not the console's.
         let js_records = testtree::records_runner(&config)
             .map(|_| JsRecordFilter::default())
             .or_else(|| testtree::js_report(&config).map(JsRecordFilter::with_mark))
             .or_else(|| {
-                let php = testtree::framework_of(&config) == Some(testtree::Framework::Php);
-                php.then(|| JsRecordFilter::with_mark(crate::lang::php::phptests::MARK))
+                // Both print the messages of TeamCity.
+                let messages = match testtree::framework_of(&config) {
+                    Some(testtree::Framework::Php) => true,
+                    Some(testtree::Framework::Cypress) => crate::lang::web::cypress::reports(&config),
+                    _ => false,
+                };
+                messages.then(|| JsRecordFilter::with_mark(crate::lang::php::phptests::MARK))
             })
             .map(parking_lot::Mutex::new);
         let started = self.backend.call_trusted(cx, move |host, w| async move {
@@ -341,6 +349,23 @@ impl Run {
                     let rest = records.lock().flush();
                     if !rest.is_empty() {
                         output.send(render_chunk(OutputChunk::Stdout { text: rest }, pty));
+                    }
+                }
+                if let Some(console) = &dart {
+                    match &mut chunk {
+                        OutputChunk::Stdout { text } => {
+                            *text = console.lock().filter(text);
+                            if text.is_empty() {
+                                return;
+                            }
+                        }
+                        OutputChunk::System { .. } => {
+                            let rest = console.lock().flush();
+                            if !rest.is_empty() {
+                                output.send(render_chunk(OutputChunk::Stdout { text: rest }, pty));
+                            }
+                        }
+                        _ => {}
                     }
                 }
                 if let (Some(records), OutputChunk::Stdout { text }) = (&js_records, &mut chunk) {

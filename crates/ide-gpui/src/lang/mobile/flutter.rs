@@ -1,5 +1,7 @@
 //! Flutter run configurations and the line-oriented `flutter run --machine` protocol.
 
+pub mod darttargets;
+pub mod darttests;
 pub mod properties;
 
 use crate::exec::run::join_args;
@@ -57,6 +59,7 @@ pub fn arguments(params: &Params) -> Vec<String> {
 }
 
 pub fn prepare(config: &mut RunConfig, device: Option<&str>) {
+    darttargets::prepare(config, device);
     if config.kind != "flutter" {
         return;
     }

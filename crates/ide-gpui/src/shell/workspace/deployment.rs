@@ -5,6 +5,16 @@ use super::*;
 const DEPLOYMENT: &str = "deployment";
 const SSH_CONFIGS: &str = "ssh.configs";
 
+/// The password and whether to save it; `None` when cancelled.
+type Password = Option<(String, bool)>;
+
+/// A question for the password of a server, and who waits for the answer.
+pub(super) struct PasswordRequest {
+    title: String,
+    view: Entity<crate::infra::deploy::PasswordPrompt>,
+    waiting: Vec<futures::channel::oneshot::Sender<Password>>,
+}
+
 impl Workspace {
     /// The deployment settings in force for this window (the project's over the global ones), of the project's machine.
     pub fn deployment_settings(&self) -> ide_core::remote_settings::DeploymentSettings {
@@ -57,6 +67,11 @@ impl Workspace {
         self.deploy_dialog = None;
         if let Some(focus) = self.deploy_restore.take() {
             window.focus(&focus, cx);
+        }
+        // A question that waited for this dialog, or that it covered.
+        if let Some(view) = self.passwords.first().map(|p| p.view.clone()) {
+            view.update(cx, |v, cx| v.input.update(cx, |i, cx| i.focus(window, cx)));
+            self.show_deploy_dialog(view.into(), None, window, cx);
         }
         cx.notify();
     }
@@ -160,25 +175,34 @@ impl Workspace {
         rx
     }
 
+    /// Asks for a password. Remote Host and an upload may need one at the same time: for the same server both get the
+    /// one answer, for another one the question comes after the first.
     fn ask_password(
         &mut self,
         title: String,
         error: Option<String>,
         window: &mut Window,
         cx: &mut Context<Self>,
-    ) -> futures::channel::oneshot::Receiver<Option<(String, bool)>> {
+    ) -> futures::channel::oneshot::Receiver<Password> {
         let (tx, rx) = futures::channel::oneshot::channel();
-        let view = cx.new(|cx| crate::infra::deploy::PasswordPrompt::new(title, error, window, cx));
-        let mut tx = Some(tx);
-        cx.subscribe_in(&view, window, move |this, _, event: &crate::infra::deploy::PasswordEvent, window, cx| {
+        if let Some(asked) = self.passwords.iter_mut().find(|p| p.title == title) {
+            asked.waiting.push(tx);
+            return rx;
+        }
+        let view = cx.new(|cx| crate::infra::deploy::PasswordPrompt::new(title.clone(), error, window, cx));
+        cx.subscribe_in(&view, window, |this, view, event: &crate::infra::deploy::PasswordEvent, window, cx| {
             let crate::infra::deploy::PasswordEvent::Answer(answer) = event;
-            if let Some(tx) = tx.take() {
-                tx.send(answer.clone()).ok();
+            let Some(at) = this.passwords.iter().position(|p| p.view == *view) else { return };
+            for waiting in this.passwords.remove(at).waiting {
+                waiting.send(answer.clone()).ok();
             }
             this.close_deploy_dialog(window, cx);
         })
         .detach();
-        self.show_deploy_dialog(view.into(), None, window, cx);
+        self.passwords.push(PasswordRequest { title, view: view.clone(), waiting: vec![tx] });
+        if self.passwords.len() == 1 {
+            self.show_deploy_dialog(view.into(), None, window, cx);
+        }
         rx
     }
 

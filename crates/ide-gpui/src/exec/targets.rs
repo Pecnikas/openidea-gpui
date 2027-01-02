@@ -156,6 +156,7 @@ pub fn has_language(path: &Path) -> bool {
                 | "http"
                 | "rest"
                 | "swift"
+                | "dart"
         )
     )
 }
@@ -295,6 +296,7 @@ pub fn find(rel: &str, text: &str) -> Vec<Target> {
         Some("http" | "rest") => http(text),
         Some("gleam") => gleam(text, rel),
         Some("swift") => crate::lang::native::swift::targets(text, rel),
+        Some("dart") => crate::lang::mobile::flutter::darttargets::targets(text, rel),
         Some("c" | "cc" | "cpp" | "cxx" | "c++") => cpp(text),
         _ => Vec::new(),
     }
@@ -453,6 +455,9 @@ pub fn config_in(target: &Target, file: &Path, rel: &str, text: Option<&str>) ->
     let dir = file.parent()?;
     if rel.ends_with(".swift") {
         return crate::lang::native::swift::config(target, file, rel);
+    }
+    if rel.ends_with(".dart") {
+        return crate::lang::mobile::flutter::darttargets::config(target, file, rel, text);
     }
     let mut command_override = None::<String>;
     let mut env = std::collections::BTreeMap::new();

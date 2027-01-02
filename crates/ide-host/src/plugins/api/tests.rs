@@ -2444,7 +2444,7 @@ mod commit_draft_tests {
         let project_handle = host.project("main").unwrap();
         project_handle.refresh_backends();
         assert!(project_handle.content_roots().contains(&external));
-        assert!(crate::project::workspace_member_roots(&project_handle.root).is_empty());
+        assert!(crate::project::workspace_member_roots(&project_handle).is_empty());
         assert!(project_handle.backends().iter().any(|b| b.root() == external));
 
         let workspace = HostWorkspace(Arc::downgrade(&host));

@@ -31,7 +31,7 @@ pub fn config_icon(kind: &str, is_test: bool) -> &'static str {
         "gpui" | "diesel" => "file-rust",
         "gradle" => "file-gradle",
         "android" => "file-kotlin",
-        "flutter" => "file-dart",
+        "flutter" | "dart-test" => "file-dart",
         "maven" => "file-maven",
         "dotnet" | "dotnet-test" => "file-csharp",
         "go" => "file-go",
