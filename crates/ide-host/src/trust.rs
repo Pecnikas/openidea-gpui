@@ -361,7 +361,6 @@ impl crate::Host {
         Self::in_place(|| self.mcp_background.wait_for_open());
         for project in self.projects().into_iter().filter(|p| !p.light) {
             let trusted = self.trust.window_trusted(&project.root).unwrap_or(false);
-            let roots = project.content_roots();
             let previous = project.trusted.swap(trusted, std::sync::atomic::Ordering::AcqRel);
             // Notify workspace windows when a member's trust changes, even if the window's own
             // `window_trusted` boolean did not flip.
@@ -382,21 +381,29 @@ impl crate::Host {
                     }
                 }
             }
+            // The user's decisions say which folders a workspace file brings in, also where the window stays as it was.
+            let roots_moved = project.roots_moved();
+            let rescope = || {
+                project.refresh_index_scope();
+                let p = project.clone();
+                tokio::task::spawn_blocking(move || p.refresh_repositories());
+                project.sink.emit(ide_core::IdeEvent::ProjectRootsChanged { root: project.root.clone().into() });
+            };
             if previous == trusted {
+                if roots_moved {
+                    rescope();
+                }
                 // Reconfigure running LSP servers when an attached member or external content
                 // root's trust may have flipped so servers switch between project and bundled SDKs.
-                if member_trust_changed || roots.iter().any(|r| r != &project.root) {
+                if member_trust_changed || project.content_roots().iter().any(|r| r != &project.root) {
                     project.formats.reconfigure();
                     project.lsp.reconfigure().await;
                 }
                 continue;
             }
             // Maven reactor modules outside the project are content roots of a trusted project only.
-            if project.content_roots() != roots {
-                project.refresh_index_scope();
-                let p = project.clone();
-                tokio::task::spawn_blocking(move || p.refresh_repositories());
-                project.sink.emit(ide_core::IdeEvent::ProjectRootsChanged { root: project.root.clone().into() });
+            if roots_moved {
+                rescope();
             } else if !project.vcs_providers.is_empty() {
                 // Non-Git working copies are found in a trusted project only: they show up (or go) now.
                 let p = project.clone();

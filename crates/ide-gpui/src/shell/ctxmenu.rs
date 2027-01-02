@@ -474,6 +474,10 @@ pub fn menu_view(view: &DocView, window: &Window, cx: &mut Context<DocView>) -> 
                     Entry::Item("Copy JSON Pointer".into(), Box::new(crate::edit::actions::CopyJsonPointer), false),
                 );
             }
+            if view.language == "jsonl" {
+                let open = Box::new(crate::edit::actions::OpenRecordInScratch);
+                list.push(Entry::Item("Open Record in Scratch File".into(), open, false));
+            }
             list.push(Entry::Item(
                 "Compare with Clipboard".into(),
                 Box::new(crate::edit::actions::CompareWithClipboard),

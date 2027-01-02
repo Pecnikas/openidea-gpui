@@ -1,9 +1,13 @@
 //! The run icons of a justfile, `justfile` or `*.just`: its recipes and the configuration that runs one of them.
 //! Problems, completion and Go to Declaration are in `ide-formats`.
 
+use crate::app::locale;
 use crate::exec::targets::{Kind, Target};
+use crate::ui::prompt::{Choice, Overlay, Prompt, Validate};
+use gpui_kit::{App, Entity, Task, Window};
 use ide_run::RunConfig;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -86,9 +90,58 @@ pub fn config(recipe: &str, file: &Path, rel: &str) -> Option<RunConfig> {
     })
 }
 
+/// The parameters that the recipe of `config` can't run without, when the configuration gives it nothing. `text` is the
+/// file that has the recipe.
+pub fn missing_arguments(config: &RunConfig, text: &str) -> Vec<String> {
+    let recipe = match config.args.as_slice() {
+        [recipe] => recipe,
+        [flag, _, recipe] if flag == "--justfile" => recipe,
+        _ => return Vec::new(),
+    };
+    if config.kind != "just" {
+        return Vec::new();
+    }
+    let name = recipe.rsplit("::").next().unwrap_or(recipe);
+    let found = ide_formats::just::recipes(text).into_iter().find(|(_, n, _)| n == name);
+    found.map(|(_, _, needed)| needed).unwrap_or_default()
+}
+
+/// Asks for the values of `needed`, then hands over the configuration that gives them to its recipe.
+pub fn ask_arguments(
+    config: RunConfig,
+    needed: Vec<String>,
+    overlay: &Entity<Overlay>,
+    window: &mut Window,
+    cx: &mut App,
+    run: impl FnOnce(RunConfig, &mut Window, &mut App) + 'static,
+) {
+    let recipe = config.args.last().cloned().unwrap_or_default();
+    let prompt = Prompt {
+        title: locale::message("Run '{name}'", "name", &recipe),
+        body: locale::message("Values for its parameters, in this order: {names}", "names", &needed.join(", ")),
+        input: Some(String::new()),
+        choices: vec![
+            Choice::new("Run", move |typed, window, cx| {
+                let mut config = config;
+                config.args.extend(ide_run::import::split_args(&typed.unwrap_or_default()));
+                run(config, window, cx)
+            })
+            .primary(),
+            Choice::cancel(),
+        ],
+    };
+    let check: Validate = Rc::new(move |typed, _| {
+        let given = ide_run::import::split_args(&typed).len();
+        let left = needed.get(given..).filter(|left| !left.is_empty());
+        Task::ready(left.map(|left| locale::message("No value for {names}", "names", &left.join(", "))))
+    });
+    overlay.update(cx, |o, cx| o.ask_validated(prompt, check, window, cx));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use core::prelude::v1::test;
 
     #[test]
     fn each_recipe_has_an_icon() {
@@ -126,5 +179,18 @@ mod tests {
         assert_eq!((imported.args.as_slice(), imported.cwd.unwrap().0), (&["clean".to_owned()][..], root.join("app")));
         assert_eq!(of("test", "app/ci/mod.just").args, ["ci::test"]);
         assert_eq!(of("fmt", "tools.just").args, ["--justfile", "tools.just", "fmt"]);
+    }
+
+    #[test]
+    fn a_recipe_asks_for_what_it_cannot_run_without() {
+        let text = "build:\ndeploy env version='1' +hosts:\n";
+        let mut deploy = config("deploy", Path::new("/p/justfile"), "justfile").unwrap();
+        assert_eq!(missing_arguments(&deploy, text), ["env", "hosts"]);
+        deploy.args = vec!["ci::deploy".into()];
+        assert_eq!(missing_arguments(&deploy, text), ["env", "hosts"]);
+        deploy.args = vec!["deploy".into(), "prod".into()];
+        assert_eq!(missing_arguments(&deploy, text), [""; 0]);
+        let build = config("build", Path::new("/p/justfile"), "justfile").unwrap();
+        assert_eq!(missing_arguments(&build, text), [""; 0]);
     }
 }

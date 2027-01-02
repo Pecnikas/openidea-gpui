@@ -238,16 +238,20 @@ pub(super) fn jdk_download() -> crate::config::settings::Opt {
     )
 }
 
-/// Downloads JDK `version` with the progress and result of the workspace window `window` (the backend's window id).
-pub fn download_jdk(window: &str, version: u32, cx: &mut App) {
+/// What installs tools and shows how it goes, in the workspace window `window` (the backend's window id).
+fn tool_prompts(window: &str, cx: &App) -> Option<Entity<crate::code::toolprompt::ToolPrompts>> {
     let workspaces = crate::shell::workspace::Workspace::open_windows(cx);
     let ws = workspaces
         .iter()
         .filter_map(|w| w.upgrade())
         .find(|w| &*w.read(cx).backend().window == window)
-        .or_else(|| workspaces.iter().find_map(|w| w.upgrade()));
-    if let Some(ws) = ws {
-        let prompts = ws.read(cx).tool_prompts().clone();
+        .or_else(|| workspaces.iter().find_map(|w| w.upgrade()))?;
+    Some(ws.read(cx).tool_prompts().clone())
+}
+
+/// Downloads JDK `version` with the progress and result of the workspace window `window` (the backend's window id).
+pub fn download_jdk(window: &str, version: u32, cx: &mut App) {
+    if let Some(prompts) = tool_prompts(window, cx) {
         prompts.update(cx, |p, cx| p.download_jdk(version, false, cx));
     }
 }

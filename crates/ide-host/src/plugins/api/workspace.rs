@@ -26,7 +26,7 @@ impl HostWorkspace {
             .or_else(|| {
                 host.projects()
                     .into_iter()
-                    .find(|p| crate::project::workspace_member_roots(&p.root).iter().any(|m| m.as_path() == root))
+                    .find(|p| crate::project::workspace_member_roots(p).iter().any(|m| m.as_path() == root))
             })
     }
     fn projects(&self) -> Vec<Arc<crate::project::Project>> {
@@ -41,7 +41,7 @@ impl HostWorkspace {
 
     fn projects_covering<'a>(&self, root: &'a Path) -> impl Iterator<Item = Arc<crate::project::Project>> + 'a {
         self.projects().into_iter().filter(move |p| {
-            p.root == root || crate::project::workspace_member_roots(&p.root).iter().any(|m| m.as_path() == root)
+            p.root == root || crate::project::workspace_member_roots(p).iter().any(|m| m.as_path() == root)
         })
     }
 
@@ -65,7 +65,7 @@ impl HostWorkspace {
         }
         if let Some(project) = projects
             .iter()
-            .find(|project| crate::project::workspace_member_roots(&project.root).iter().any(|member| member == root))
+            .find(|project| crate::project::workspace_member_roots(project).iter().any(|member| member == root))
         {
             return Some(project.settings.read_effective(read));
         }
@@ -234,7 +234,7 @@ impl PluginWorkspace for HostWorkspace {
         // Matches must land in the project root or, for a project window group,
         // in any of its members.
         let mut roots = vec![root.to_path_buf()];
-        roots.extend(crate::project::workspace_member_roots(root));
+        roots.extend(crate::project::member_roots_in(&project, root));
         if limit == 0 {
             return Ok(ide_plugin::TextSearch::default());
         }
@@ -324,7 +324,7 @@ impl PluginWorkspace for HostWorkspace {
     fn projects(&self) -> Vec<PathBuf> {
         let mut roots: Vec<PathBuf> = HostWorkspace::projects(self)
             .iter()
-            .flat_map(|p| std::iter::once(p.root.clone()).chain(crate::project::workspace_member_roots(&p.root)))
+            .flat_map(|p| std::iter::once(p.root.clone()).chain(crate::project::workspace_member_roots(p)))
             .collect();
         roots.sort();
         roots.dedup();
@@ -332,7 +332,8 @@ impl PluginWorkspace for HostWorkspace {
     }
 
     fn member_roots(&self, root: &Path) -> Vec<PathBuf> {
-        crate::project::workspace_member_roots(root)
+        let project = HostWorkspace::projects(self).into_iter().find(|p| p.root == root);
+        project.map(|p| crate::project::workspace_member_roots(&p)).unwrap_or_default()
     }
 
     fn buffer_text(&self, path: &Path) -> Option<String> {
@@ -384,7 +385,7 @@ impl PluginWorkspace for HostWorkspace {
         };
         // The symbols of the requested root and, for a project window group, of
         // its members (a member's symbols are in the group's index).
-        let members = crate::project::workspace_member_roots(root);
+        let members = crate::project::member_roots_in(&project, root);
         let in_scope = |path: &Path| path.starts_with(root) || members.iter().any(|m| path.starts_with(m));
         let symbols = project
             .index
@@ -656,9 +657,7 @@ impl PluginWorkspace for HostWorkspace {
             .max_by_key(|p| p.root.as_os_str().len())
             // A project window group's member files report through the group's project.
             .or_else(|| {
-                projects
-                    .iter()
-                    .find(|p| crate::project::workspace_member_roots(&p.root).iter().any(|m| path.starts_with(m)))
+                projects.iter().find(|p| crate::project::workspace_member_roots(p).iter().any(|m| path.starts_with(m)))
             })
             .or_else(|| projects.first())
             .ok_or_else(|| HostError::NotFound("no project is open".into()))?;
@@ -678,7 +677,7 @@ impl PluginWorkspace for HostWorkspace {
             .or_else(|| {
                 HostWorkspace::projects(self)
                     .into_iter()
-                    .find(|p| crate::project::workspace_member_roots(&p.root).iter().any(|m| path.starts_with(m)))
+                    .find(|p| crate::project::workspace_member_roots(p).iter().any(|m| path.starts_with(m)))
             })
             .and_then(|p| p.vcs_encoding(path, None).ok())
             .unwrap_or_else(|| encoding_rs::UTF_8.into())

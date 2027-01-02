@@ -6171,7 +6171,7 @@ async fn allowed_for_semantics(
     limit: usize,
 ) -> ide_core::IdeResult<Vec<ide_plugin::Location>> {
     let mut roots = vec![root.to_path_buf()];
-    roots.extend(crate::project::workspace_member_roots(&project.root));
+    roots.extend(crate::project::workspace_member_roots(project));
     let mut outside: HashMap<PathBuf, bool> = HashMap::new();
     let mut allowed = Vec::new();
     for loc in locations {

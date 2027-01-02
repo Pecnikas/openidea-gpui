@@ -344,3 +344,11 @@ fn every_prefix_is_read() {
         }
     }
 }
+
+#[test]
+fn a_record_is_laid_out_over_several_lines() {
+    let laid = |line: &str| laid_out(line);
+    assert_eq!(laid("{\"a\": [1], \"b\": {}}\r").unwrap().trim_end(), "{\n  \"a\": [\n    1\n  ],\n  \"b\": {}\n}");
+    assert_eq!(laid("{\"a\": "), None);
+    assert_eq!(laid(""), None);
+}

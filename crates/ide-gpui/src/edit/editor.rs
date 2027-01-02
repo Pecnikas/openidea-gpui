@@ -342,6 +342,7 @@ pub struct DocView {
     pub sql: crate::database::sqlstrings::Check,
     pub cucumber: crate::testing::cucumber::Check,
     pub text_inspections: crate::code::analysis::textinspect::Check,
+    pub spelling: crate::code::analysis::spelling::Check,
     /// The tab stops of the snippet just inserted, while the user walks them.
     pub(crate) snippet: Option<Session>,
     /// The `{{ end }}`s added to a Go template that are still as they were written.
@@ -847,6 +848,7 @@ impl DocView {
         }
         if provider.is_some() && !info.read_only {
             crate::code::analysis::textinspect::install(&backend, &language, &info.path, &intel, &state, cx);
+            crate::code::analysis::spelling::install(&state, cx);
         }
         let find = crate::edit::find::Find::new(&state, window, cx);
         let rename_marks = crate::code::refactor::rename::new_marks(&state, cx);
@@ -1074,6 +1076,7 @@ impl DocView {
             go_jet: Default::default(),
             cucumber: Default::default(),
             text_inspections: Default::default(),
+            spelling: Default::default(),
             snippet: None,
             added_ends: Vec::new(),
             pending_end: None,
@@ -1187,6 +1190,7 @@ impl DocView {
         crate::lang::go::gojet::schedule(&mut this, true, cx);
         crate::testing::cucumber::schedule(&mut this, true, cx);
         crate::code::analysis::textinspect::schedule(&mut this, true, cx);
+        crate::code::analysis::spelling::schedule(&mut this, true, cx);
         this.ktlint_check(cx);
         this.check_requirements(cx);
         // The file may have its lost lines again since it was last open.

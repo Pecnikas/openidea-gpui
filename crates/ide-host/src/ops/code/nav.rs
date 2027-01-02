@@ -304,6 +304,147 @@ pub async fn nav_string_keys(
     result
 }
 
+/// The models that the string at the byte `at` of a Python file names for SQLAlchemy: `ForeignKey("users.id")`,
+/// `relationship("User")`. `None` for any other place. Cancellable.
+#[command(trust = always)]
+pub async fn nav_alchemy(
+    host: &Host,
+    window: &str,
+    path: PathBuf,
+    text: String,
+    at: u32,
+    request: RequestId,
+) -> IdeResult<Option<Vec<Location>>> {
+    let project = host.project(window)?;
+    let token = host.begin_request(request);
+    let result = blocking(move || {
+        let Some((name, _)) = ide_language::alchemy_name_at(&text, at as usize) else { return Ok(None) };
+        let mut files = vec![path.clone()];
+        for root in crate::project::navigation_roots(&project, &path) {
+            let query = ide_lsp::CandidateQuery {
+                word: name.word().to_owned(),
+                root,
+                languages: vec![LanguageId::new("python")],
+                limit: 500,
+                skip: Vec::new(),
+            };
+            files.extend(project.reference_candidates(&query, &token).files);
+        }
+        files[1..].sort();
+        files.dedup();
+        let mut found = Vec::new();
+        for (i, file) in files.into_iter().enumerate().filter(|(i, file)| *i == 0 || *file != path) {
+            if token.is_cancelled() {
+                return Err(ide_core::IdeError::cancelled());
+            }
+            let text = if i == 0 { Some(text.clone()) } else { crate::ops::js::string_keys::text_of(&project, &file) };
+            let Some(text) = text else { continue };
+            let pos = |byte| ide_text::pos_of(&text, byte);
+            for declared in ide_language::alchemy_declarations(&text, &name) {
+                let range = ide_core::Range { start: pos(declared.start), end: pos(declared.end) };
+                found.push(Location { path: file.clone().into(), range, uri: None });
+            }
+        }
+        Ok(Some(found))
+    })
+    .await;
+    host.end_request(request);
+    result
+}
+
+/// Where the environment variable at the byte `at` of `text` leads to: from code to the `.env` files that set it, from
+/// such a file to the code that reads it. `None` when no variable is there. Cancellable.
+#[command(trust = always)]
+pub async fn nav_env_vars(
+    host: &Host,
+    window: &str,
+    path: PathBuf,
+    text: String,
+    at: u32,
+    request: RequestId,
+) -> IdeResult<Option<Vec<Location>>> {
+    let project = host.project(window)?;
+    let token = host.begin_request(request);
+    let result = blocking(move || {
+        let language = project.languages.detect(&path, None).0;
+        let name = ide_language::env_name_at(&language, &text, at as usize).filter(|n| !n.name.is_empty());
+        let Some(name) = name else { return Ok(None) };
+        super::env_names::counterparts(&project, &path, &language, &name.name, &token).map(Some)
+    })
+    .await;
+    host.end_request(request);
+    result
+}
+
+/// The variables of the `.env` files around `path` for the name at the byte `at` of its `text`; `None` where code reads
+/// none. Names only.
+#[command(trust = always)]
+pub async fn nav_env_names(
+    host: &Host,
+    window: &str,
+    path: PathBuf,
+    text: String,
+    at: u32,
+) -> IdeResult<Option<super::test_ids::Names>> {
+    let project = host.project(window)?;
+    blocking(move || {
+        let language = project.languages.detect(&path, None).0;
+        if language == ide_language::DOTENV {
+            return Ok(None);
+        }
+        let Some(name) = ide_language::env_name_at(&language, &text, at as usize) else { return Ok(None) };
+        Ok(Some(super::env_names::names(&project, &path, name.range)))
+    })
+    .await
+}
+
+/// Where the name of an element that the text at the byte `at` of a UI test or of the code leads to: from a test to the
+/// elements that have it, from an element to the tests that look for it. `None` when no such name is there. Cancellable.
+#[command(trust = always)]
+pub async fn nav_test_ids(
+    host: &Host,
+    window: &str,
+    path: PathBuf,
+    text: String,
+    at: u32,
+    request: RequestId,
+) -> IdeResult<Option<Vec<Location>>> {
+    let project = host.project(window)?;
+    let token = host.begin_request(request);
+    let result = blocking(move || {
+        let language = project.languages.detect(&path, None);
+        let Some(id) = ide_language::test_id_at(&language.0, &text, at as usize) else { return Ok(None) };
+        super::test_ids::counterparts(&project, (&path, &text), &id, &token).map(Some)
+    })
+    .await;
+    host.end_request(request);
+    result
+}
+
+/// The names of elements that a test can look for at the byte `at` of `text`, in the order of the alphabet; `None`
+/// where no such name belongs. Cancellable.
+#[command(trust = always)]
+pub async fn nav_test_id_names(
+    host: &Host,
+    window: &str,
+    path: PathBuf,
+    text: String,
+    at: u32,
+    request: RequestId,
+) -> IdeResult<Option<super::test_ids::Names>> {
+    let project = host.project(window)?;
+    let token = host.begin_request(request);
+    let result = blocking(move || {
+        let language = project.languages.detect(&path, None);
+        let place = ide_language::test_id_place(&language.0, &text, at as usize);
+        let Some((kind, range)) = place else { return Ok(None) };
+        super::test_ids::names(&project, (&path, &text), kind, range, &token).map(Some)
+    })
+    .await;
+    host.end_request(request);
+    result
+}
+
 /// Custom properties declared in `doc` (from its current text, first) and in the project's
 /// other stylesheets (from the index, so kept up to date as files change).
 #[command(trust = always)]
@@ -1095,6 +1236,7 @@ ide_command::domain!(
     index_status,
     index_pause,
     mark_recent,
+    nav_alchemy,
     nav_document_file,
     nav_index_definitions,
     nav_symbols_named,
@@ -1116,6 +1258,10 @@ ide_command::domain!(
     nav_python_stubs,
     nav_resolve_module,
     nav_string_keys,
+    nav_env_names,
+    nav_env_vars,
+    nav_test_ids,
+    nav_test_id_names,
     path_completions,
     recent_files,
     remove_recent,

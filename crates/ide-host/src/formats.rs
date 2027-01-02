@@ -12,6 +12,7 @@ mod lines;
 mod names;
 pub mod needs;
 mod schemas;
+mod spring;
 
 pub use check::{Check, CheckedText, INSPECTIONS, MissingSchema};
 pub use ide_formats::markdown;
@@ -538,11 +539,16 @@ impl Formats {
     }
 
     pub async fn completion(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<CompletionList> {
+        let (root, settings) = (self.root.clone(), self.settings.effective());
         let items = self
             .ask(doc, move |of, context| {
                 let document = Document::new(&of.text);
                 let offset = document.pos_to_byte(pos);
-                let items = ide_formats::complete(of.file(), offset, context);
+                let spring = spring::of_properties(&root, &of.path, of.format, &settings);
+                let items = match spring {
+                    Some(keys) => keys.complete(&of.text, offset),
+                    None => ide_formats::complete(of.file(), offset, context),
+                };
                 let items = items.into_iter().enumerate().map(|(n, item)| completion(&document, &of.text, n, item));
                 items.collect::<Vec<_>>()
             })
@@ -551,10 +557,15 @@ impl Formats {
     }
 
     pub async fn hover(self: &Arc<Self>, doc: DocId, pos: Pos) -> Option<Hover> {
+        let (root, settings) = (self.root.clone(), self.settings.effective());
         self.ask(doc, move |of, context| {
             let document = Document::new(&of.text);
             let offset = document.pos_to_byte(pos);
-            let (span, value) = ide_formats::hover(of.file(), offset, context)?;
+            let spring = spring::of_properties(&root, &of.path, of.format, &settings);
+            let (span, value) = match spring {
+                Some(keys) => keys.hover(&of.text, offset)?,
+                None => ide_formats::hover(of.file(), offset, context)?,
+            };
             let contents = Markup { kind: "markdown".into(), value };
             Some(Hover { contents, range: Some(range(&document, &span)) })
         })

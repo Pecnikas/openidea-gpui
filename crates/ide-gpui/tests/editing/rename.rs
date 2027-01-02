@@ -66,6 +66,21 @@ fn typing_the_name_changes_its_occurrences_and_escape_restores_it(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn select_all_takes_the_name_and_not_the_file(cx: &mut TestAppContext) {
+    let (mut rig, _) = rig_fake(cx, &[("a.fk", BODY)]);
+    open(&mut rig, BODY.len());
+    start(&mut rig);
+    rig.cx.simulate_keystrokes("right");
+    rig.cx.simulate_keystrokes(if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" });
+    rig.cx.run_until_parked();
+    assert!(session(&rig), "the rename goes on");
+    rig.cx.simulate_input("bar");
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert_eq!(text(&rig), "let bar = 1;\nuse(bar);\n");
+}
+
+#[gpui_kit::test]
 fn enter_renames_through_the_server_from_the_original_text(cx: &mut TestAppContext) {
     let (mut rig, _) = rig_fake(cx, &[("a.fk", BODY)]);
     open(&mut rig, BODY.len());

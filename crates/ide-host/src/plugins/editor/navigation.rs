@@ -588,7 +588,7 @@ impl PluginHost {
         // A project window group's members are project scope: a member's file
         // is indexed into the group's graph like any file of the group root.
         let mut roots = vec![root.to_path_buf()];
-        roots.extend(crate::project::workspace_member_roots(root));
+        roots.extend(crate::project::member_roots_of_trusted(root));
         let real = ide_plugin::resolve_in_roots(&roots, &path.to_string_lossy()).map_err(IdeError::invalid)?;
         if real != path {
             return Err(IdeError::invalid("navigation requires a canonical project path"));
@@ -691,7 +691,7 @@ impl PluginHost {
             return Err(IdeError::unavailable("project is not trusted"));
         }
         let mut roots = vec![root.to_path_buf()];
-        roots.extend(crate::project::workspace_member_roots(root));
+        roots.extend(crate::project::member_roots_of_trusted(root));
         let mut summary = BatchIndexSummary::default();
         let mut prepared = Vec::with_capacity(snapshots.len());
         for snap in snapshots {

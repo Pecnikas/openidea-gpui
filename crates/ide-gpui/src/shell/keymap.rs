@@ -87,6 +87,7 @@ fn ctrl_shortcuts() -> Vec<KeyBinding> {
         KeyBinding::new("ctrl-k", GitCommit, ws),
         KeyBinding::new("ctrl-shift-k", GitPush, ws),
         KeyBinding::new("ctrl-alt-k", GitCommitAndPush, ws),
+        KeyBinding::new("alt-\\", crate::shell::mainmenu::ShowMainMenu, ws),
         KeyBinding::new("alt-1", ViewProject, ws),
         KeyBinding::new("alt-2", ViewBookmarks, ws),
         KeyBinding::new("alt-3", ViewFind, ws),
@@ -1078,6 +1079,11 @@ pub fn keymap_actions() -> Vec<KeymapAction> {
             "Delete to Word End in Different \"CamelHumps\" Mode",
         ),
         a::<crate::edit::actions::CopyJsonPointer>("Edit", "editor.copyJsonPointer", "Copy JSON Pointer"),
+        a::<crate::edit::actions::OpenRecordInScratch>(
+            "Edit",
+            "editor.openRecordInScratch",
+            "Open Record in Scratch File",
+        ),
         a::<CopyPathWithLineNumber>("Edit", "editor.copyPathWithLineNumber", "Copy Path with Line Number"),
         a::<CopyAbsolutePathWithLineNumber>(
             "Edit",
