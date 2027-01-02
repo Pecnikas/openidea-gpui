@@ -264,7 +264,11 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
             .keywords(&["ghost text", "inline suggestions", "full line completion"])
             .section(Section::plain(vec![
                 Opt::toggle("editor.inlineCompletion.enabled", "Enable inline completion").hint(
-                    "Gray suggestions at the caret from language servers and plugins that offer them. Tab accepts a suggestion, Escape dismisses it.",
+                    if ide_host::plugins::enabled() {
+                        "Gray suggestions at the caret from language servers and plugins that offer them. Tab accepts a suggestion, Escape dismisses it."
+                    } else {
+                        "Gray suggestions at the caret from language servers that offer them. Tab accepts a suggestion, Escape dismisses it."
+                    },
                 ),
                 Opt::toggle("editor.inlineCompletion.onlyOnPause", "Show only when typing pauses"),
                 Opt::int("editor.inlineCompletion.pauseMs", "Pause before a suggestion (ms)", 0, 3000),
