@@ -82,6 +82,7 @@ async fn pass_on(mut from: impl AsyncRead + Unpin, mut to: impl AsyncWrite + Unp
 type Server = (Arc<Host>, Arc<OnceLock<ide_jsonrpc::Peer>>);
 
 fn server(base: &Path) -> Server {
+    common::no_schemas(&base.join("data"));
     let slot = Arc::new(OnceLock::new());
     let sink = slot.clone();
     let host = Host::new(HostConfig {
