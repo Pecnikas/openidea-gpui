@@ -2582,7 +2582,7 @@ fn registry_agents_are_installed_and_removed(cx: &mut TestAppContext) {
     struct Reset;
     impl Drop for Reset {
         fn drop(&mut self) {
-            ide_agent::registry::use_local_index(None);
+            ide_agent::registry::use_local_index(Some(common::AGENT_REGISTRY.into()));
         }
     }
     let _reset = Reset;
