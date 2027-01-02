@@ -3,6 +3,7 @@
 //! declares what a name in them stands for.
 
 use ide_formats::ci::github::PROPERTIES;
+use ide_text::line_start;
 use regex::Regex;
 use std::ops::Range;
 use std::path::Path;
@@ -83,12 +84,12 @@ static ACTION: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
 });
 
 fn rows(rows: &[(&str, &'static str)]) -> Vec<(Regex, &'static str)> {
-    rows.iter().map(|(path, contexts)| (Regex::new(path).unwrap(), *contexts)).collect()
+    rows.iter().map(|(path, contexts)| (Regex::new(path).expect("a valid pattern"), *contexts)).collect()
 }
 
 macro_rules! regex {
     ($name:ident, $re:expr) => {
-        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).unwrap());
+        static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new($re).expect("a valid pattern"));
     };
 }
 // The keys whose whole value is an expression.
@@ -304,7 +305,7 @@ fn path_to(text: &str, node: Node<'_>) -> Option<Vec<String>> {
 /// The path of the scalar `at` is in or after on the same line, and the scalar's text up to `at`; no text after a bare
 /// `key:`.
 fn scalar_before<'a>(text: &'a str, root: Node<'_>, at: usize) -> Option<(Vec<String>, &'a str)> {
-    let line = text[..at].rfind('\n').map_or(0, |i| i + 1);
+    let line = line_start(text, at);
     let end = line + text[line..at].trim_end().len();
     let scalar_at = |at: usize| {
         let mut node = root.descendant_for_byte_range(at.checked_sub(1)?, at)?;

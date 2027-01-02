@@ -13,7 +13,6 @@ zip.workspace = true
 dunce.workspace = true
 serde.workspace = true
 serde_json = { workspace = true, features = ["raw_value"] }
-specta.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 blake3.workspace = true
@@ -38,6 +37,10 @@ flate2 = "1"
 rsa = { version = "0.10", features = ["pkcs1v15", "pkcs5"] }
 zeroize = "1"
 open = "5"
+
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

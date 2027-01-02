@@ -303,7 +303,7 @@ fn merge_saved_index(r: &Repo, snapshot: &str) -> IdeResult<Option<(String, Stri
         return Ok(None);
     }
     let before = run(r.root(), &["write-tree"], None)?.stdout_str().trim().to_owned();
-    let index = cli::TempIndex::new(r);
+    let index = cli::TempIndex::new(&r.git_dir);
     let env = index.env();
     cli::run_env(r.root(), &["read-tree", &before], None, &env)?;
     let apply = [&crate::changelist::patch::APPLY[..], &["--cached", "--3way", "-"]].concat();
@@ -486,7 +486,7 @@ fn restore_selected(
 }
 
 fn snapshot_tree(r: &Repo, base: &str, patch: &str, prefix: &str) -> IdeResult<String> {
-    let index = cli::TempIndex::new(r);
+    let index = cli::TempIndex::new(&r.git_dir);
     let env = index.env();
     cli::run_env(r.root(), &["read-tree", base], None, &env)?;
     if !patch.is_empty() {

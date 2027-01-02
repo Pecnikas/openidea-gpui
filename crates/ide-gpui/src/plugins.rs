@@ -1,5 +1,7 @@
-//! Plugins (`features/plugins`): the plugin host every window shares, the Plugins page (installed plugins and the
-//! marketplace, Install from Disk, Import IntelliJ Theme), plugin commands in Find Action, and plugin themes.
+//! Plugins: the plugin host every window shares, the Plugins page (installed plugins and the marketplace, Install from
+//! Disk, Import IntelliJ Theme), plugin commands in Find Action, and plugin themes.
+
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
 pub mod commit;
 pub mod editor;
@@ -14,6 +16,7 @@ pub mod view;
 mod window;
 
 use crate::backend::{Backend, BackendEvent, EVERY_WINDOW, Tagged};
+use crate::shell::workspace::Workspace;
 use crate::ui::theme::{self, metrics};
 use editor::decorations;
 use futures::channel::mpsc::UnboundedSender;
@@ -340,7 +343,7 @@ pub fn consent_text(preview: &InstallPreview) -> String {
     lines.join("\n")
 }
 
-/// OpenIDEA token ← IntelliJ `ui` keys, first present wins (`intellijTheme.ts`).
+/// OpenIDEA token ← IntelliJ `ui` keys, first present wins.
 const UI_KEYS: &[(&str, &[&str])] = &[
     ("--bg-app", &["Panel.background"]),
     ("--bg-frame", &["MainWindow.background", "MainToolbar.background", "Panel.background"]),
@@ -1223,6 +1226,7 @@ pub fn use_theme(backend: &Backend, plugin: &str, theme: &str, cx: &mut App) {
     let Some(plugins) = backend.plugins() else { return };
     let (host, window) = (backend.host.clone(), backend.window.to_string());
     let (plugin, theme) = (plugin.to_owned(), theme.to_owned());
+    let shown_in = backend.window.clone();
     let task = cx.background_spawn(async move {
         let active = plugins.set_theme(Some((&plugin, &theme)))?;
         let value = serde_json::to_string(&theme_ref(&plugin, &theme)).unwrap_or_default();
@@ -1233,16 +1237,22 @@ pub fn use_theme(backend: &Backend, plugin: &str, theme: &str, cx: &mut App) {
         Ok::<_, IdeError>(active)
     });
     cx.spawn(async move |cx| {
-        if let Ok(active) = task.await {
-            cx.update(|cx| {
-                apply_theme(active.as_ref(), cx);
-                // With the editor's font and colour scheme, which are not part of the appearance settings.
-                if let Some(settings) = Backend::settings(cx) {
-                    let system_dark = cx.window_appearance() == WindowAppearance::Dark;
-                    theme::set_setting(theme::Setting::from_settings(&settings), system_dark, cx);
+        let chosen = task.await;
+        cx.update(|cx| {
+            let active = match chosen {
+                Ok(active) => active,
+                Err(e) => {
+                    let text = crate::app::locale::message("Could not use the theme: {error}", "error", &e.message);
+                    return Workspace::notify_window(&shown_in, text, cx);
                 }
-            });
-        }
+            };
+            apply_theme(active.as_ref(), cx);
+            // With the editor's font and colour scheme, which are not part of the appearance settings.
+            if let Some(settings) = Backend::settings(cx) {
+                let system_dark = cx.window_appearance() == WindowAppearance::Dark;
+                theme::set_setting(theme::Setting::from_settings(&settings), system_dark, cx);
+            }
+        });
     })
     .detach();
 }

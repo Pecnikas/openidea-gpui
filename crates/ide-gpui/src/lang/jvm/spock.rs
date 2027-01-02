@@ -3,12 +3,13 @@
 //! with a `given:`, `when:`, `expect:`… label in its body, whichever base specification the class extends.
 
 use crate::exec::targets::{Kind, Target};
+use ide_text::line_start;
 use regex::Regex;
 use std::sync::LazyLock;
 
 macro_rules! patterns {
     ($($name:ident = $re:expr;)*) => {
-        $(static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new(&$re.replace("IDENT", IDENT)).unwrap());)*
+        $(static $name: LazyLock<Regex> = LazyLock::new(|| Regex::new(&$re.replace("IDENT", IDENT)).expect("a valid pattern"));)*
     };
 }
 
@@ -41,7 +42,7 @@ fn quote_at(src: &str, i: usize) -> Option<&'static str> {
     }
     let slashy = ["/", "$/"].into_iter().find(|q| rest.starts_with(q))?;
     // After an operand on the same line `/` divides.
-    let line = src[..i].rfind('\n').map_or(0, |n| n + 1);
+    let line = line_start(src, i);
     let before = src[src.floor_char_boundary(line.max(i.saturating_sub(100)))..i].trim_end();
     (!OPERAND.is_match(before) || KEYWORD.is_match(before)).then_some(slashy)
 }
@@ -209,7 +210,7 @@ pub fn targets(src: &str) -> Vec<Target> {
         let (outer, suite) = match scopes.last_mut() {
             Some(Scope::Other) => continue,
             Some(scope @ Scope::Method { .. }) => {
-                let line = code[..at].rfind('\n').map_or(0, |n| n + 1);
+                let line = line_start(&code, at);
                 let before = code[line..at].trim_end();
                 if (before.is_empty() || before.ends_with(['{', '}', ';']))
                     && BLOCK.is_match(&code[at..])

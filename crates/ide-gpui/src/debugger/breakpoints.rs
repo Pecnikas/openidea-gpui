@@ -119,6 +119,17 @@ impl Others {
     }
 }
 
+/// Writes what a store of all projects holds. A file that could not be loaded is kept beside it: `all` lacks it.
+fn replace<T: Serialize + serde::de::DeserializeOwned>(path: &Path, all: &T) -> std::io::Result<()> {
+    ide_core::user_file::keep_damaged::<T>(path).map_err(|e| std::io::Error::other(e.message))?;
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let temp = path.with_extension("json.tmp");
+    std::fs::write(&temp, serde_json::to_vec_pretty(all)?)?;
+    std::fs::rename(temp, path)
+}
+
 /// The function breakpoints and watchpoints of `root` in the file at `path`.
 pub fn load_others(path: &Path, root: &Path) -> Others {
     let all: BTreeMap<String, Others> =
@@ -139,12 +150,7 @@ fn save_others(path: &Path, root: &Path, others: &Others) -> std::io::Result<()>
     } else {
         all.insert(key, others);
     }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, serde_json::to_vec_pretty(&all)?)?;
-    std::fs::rename(temp, path)
+    replace(path, &all)
 }
 
 /// One edit in rows: it replaced `start..old_end` with text that now ends at `new_end` (row, column).
@@ -201,12 +207,15 @@ pub fn shift_by<T>(list: &mut Vec<T>, edit: RowEdit, at: impl Fn(&mut T) -> &mut
 
 type Files = BTreeMap<PathBuf, Vec<Bp>>;
 
+/// How long comparing two texts may take on the UI thread; what is left then counts as replaced.
+const DIFF_LIMIT: std::time::Duration = std::time::Duration::from_millis(200);
+
 /// Where each line of `old` is in `new`, a text another program or the host put in its place; none for lines that are
 /// gone. As many lines as before with other text (a formatter, a changed value) are the same lines rewritten.
 pub fn carried_rows(old: &str, new: &str) -> Vec<Option<u32>> {
     let split = |text| str::lines(text).collect::<Vec<_>>();
     let (a, b) = (split(old), split(new));
-    let deadline = std::time::Instant::now() + std::time::Duration::from_millis(200);
+    let deadline = std::time::Instant::now() + DIFF_LIMIT;
     let ops = similar::capture_diff_slices_deadline(similar::Algorithm::Myers, &a, &b, Some(deadline));
     let mut out = vec![None; a.len().max(1)];
     for op in ops {
@@ -296,12 +305,7 @@ pub fn save(path: &Path, root: &Path, files: &Files) -> std::io::Result<()> {
     } else {
         all.insert(key, files);
     }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, serde_json::to_vec_pretty(&all)?)?;
-    std::fs::rename(temp, path)
+    replace(path, &all)
 }
 
 /// A per-project list in the file at `path` (`{ root: [...] }`); a missing or broken file has none.
@@ -324,12 +328,7 @@ fn save_list<T: serde::Serialize + serde::de::DeserializeOwned>(
     } else {
         all.insert(key, serde_json::to_value(list)?);
     }
-    if let Some(dir) = path.parent() {
-        std::fs::create_dir_all(dir)?;
-    }
-    let temp = path.with_extension("json.tmp");
-    std::fs::write(&temp, serde_json::to_vec_pretty(&all)?)?;
-    std::fs::rename(temp, path)
+    replace(path, &all)
 }
 
 /// IntelliJ's class filter field: patterns split by spaces, commas or semicolons, `-` before an excluded one.
@@ -1273,5 +1272,36 @@ mod tests {
         bp.hit_condition = Some(" 3 ".into());
         let host = bp.to_host();
         assert_eq!((host.condition, host.hit_condition, host.enabled), (None, Some("3".into()), true));
+    }
+
+    #[test]
+    fn a_damaged_store_is_kept_when_breakpoints_are_saved() {
+        let dir = tempfile::tempdir().unwrap();
+        let damaged = r#"{"/p": {"/p/a.rs": [{"line": 3"#;
+        let root = Path::new("/p");
+        let others = Others {
+            functions: Vec::new(),
+            watchpoints: vec![Watchpoint {
+                data_id: "A#x".into(),
+                label: "x".into(),
+                access: "write".into(),
+                enabled: true,
+                adapter: None,
+                state: None,
+            }],
+        };
+        type Save<'a> = &'a dyn Fn(&Path) -> std::io::Result<()>;
+        let saves: [(&str, Save); 3] = [
+            ("lines.json", &|file| save(file, root, &Files::new())),
+            ("others.json", &|file| save_others(file, root, &others)),
+            ("list.json", &|file| save_list(file, root, &["x > 1".to_owned()])),
+        ];
+        for (name, save) in saves {
+            let file = dir.path().join(name);
+            std::fs::write(&file, damaged).unwrap();
+            save(&file).unwrap();
+            let kept = std::fs::read_to_string(dir.path().join(format!("{name}.damaged"))).unwrap();
+            assert_eq!(kept, damaged, "{name}");
+        }
     }
 }

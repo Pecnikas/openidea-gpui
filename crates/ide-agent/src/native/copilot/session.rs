@@ -57,7 +57,7 @@ impl CopilotShim {
         let cwd = str_param(params, "cwd")?;
         let catalog = self.models().await?;
         let defaults = fetch_user_defaults(self.copilot(), &self.args).await;
-        let settings = Settings::new(&catalog, &defaults);
+        let mut settings = Settings::new(&catalog, &defaults);
 
         let mut req = json!({
             "workingDirectory": cwd,
@@ -94,14 +94,18 @@ impl CopilotShim {
             .and_then(Value::as_str)
             .ok_or_else(|| error(codes::INTERNAL_ERROR, "Copilot returned no sessionId"))?
             .to_owned();
-        if settings.mode != Mode::Agent {
-            let _ =
-                self.call("session.mode.set", json!({ "sessionId": session_id, "mode": settings.mode.wire() })).await;
+        if settings.mode != Mode::Agent
+            && let Err(refused) = self.set_mode(&session_id, settings.mode).await
+        {
+            // The window shows the mode that Copilot is in, without what the refused one brought along.
+            let mode = settings.mode.name();
+            settings.mode = Mode::Agent;
+            settings.allow_all = defaults.allow_all.unwrap_or(false);
+            let text = format!("Copilot did not start in {mode} mode, it works as an agent: {}", refused.message);
+            let _ = self.to_client().notify(crate::acp::openidea::WARNING_NOTIFICATION, json!({ "message": text }));
         }
         if settings.allow_all {
-            let _ = self
-                .call("session.permissions.setApproveAll", json!({ "sessionId": session_id, "enabled": true }))
-                .await;
+            self.approve_all(&session_id).await;
         }
 
         let ephemeral = params.pointer("/_meta/openidea/ephemeral").and_then(Value::as_bool).unwrap_or(false);
@@ -112,6 +116,23 @@ impl CopilotShim {
             "sessionId": session_id,
             "configOptions": options,
         }))
+    }
+
+    async fn set_mode(&self, session_id: &str, mode: Mode) -> Result<(), ResponseError> {
+        self.call("session.mode.set", json!({ "sessionId": session_id, "mode": mode.wire() })).await.map(drop)
+    }
+
+    /// Whether Copilot runs commands without asking.
+    async fn set_approve_all(&self, session_id: &str, enabled: bool) -> Result<(), ResponseError> {
+        let params = json!({ "sessionId": session_id, "enabled": enabled });
+        self.call("session.permissions.setApproveAll", params).await.map(drop)
+    }
+
+    /// Without it Copilot asks, and the questions are answered here (`events.rs`).
+    async fn approve_all(&self, session_id: &str) {
+        if let Err(refused) = self.set_approve_all(session_id, true).await {
+            tracing::warn!("copilot session {session_id} does not approve by itself: {}", refused.message);
+        }
     }
 
     async fn fork_session(self: &Arc<Self>, params: &Value) -> Result<Value, ResponseError> {
@@ -327,23 +348,13 @@ impl CopilotShim {
                 self.call("session.model.switchTo", switch).await?;
             }
             MODE => {
-                let _ = self
-                    .call("session.mode.set", json!({ "sessionId": session_id, "mode": next_settings.mode.wire() }))
-                    .await;
+                self.set_mode(session_id, next_settings.mode).await?;
                 if next_settings.mode == Mode::Autopilot {
-                    let _ = self
-                        .call("session.permissions.setApproveAll", json!({ "sessionId": session_id, "enabled": true }))
-                        .await;
+                    self.approve_all(session_id).await;
                 }
             }
-            ALLOW_ALL => {
-                let _ = self
-                    .call(
-                        "session.permissions.setApproveAll",
-                        json!({ "sessionId": session_id, "enabled": next_settings.allow_all }),
-                    )
-                    .await;
-            }
+            ALLOW_ALL if next_settings.allow_all => self.approve_all(session_id).await,
+            ALLOW_ALL => self.set_approve_all(session_id, false).await?,
             _ => {}
         }
 

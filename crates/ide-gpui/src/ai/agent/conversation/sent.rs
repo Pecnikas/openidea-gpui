@@ -61,17 +61,19 @@ fn spans(text: &str) -> Vec<Span> {
     let free = |range: &Range<usize>| fences.iter().all(|f| f.end <= range.start || f.start >= range.end);
     let mut out: Vec<Span> = Vec::new();
     for m in HEADING.captures_iter(text).flatten() {
-        let (all, inner) = (m.get(0).unwrap().range(), m.get(2).unwrap().range());
+        let (Some(all), Some(inner)) = (m.get(0), m.get(2)) else { continue };
+        let (all, inner) = (all.range(), inner.range());
         out.push(Span { kind: Kind::Heading, all, inner });
     }
     for m in BULLET.captures_iter(text).flatten() {
-        let at = m.get(1).unwrap().end();
+        let Some(at) = m.get(1).map(|indent| indent.end()) else { continue };
         out.push(Span { kind: Kind::Bullet, all: at..at + 1, inner: at..at });
     }
     out.retain(|s| free(&s.all));
     for (kind, mark, pattern) in INLINE.iter() {
         for m in pattern.captures_iter(text).flatten() {
-            let all = m.get(1).unwrap().end()..m.get(0).unwrap().end();
+            let (Some(before), Some(whole)) = (m.get(1), m.get(0)) else { continue };
+            let all = before.end()..whole.end();
             let span = Span { kind: *kind, inner: all.start + mark..all.end - mark, all };
             let clear = |s: &Span| {
                 s.all.end <= span.all.start

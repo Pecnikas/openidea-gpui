@@ -1,7 +1,8 @@
-//! Gradle version catalogs (`gradle/libs.versions.toml`, catalogs declared in settings), as the web's
-//! `versionCatalog.ts`: in a build script, Go to Declaration on `libs.ktor.client` opens that alias in the TOML file.
+//! Gradle version catalogs (`gradle/libs.versions.toml`, catalogs declared in settings): in a
+//! build script, Go to Declaration on `libs.ktor.client` opens that alias in the TOML file.
 //! Read from the files themselves, no Gradle run.
 
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -156,10 +157,11 @@ pub fn declared_catalogs(settings: &str) -> Vec<Declared> {
             |\bval\s+(\w+)\s*(?::\s*[\w.]+(?:<[\w.]+>)?\s*)?\bby\s+(?:versionCatalogs\s*\.\s*)?
                 (?:creating|registering|getting|existing)\s*\{"#,
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
     static FROM: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"\bfrom(?:\s*\(\s*|\s+)(files(?:\s*\(\s*|\s+))?(?:"([^"\n]*)"|'([^'\n]*)')"#).unwrap()
+        Regex::new(r#"\bfrom(?:\s*\(\s*|\s+)(files(?:\s*\(\s*|\s+))?(?:"([^"\n]*)"|'([^'\n]*)')"#)
+            .expect("a valid pattern")
     });
     let mut out = Vec::new();
     for head in HEAD.captures_iter(settings) {
@@ -167,7 +169,7 @@ pub fn declared_catalogs(settings: &str) -> Vec<Declared> {
         let name = name.as_str().to_owned();
         let from = match head.name("chained") {
             // The argument itself: a computed one must not take the next catalog's.
-            Some(chained) => FROM.captures(&settings[chained.start()..]).filter(|m| m.get(0).unwrap().start() == 0),
+            Some(chained) => FROM.captures(&settings[chained.start()..]).filter(|m| m.get_match().start() == 0),
             None => {
                 let body = &settings[head.get(0).map_or(0, |m| m.end())..];
                 FROM.captures(&body[..body.find('}').unwrap_or(body.len())])
@@ -189,7 +191,7 @@ pub fn declared_catalogs(settings: &str) -> Vec<Declared> {
 pub fn build_root(script: &Path, root: &Path) -> (PathBuf, Option<String>) {
     let mut dir = script.parent().map(Path::to_path_buf);
     while let Some(d) = dir {
-        for name in ["settings.gradle.kts", "settings.gradle"] {
+        for name in super::GRADLE_SETTINGS {
             if let Ok(text) = std::fs::read_to_string(d.join(name)) {
                 return (d, Some(text));
             }
@@ -271,8 +273,8 @@ pub fn complete(script: &Path, root: &Path, text: &str, pos: usize) -> Option<(R
     if !has_accessors(script, root) {
         return None;
     }
-    let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
+    let start = line_start(text, pos);
+    let end = line_end(text, pos);
     let line = &text[start..end];
     let before = &line[..pos - start];
     if before.contains("//") || before.matches('"').count() % 2 == 1 || before.matches('\'').count() % 2 == 1 {

@@ -257,7 +257,7 @@ pub(crate) fn profiles(project: &Path) -> BTreeMap<String, Profile> {
 }
 
 /// A folder publish profile (`Properties/PublishProfiles/*.pubxml`).
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, specta::Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PublishProfile {
     pub name: String,
@@ -268,7 +268,7 @@ pub struct PublishProfile {
 }
 
 /// An application whose `Program` can run the migrations of a project.
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, specta::Type)]
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct StartupProject {
     pub path: ide_core::IpcPath,
@@ -276,7 +276,7 @@ pub struct StartupProject {
 }
 
 /// What the Publish and EF Core dialogs offer for one project.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, specta::Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectOptions {
     pub frameworks: Vec<String>,

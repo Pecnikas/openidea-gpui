@@ -8,7 +8,6 @@ use crate::ops::pytest_fixtures::{import_file, import_search};
 use ide_core::{Diagnostic, IpcPath, LanguageId, Location, Pos, Range, Severity};
 use ide_language::{PydanticLookup, PydanticModule, Syntax};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
@@ -19,7 +18,7 @@ const MAX_DEPTH: usize = 24;
 /// Imports followed to find where a name is defined.
 const MAX_REEXPORTS: usize = 6;
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PydanticFieldAt {
     /// The field name in the `field_validator` string at the position, and its declaration.
@@ -28,7 +27,7 @@ pub struct PydanticFieldAt {
     pub completions: Option<Vec<PydanticFieldItem>>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PydanticFieldReference {
     pub name: String,
@@ -37,7 +36,7 @@ pub struct PydanticFieldReference {
     pub definition: Option<Location>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PydanticFieldItem {
     pub name: String,

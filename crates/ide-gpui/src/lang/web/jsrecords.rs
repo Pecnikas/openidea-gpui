@@ -1,5 +1,5 @@
-//! node:test, Mocha and Jasmine results: the reporter and hooks in `data/` (from the web version), loaded
-//! through `NODE_OPTIONS`, print a record per finished test (`@@openidea:test@@{…}`, web `records.ts`). The test
+//! node:test, Mocha and Jasmine results: the reporter and hooks in `data/`, loaded
+//! through `NODE_OPTIONS`, print a record per finished test (`@@openidea:test@@{…}`). The test
 //! tree reads the records; the console hides them. Jest and Vitest print their own JSON report instead
 //! ([`ReportParser`]).
 
@@ -59,8 +59,9 @@ pub fn with_reporting(runner: Runner, env: &mut BTreeMap<String, String>) {
 /// `pattern`, in place of an earlier pattern: a `package.json` script's arguments can't carry it (`node --test`
 /// reads options only before its file patterns).
 pub fn with_name_pattern(env: &mut BTreeMap<String, String>, pattern: &str) {
-    static EARLIER: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r#"(^|\s)--test-name-pattern=(?:"(?:[^"\\]|\\.)*"|\S+)"#).unwrap());
+    static EARLIER: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r#"(^|\s)--test-name-pattern=(?:"(?:[^"\\]|\\.)*"|\S+)"#).expect("a valid pattern")
+    });
     let options = env.get("NODE_OPTIONS").map(String::as_str).unwrap_or_default();
     let kept = EARLIER.replace_all(options, "").trim().to_owned();
     env.insert("NODE_OPTIONS".into(), kept);
@@ -329,7 +330,7 @@ mod tests {
         assert!(RecordsParser.feed("@@openidea:test@@{not json").is_empty());
     }
 
-    /// Needs `node` 20 or newer, as the tests in `tests/javascript.rs`.
+    /// Needs `node` 20 or newer, as the tests in `tests/lang/javascript.rs`.
     #[test]
     fn a_failing_todo_test_of_node_is_not_a_failure() {
         let dir = tempfile::tempdir().unwrap();

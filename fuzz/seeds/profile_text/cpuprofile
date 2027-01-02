@@ -1,0 +1,1 @@
+{"nodes": [{"id": 1, "callFrame": {"functionName": "(root)", "scriptId": "0", "url": "", "lineNumber": -1, "columnNumber": -1}, "hitCount": 0, "children": [2]}, {"id": 2, "callFrame": {"functionName": "run", "scriptId": "1", "url": "file:///app/a%20b.js", "lineNumber": 3, "columnNumber": 1}, "hitCount": 2}], "startTime": 1, "endTime": 9, "samples": [2, 2], "timeDeltas": [1, 4]}

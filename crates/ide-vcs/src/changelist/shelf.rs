@@ -257,7 +257,7 @@ pub fn save(
 
 /// `before` with the text hunks (`@@`) of the unified diff `section` applied, each where it
 /// says; `None` when a hunk's old lines are not there. Property changes (`##`) are not text.
-fn apply_hunks(before: &str, section: &str) -> Option<String> {
+pub(crate) fn apply_hunks(before: &str, section: &str) -> Option<String> {
     let old: Vec<&str> = before.split_inclusive('\n').collect();
     let same = |a: &str, b: &str| a.strip_suffix('\n').unwrap_or(a) == b.strip_suffix('\n').unwrap_or(b);
     let mut out = String::with_capacity(before.len());
@@ -604,6 +604,7 @@ fn rename_entry(dir: &Path, name: &str) -> IdeResult<()> {
         files: vec![],
     });
     info.name = name.to_string();
+    ide_core::user_file::keep_damaged::<Info>(&dir.join(INFO))?;
     std::fs::write(dir.join(INFO), serde_json::to_vec_pretty(&info).map_err(|e| IdeError::internal(e.to_string()))?)?;
     Ok(())
 }
@@ -910,7 +911,7 @@ pub(crate) fn sync_restored<'a>(root: &Path, files: impl IntoIterator<Item = &'a
     Ok(())
 }
 
-#[derive(Serialize, Deserialize, specta::Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShelfDiffFile {
     pub path: String,

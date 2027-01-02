@@ -2,10 +2,9 @@
 //! targets (SSH, Docker, Compose). The fields hang off `Settings` in `settings.rs`.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// Tools › Remote Development. This is a user setting on the remote host.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RemoteDevelopmentSettings {
     /// Zero disables idle shutdown. Positive values from older configurations keep their meaning.
@@ -19,7 +18,7 @@ impl Default for RemoteDevelopmentSettings {
 }
 
 /// How an SSH connection authenticates.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SshAuth {
     Password,
@@ -31,7 +30,7 @@ pub enum SshAuth {
 }
 
 /// The kind of proxy an SSH connection goes through.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SshProxyKind {
     /// A direct connection.
@@ -44,7 +43,7 @@ pub enum SshProxyKind {
 }
 
 /// The proxy of an SSH configuration. Its password is a saved password, never part of the settings.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SshProxy {
     pub kind: SshProxyKind,
@@ -56,14 +55,14 @@ pub struct SshProxy {
 }
 
 /// Tools › SSH Configurations.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SshSettings {
     pub configs: Vec<SshConfiguration>,
 }
 
 /// A named SSH host, shared by terminals, deployment, run targets and data sources.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SshConfiguration {
     pub id: String,
@@ -104,7 +103,7 @@ impl SshConfiguration {
 }
 
 /// When local changes are uploaded to the default deployment server.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutoUpload {
     #[default]
@@ -116,7 +115,7 @@ pub enum AutoUpload {
 }
 
 /// Build, Execution, Deployment › Deployment (and its Options page).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DeploymentSettings {
     pub servers: Vec<DeploymentServer>,
@@ -153,7 +152,7 @@ impl Default for DeploymentSettings {
 }
 
 /// Named set of deployment servers that files are uploaded to together.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DeploymentGroup {
     pub id: String,
@@ -162,7 +161,7 @@ pub struct DeploymentGroup {
     pub servers: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DeploymentType {
     #[default]
@@ -175,7 +174,7 @@ pub enum DeploymentType {
 
 /// Host and login of an FTP / FTPS deployment server. The password is kept with
 /// the saved passwords, under the server's id.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FtpConnection {
     pub host: String,
@@ -194,7 +193,7 @@ impl Default for FtpConnection {
 }
 
 /// A deployment filesystem and how project folders map onto it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DeploymentServer {
     pub kind: DeploymentType,
@@ -213,7 +212,7 @@ pub struct DeploymentServer {
     pub excluded_paths: Vec<String>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct DeploymentMapping {
     /// Project-relative folder, or absolute inside the project; empty = the project root.
@@ -225,7 +224,7 @@ pub struct DeploymentMapping {
 }
 
 /// Where a run target runs configurations.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunTargetKind {
     /// Another machine over SSH, the project synchronised to its folder.
@@ -242,7 +241,7 @@ pub enum RunTargetKind {
 
 /// Build, Execution, Deployment › Run Targets: run configurations on another machine
 /// or in a container.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RunTarget {
     pub kind: RunTargetKind,
@@ -283,7 +282,7 @@ pub struct RunTarget {
 }
 
 /// A plugin-owned argv wrapper for project runs (API 1.4).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginRunTarget {
     pub id: String,
@@ -296,7 +295,7 @@ pub struct PluginRunTarget {
 }
 
 /// Per-command argv prefix and optional replacement working-directory arguments.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginCommandOverride {
     pub name: String,

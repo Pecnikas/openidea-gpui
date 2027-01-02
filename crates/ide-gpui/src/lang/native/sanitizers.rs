@@ -12,24 +12,26 @@ use regex::Regex;
 use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 actions!(sanitizers, [Up, Down, Left, Right, Open]);
 
-static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").unwrap());
+static ANSI: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x1b\[[0-9;]*[A-Za-z]").expect("a valid pattern"));
 /// `==4242==ERROR: AddressSanitizer: heap-use-after-free on address …`, `WARNING: ThreadSanitizer: data race (pid=…)`.
 static START: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(?:==\d+==\s*)?(?:ERROR|WARNING): (\w+Sanitizer): (.+)$").unwrap());
+    LazyLock::new(|| Regex::new(r"^(?:==\d+==\s*)?(?:ERROR|WARNING): (\w+Sanitizer): (.+)$").expect("a valid pattern"));
 /// UndefinedBehaviorSanitizer's `file:line:col: runtime error: message`.
 static RUNTIME_ERROR: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^(.+?):(\d+):(\d+): runtime error: (.+)$").unwrap());
-static SUMMARY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^SUMMARY: (\w+Sanitizer): (.+)$").unwrap());
+    LazyLock::new(|| Regex::new(r"^(.+?):(\d+):(\d+): runtime error: (.+)$").expect("a valid pattern"));
+static SUMMARY: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^SUMMARY: (\w+Sanitizer): (.+)$").expect("a valid pattern"));
 /// `#3 0x55e8a058dc83 in main /src/a.cpp:6:25`, ThreadSanitizer's `#0 bump() /src/a.cpp:3:53 (app+0xe0b1c)`.
 static FRAME: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*#(\d+)\s+(?:0x[0-9a-fA-F]+\s+)?(?:in\s+)?(.*)$").unwrap());
+    LazyLock::new(|| Regex::new(r"^\s*#(\d+)\s+(?:0x[0-9a-fA-F]+\s+)?(?:in\s+)?(.*)$").expect("a valid pattern"));
 /// `(app+0x2c344)`, `(/lib/libc.so.6+0x29d90)`, macOS's `(a.out:arm64+0x100003f2c)`.
-static MODULE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\(([^()\s]+)\+0x[0-9a-fA-F]+\)$").unwrap());
-static LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+)(?::(\d+))?$").unwrap());
+static MODULE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^\(([^()\s]+)\+0x[0-9a-fA-F]+\)$").expect("a valid pattern"));
+static LOCATION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.+?):(\d+)(?::(\d+))?$").expect("a valid pattern"));
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sanitizer {
@@ -272,12 +274,14 @@ impl Reports {
             let index = c[1].parse().unwrap_or(0);
             let frame = frame(index, &c[2], self.root.as_deref(), self.cwd.as_deref());
             let report = &mut self.reports[open];
-            if !self.in_trace || index == 0 {
-                let title = self.title.take().unwrap_or_else(|| "Stack trace".to_owned());
-                report.traces.push(Trace { title, frames: Vec::new() });
-                self.in_trace = true;
+            match report.traces.last_mut().filter(|_| self.in_trace && index != 0) {
+                Some(trace) => trace.frames.push(frame),
+                None => {
+                    let title = self.title.take().unwrap_or_else(|| "Stack trace".to_owned());
+                    report.traces.push(Trace { title, frames: vec![frame] });
+                    self.in_trace = true;
+                }
             }
-            report.traces.last_mut().unwrap().frames.push(frame);
             return true;
         }
         self.in_trace = false;
@@ -317,8 +321,6 @@ pub fn with_defaults(mut config: RunConfig) -> RunConfig {
     }
     config
 }
-
-// --- the tree ------------------------------------------------------------------------------------
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Row {
@@ -388,11 +390,11 @@ impl SanitizerPanel {
     }
 
     pub fn count(&self) -> usize {
-        self.feed.lock().unwrap().reports.len()
+        self.feed.lock().unwrap_or_else(PoisonError::into_inner).reports.len()
     }
 
     pub fn reports(&self) -> Vec<Report> {
-        self.feed.lock().unwrap().reports.clone()
+        self.feed.lock().unwrap_or_else(PoisonError::into_inner).reports.clone()
     }
 
     pub fn selected(&self) -> Option<Row> {
@@ -400,7 +402,7 @@ impl SanitizerPanel {
     }
 
     pub fn rows(&self) -> Vec<Row> {
-        let feed = self.feed.lock().unwrap();
+        let feed = self.feed.lock().unwrap_or_else(PoisonError::into_inner);
         let mut rows = Vec::new();
         for (r, report) in feed.reports.iter().enumerate() {
             rows.push(Row::Report(r));
@@ -418,7 +420,7 @@ impl SanitizerPanel {
     }
 
     fn has_children(&self, row: Row) -> bool {
-        let feed = self.feed.lock().unwrap();
+        let feed = self.feed.lock().unwrap_or_else(PoisonError::into_inner);
         match row {
             Row::Report(r) => feed.reports.get(r).is_some_and(|x| !x.traces.is_empty()),
             Row::Trace(r, t) => feed.reports.get(r).and_then(|x| x.traces.get(t)).is_some_and(|x| !x.frames.is_empty()),
@@ -476,7 +478,7 @@ impl SanitizerPanel {
     /// Opens a frame's line; a report opens its top project frame, a trace its first frame with a line.
     pub fn open(&mut self, row: Row, cx: &mut Context<Self>) {
         let target = {
-            let feed = self.feed.lock().unwrap();
+            let feed = self.feed.lock().unwrap_or_else(PoisonError::into_inner);
             match row {
                 Row::Report(r) => feed.reports.get(r).and_then(|x| x.top_frame()).and_then(Frame::target),
                 Row::Trace(r, t) => feed
@@ -500,7 +502,7 @@ impl SanitizerPanel {
 
     fn row_element(&self, k: usize, row: Row, cx: &mut Context<Self>) -> Option<AnyElement> {
         let p = *theme::palette(cx);
-        let feed = self.feed.lock().unwrap();
+        let feed = self.feed.lock().unwrap_or_else(PoisonError::into_inner);
         let (depth, selector, chevron, icon, text, detail, muted) = match row {
             Row::Report(r) => {
                 let report = feed.reports.get(r)?;

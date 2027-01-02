@@ -9,6 +9,7 @@ pub mod devices;
 pub mod preview;
 pub mod unittests;
 
+use crate::lang::jvm::build::{GRADLE_SCRIPTS, GRADLE_SETTINGS};
 use crate::shell::workspace::Workspace;
 use crate::ui::chooser::{Item, Picked};
 use crate::ui::prompt::Level;
@@ -51,7 +52,7 @@ impl AppModule {
 
 fn quoted(key: &str) -> Regex {
     // `applicationId = "x"`, `applicationId "x"`, `applicationId("x")`, single or double quotes.
-    Regex::new(&format!(r#"\b{key}\s*(?:=\s*|\(\s*)?["']([A-Za-z_][\w.]*)["']"#)).unwrap()
+    Regex::new(&format!(r#"\b{key}\s*(?:=\s*|\(\s*)?["']([A-Za-z_][\w.]*)["']"#)).expect("a valid pattern")
 }
 
 static APPLICATION_ID: LazyLock<Regex> = LazyLock::new(|| quoted("applicationId"));
@@ -61,11 +62,11 @@ static DEBUG_SUFFIX: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r#"(?s)(?:\bdebug|getByName\(\s*["']debug["']\s*\))\s*\{[^}]*?\bapplicationIdSuffix\s*(?:=\s*|\(\s*)?["']([^"']*)["']"#,
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
 static APP_PLUGIN: LazyLock<Regex> = LazyLock::new(|| {
     // `id("com.android.application")`, `apply plugin: 'com.android.application'`, `alias(libs.plugins.android.application)`.
-    Regex::new(r#"com\.android\.application|plugins\.android\.application\b"#).unwrap()
+    Regex::new(r#"com\.android\.application|plugins\.android\.application\b"#).expect("a valid pattern")
 });
 
 /// What a build script says about an app module, or `None` when it does not apply the application plugin.
@@ -88,7 +89,7 @@ pub fn read_script(text: &str) -> Option<(Option<String>, Option<String>)> {
 /// The folder `dir` is a Gradle module of: the nearest one up to `root` with a `settings.gradle(.kts)` (Flutter and
 /// React Native keep theirs in `android/`), else `root`.
 fn gradle_root(dir: &Path, root: &Path) -> PathBuf {
-    let has_settings = |d: &Path| ["settings.gradle.kts", "settings.gradle"].iter().any(|f| d.join(f).is_file());
+    let has_settings = |d: &Path| GRADLE_SETTINGS.iter().any(|f| d.join(f).is_file());
     dir.ancestors().take_while(|d| d.starts_with(root)).find(|d| has_settings(d)).unwrap_or(root).to_path_buf()
 }
 
@@ -101,7 +102,7 @@ pub fn app_modules(root: &Path) -> Vec<AppModule> {
 }
 
 fn walk(root: &Path, dir: &Path, depth: usize, out: &mut Vec<AppModule>) {
-    for script in ["build.gradle.kts", "build.gradle"] {
+    for script in GRADLE_SCRIPTS {
         if let Ok(text) = std::fs::read_to_string(dir.join(script)) {
             if let Some((application_id, namespace)) = read_script(&text) {
                 let rel = dir.strip_prefix(gradle_root(dir, root)).unwrap_or(dir);

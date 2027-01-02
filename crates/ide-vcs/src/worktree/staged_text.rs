@@ -7,7 +7,6 @@ use gix::index::entry::{Flags, Mode, Stage};
 use ide_core::error::ErrorKind;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 use crate::api::Repo;
 use crate::cli::TempIndex;
@@ -17,21 +16,21 @@ use crate::worktree::diff::{normalize_eol, replace_text};
 use crate::worktree::text_encoding::{TextEncoding, decode, encode, has_bom, is_binary};
 use crate::{ApplyCommitReview, write};
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct StagedText {
     pub text: String,
     /// Identifies the index entry, including its mode, when this text was read.
     pub version: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 pub struct StagedTextEdit {
     pub path: IpcPath,
     pub version: String,
     pub text: String,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StagingLineHunk {
     pub kind: HunkKind,
@@ -47,7 +46,7 @@ pub struct StagingLineHunk {
     pub unstaged: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StagingLineHunks {
     pub index_version: String,
@@ -121,7 +120,7 @@ pub(crate) fn replace_staged_blob(
     if index_entry(&repo, rel)? != staged {
         return Err(stale());
     }
-    let scratch = TempIndex::new(r);
+    let scratch = TempIndex::new(&r.git_dir);
     if path_to_index.is_file() {
         fs::copy(&path_to_index, scratch.path())?;
     }
@@ -141,7 +140,7 @@ pub(crate) fn apply_to_index(r: &Repo, paths: &[String], patch: &[u8]) -> IdeRes
     if entries()? != made_for {
         return Err(stale());
     }
-    let scratch = TempIndex::new(r);
+    let scratch = TempIndex::new(&r.git_dir);
     if path_to_index.is_file() {
         fs::copy(&path_to_index, scratch.path())?;
     }
@@ -259,7 +258,7 @@ impl Repo {
 
         // Let Git update the complete index, including its extensions, while its usual
         // lock protects the input version and prevents a concurrent writer from losing edits.
-        let scratch = TempIndex::new(self);
+        let scratch = TempIndex::new(&self.git_dir);
         fs::copy(&path_to_index, scratch.path())?;
         let id = write::write_index_blob(self, &rel, &contents, &scratch.env())?;
         publish_index(lock, &path_to_index, &scratch)?;
@@ -281,7 +280,7 @@ impl Repo {
         let review = self.require_apply_review(checkpoint, cancel)?;
         let mut paths = review.paths.iter().map(|path| self.rel_path(&path.0)).collect::<IdeResult<HashSet<_>>>()?;
         let index = repo.open_index().map_err(gx)?;
-        let scratch = TempIndex::new(self);
+        let scratch = TempIndex::new(&self.git_dir);
         fs::copy(&index_path, scratch.path())?;
         for edit in edits {
             if cancel.is_cancelled() {

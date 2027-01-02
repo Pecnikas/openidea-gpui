@@ -215,6 +215,7 @@ impl Git {
     pub fn show_commit(&mut self, id: String, cx: &mut Context<Self>) {
         self.selected = Some(id.clone());
         self.commit_files.clear();
+        self.commit_files_error = None;
         self.load_containing(id.clone(), cx);
         let files = self.backend.call(cx, {
             let id = id.clone();
@@ -222,10 +223,13 @@ impl Git {
         });
         let wanted = id.clone();
         cx.spawn(async move |this, cx| {
-            let files = files.await.unwrap_or_default();
+            let files = files.await;
             this.update(cx, |this, cx| {
                 if this.selected.as_deref() == Some(wanted.as_str()) {
-                    this.commit_files = files;
+                    match files {
+                        Ok(files) => this.commit_files = files,
+                        Err(e) => this.commit_files_error = Some(e.message),
+                    }
                     cx.notify();
                 }
             })
@@ -336,7 +340,7 @@ fn branch_ref(branches: &[Branch], name: String) -> String {
 
 /// `2024-05-17` for a Unix time in milliseconds (UTC).
 pub fn date(ms: f64) -> String {
-    let days = (ms / 86_400_000.0).floor() as i64;
+    let days = (ms / DAY_MS).floor() as i64;
     let z = days + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z.rem_euclid(146_097);

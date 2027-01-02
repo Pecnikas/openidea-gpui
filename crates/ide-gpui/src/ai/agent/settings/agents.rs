@@ -1,9 +1,9 @@
-//! Agent setup (`AgentList.tsx`, `LocalCliUpdate.tsx`): the Agents page of Agent Settings. It lists the built-in,
-//! custom and ACP Registry agents with where their command comes from, tests one by starting it, edits a built-in
-//! agent's executable, additional arguments and environment (staged until Apply), adds, imports (`acp.json`) and
-//! removes custom agents, starts an agent's sign-in in a Terminal tab, checks npm-installed CLIs for updates, and picks
-//! the agent new tasks start with. Agents of the ACP Registry (`registry.ts`) are offered under Available, installed
-//! with their progress (and Cancel), updated when the registry has a newer version, and removed.
+//! Agent setup: the Agents page of Agent Settings. It lists the built-in, custom and ACP Registry agents with where
+//! their command comes from, tests one by starting it, edits a built-in agent's executable, additional arguments and
+//! environment (staged until Apply), adds, imports (`acp.json`) and removes custom agents, starts an agent's sign-in in
+//! a Terminal tab, checks npm-installed CLIs for updates, and picks the agent new tasks start with. Agents of the ACP
+//! Registry are offered under Available, installed with their progress (and Cancel), updated when the registry has a
+//! newer version, and removed.
 
 use super::mcp::{join_args, split_args};
 use super::providers::agent_protocols;
@@ -98,7 +98,7 @@ pub struct CustomForm {
     pub error: Option<String>,
 }
 
-/// The id a custom agent named `name` is saved under, as upstream's `slugifyId`.
+/// The id a custom agent named `name` is saved under.
 pub fn slug(name: &str) -> String {
     let mut out = String::new();
     for c in name.chars().flat_map(char::to_lowercase) {
@@ -178,7 +178,7 @@ pub fn runnable(agent: &AgentProvider) -> bool {
     agent.installed || agent.source != AgentSource::Builtin || agent.command_overridden
 }
 
-/// Whether the agent runs the copy of its CLI that OpenIDEA installed (`usesManagedCli`).
+/// Whether the agent runs the copy of its CLI that OpenIDEA installed.
 pub fn uses_managed_cli(agent: &AgentProvider) -> bool {
     agent.source == AgentSource::Builtin
         && agent.installed
@@ -208,7 +208,7 @@ pub fn copy_name(base: &AgentProvider, providers: &[AgentProvider]) -> String {
         .unwrap_or_default()
 }
 
-/// How to give a copy of `base` its own configuration (`copyEnvHint`).
+/// How to give a copy of `base` its own configuration.
 fn copy_env_hint(base: &str) -> &'static str {
     match base {
         "claude" => "Set CLAUDE_CONFIG_DIR to give this copy its own configuration and sign-in.",
@@ -237,7 +237,7 @@ pub fn install_text(install: &Install) -> String {
     }
 }
 
-/// Where the agent's command comes from (`providerStatus`).
+/// Where the agent's command comes from.
 pub fn provider_status(agent: &AgentProvider) -> String {
     match &agent.source {
         AgentSource::Registry { version, .. } => format!("ACP Registry \u{b7} {version}"),
@@ -265,7 +265,7 @@ pub fn probe_summary(probe: &AgentProbe) -> String {
     format!("{name} \u{b7} {}", probe.protocol)
 }
 
-/// What an update check found (`LocalCliUpdate.tsx`).
+/// What an update check found.
 pub fn update_text(update: &Update) -> (String, bool) {
     match update {
         Update::Checking => ("Checking\u{2026}".into(), false),
@@ -325,7 +325,7 @@ pub fn update_text(update: &Update) -> (String, bool) {
     }
 }
 
-fn is_claude(agent: &AgentProvider) -> bool {
+pub(super) fn is_claude(agent: &AgentProvider) -> bool {
     agent.base.as_deref().unwrap_or(&agent.id) == "claude"
 }
 

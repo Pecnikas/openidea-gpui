@@ -1,11 +1,9 @@
 //! What the database tools show: sources, schemas, tables and pages.
 
-use crate::conn::QueryResult;
 use crate::source::{DataSource, DbDriver};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbTableKind {
     Table,
@@ -26,7 +24,7 @@ impl DbTableKind {
 }
 
 /// Schema objects other than tables and columns (Go to DDL, Drop).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbObjectKind {
     Function,
@@ -36,7 +34,7 @@ pub enum DbObjectKind {
     Sequence,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbTriggerInfo")]
 pub struct TriggerInfo {
@@ -47,7 +45,7 @@ pub struct TriggerInfo {
     pub events: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbRoutineInfo")]
 pub struct RoutineInfo {
@@ -59,7 +57,7 @@ pub struct RoutineInfo {
     pub returns: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbSequenceInfo")]
 pub struct SequenceInfo {
@@ -68,7 +66,7 @@ pub struct SequenceInfo {
 }
 
 /// An Oracle package (its procedures and functions are not listed separately).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbPackageInfo")]
 pub struct PackageInfo {
@@ -76,7 +74,7 @@ pub struct PackageInfo {
 }
 
 /// A schema's routines (procedures and functions), packages and sequences.
-#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbSchemaObjects")]
 pub struct SchemaObjects {
@@ -89,7 +87,7 @@ pub struct SchemaObjects {
 }
 
 /// A schema object the tree lists by name under a folder of its kind.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbSchemaObject")]
 pub struct SchemaObject {
@@ -100,7 +98,7 @@ pub struct SchemaObject {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbTableInfo")]
 pub struct TableInfo {
@@ -108,12 +106,10 @@ pub struct TableInfo {
     pub kind: DbTableKind,
     /// The table's or view's comment; `None` when it has none, or the engine keeps no comments.
     #[serde(default)]
-    #[specta(optional)]
     pub comment: Option<String>,
     /// For a PostgreSQL declarative partition, its parent partitioned table as `schema.name`.
     /// `None` for plain tables and views; the parent may live in another schema.
     #[serde(default)]
-    #[specta(optional)]
     pub parent: Option<String>,
 }
 
@@ -126,7 +122,7 @@ pub struct ConnectedSourceInfo {
     pub database: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbTableSize")]
 pub struct TableSize {
@@ -155,7 +151,7 @@ impl TableSize {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbColumnInfo")]
 pub struct ColumnInfo {
@@ -166,15 +162,13 @@ pub struct ColumnInfo {
     pub primary_key: bool,
     /// `None` when it has none, or the engine keeps no comments.
     #[serde(default)]
-    #[specta(optional)]
     pub comment: Option<String>,
     /// The constraint that holds the default, which SQL Server drops by name. `None` on the other engines.
     #[serde(default)]
-    #[specta(optional)]
     pub default_constraint: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbIndexInfo")]
 pub struct IndexInfo {
@@ -184,12 +178,11 @@ pub struct IndexInfo {
     /// The key this index enforces; such an index is dropped with its constraint, not `drop index`.
     /// `None` for a plain index, and on engines that don't tell.
     #[serde(default)]
-    #[specta(optional)]
     pub key: Option<DbKeyKind>,
 }
 
 /// A table key backed by an index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbKeyKind {
     Primary,
@@ -207,17 +200,15 @@ impl DbKeyKind {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbTableDetails")]
 pub struct TableDetails {
     /// Whether it is a [`DbTableKind::ForeignTable`], for a caller that has no table list.
     #[serde(default)]
-    #[specta(optional)]
     pub foreign_table: bool,
     /// The table's comment; `None` when it has none, or the engine keeps no comments.
     #[serde(default)]
-    #[specta(optional)]
     pub comment: Option<String>,
     pub columns: Vec<ColumnInfo>,
     pub indexes: Vec<IndexInfo>,
@@ -225,34 +216,28 @@ pub struct TableDetails {
     pub triggers: Vec<TriggerInfo>,
     /// The role owning the table (PostgreSQL); `None` where the schema owns its tables.
     #[serde(default)]
-    #[specta(optional)]
     pub owner: Option<String>,
     /// The table's tablespace, the database's default one when it names none (PostgreSQL).
     #[serde(default)]
-    #[specta(optional)]
     pub tablespace: Option<String>,
     /// The table access method (PostgreSQL's `heap`, …); `None` for a partitioned table, and on
     /// the engines without one.
     #[serde(default)]
-    #[specta(optional)]
     pub access_method: Option<String>,
     /// The storage parameters set on the table, as `(name, value)`: PostgreSQL's reloptions,
     /// its TOAST table's prefixed `toast.`. `None` on the engines without any.
     #[serde(default)]
-    #[specta(optional)]
     pub storage_options: Option<Vec<(String, String)>>,
     /// The partition key (`RANGE (created)`); `None` when the table isn't partitioned.
     #[serde(default)]
-    #[specta(optional)]
     pub partitioning: Option<String>,
     /// Whether the table is logged, unlogged or temporary (PostgreSQL).
     #[serde(default)]
-    #[specta(optional)]
     pub persistence: Option<DbPersistence>,
 }
 
 /// Whether a table's changes are written to the write-ahead log, and whether it outlives the session.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbPersistence {
     Permanent,
@@ -274,7 +259,7 @@ impl DbPersistence {
 
 /// One object privilege on a table: `grantee` may run `privilege` (`SELECT`, …), granted
 /// by `grantor` (unknown on MySQL), and may grant it on when `grantable`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbTableGrant")]
 pub struct TableGrant {
@@ -284,7 +269,7 @@ pub struct TableGrant {
     pub grantable: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbCompletionColumn")]
 pub struct CompletionColumn {
@@ -296,11 +281,10 @@ pub struct CompletionColumn {
     pub has_default: bool,
     /// The column's comment; `None` when it has none, or the engine keeps no comments.
     #[serde(default)]
-    #[specta(optional)]
     pub comment: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbCompletionTable")]
 pub struct CompletionTable {
@@ -311,7 +295,7 @@ pub struct CompletionTable {
 }
 
 /// `schema.table (columns) REFERENCES ref_schema.ref_table (ref_columns)`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbForeignKey")]
 pub struct ForeignKey {
@@ -324,7 +308,7 @@ pub struct ForeignKey {
 }
 
 /// The schema model SQL completion and resolution work from.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbCompletion")]
 pub struct CompletionModel {
@@ -369,7 +353,7 @@ impl CompletionModel {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbTablePage")]
 pub struct TablePage {
@@ -379,7 +363,7 @@ pub struct TablePage {
 }
 
 /// What a Snowflake session computes with and acts as, and what it may switch to.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbSessionContext")]
 pub struct SessionContext {
@@ -390,11 +374,52 @@ pub struct SessionContext {
     pub roles: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbDatabases")]
 pub struct Databases {
     /// The database the data source connects to (its setting, or the server default).
     pub current: String,
     pub names: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "DbResultColumn")]
+pub struct ResultColumn {
+    pub name: String,
+    pub type_name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "DbQueryResult")]
+pub struct QueryResult {
+    pub statement: String,
+    pub columns: Vec<ResultColumn>,
+    /// Cell text; `None` is SQL NULL. Binary values are `0x…` hex.
+    pub rows: Vec<Vec<Option<String>>>,
+    /// Rows changed by a DML statement (`None` for queries).
+    pub affected: Option<f64>,
+    /// More rows exist beyond the limit.
+    pub has_more: bool,
+    pub elapsed_ms: f64,
+    /// Until the server's first answer; the rest of `elapsed_ms` is fetching.
+    pub execution_ms: f64,
+    /// Cells of `rows` cut short by [`QueryResult::cap_cells`], in row order.
+    pub truncated: Vec<TruncatedCell>,
+}
+
+/// A cell of a [`QueryResult`] whose text was cut to a prefix.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[serde(rename = "DbTruncatedCell")]
+pub struct TruncatedCell {
+    pub row: u32,
+    pub column: u32,
+    /// Length of the whole value in UTF-16 code units (what a JavaScript string counts).
+    pub length: u32,
+    /// FNV-1a (32 bits) of the whole value's UTF-16 code units, each taken as one 16-bit step,
+    /// so a client that reads the value again can tell whether it is the one that was cut.
+    pub hash: u32,
 }

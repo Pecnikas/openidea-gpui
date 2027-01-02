@@ -4,11 +4,10 @@ use ide_core::settings::Settings;
 use ide_core::{IdeEvent, IdeResult, RequestId, TaskId};
 use ide_workspace::settings::{SettingsScope, SettingsWarning};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectInfo {
     pub trusted: bool,
@@ -58,26 +57,26 @@ pub async fn open(host: &Arc<Host>, window: &str, path: &Path) -> IdeResult<Arc<
     host.blocking(move || h.open_project(&window, &path)).await
 }
 
-#[command(trust = always, desktop_body = async)]
+#[command(trust = always)]
 pub async fn open_project(host: &Arc<Host>, window: &str, path: PathBuf) -> IdeResult<ProjectInfo> {
     let project = open(host, window, &path).await?;
     Ok(info(&project))
 }
 
 /// The project open in this window (a settings window: its parent's), if any.
-#[command(trust = always, desktop_body = sync)]
+#[command(trust = always)]
 pub fn project_current(host: &Host, window: &str) -> Option<ProjectInfo> {
     host.project(window).ok().filter(|p| !p.light).map(|p| info(&p))
 }
 
-#[command(trust = always, desktop_body = spawn)]
+#[command(trust = always)]
 pub fn close_project(host: &Host, window: &str) {
     host.close_project(window);
 }
 
 /// Effective settings for the window's project, or global settings without one. What plugins
 /// contribute (`project-structure.set`) is left out: the Settings dialog writes from these.
-#[command(trust = always, desktop_body = sync, remote = local)]
+#[command(trust = always, remote = local)]
 pub fn settings_get(host: &Host, window: &str) -> Settings {
     host.with_proxy_password(match host.project(window) {
         Ok(p) => p.settings.own(),
@@ -125,7 +124,7 @@ pub fn settings_take_warnings(host: &Host, window: &str) -> IdeResult<Vec<Settin
 /// The removed built-in theme id a settings file of this window still names, if any:
 /// `settings_get` reports the built-in that stands in for it, so the notice about
 /// a theme that moved to a plugin can address the installs it concerns.
-#[command(trust = always, desktop_body = sync, remote = local)]
+#[command(trust = always, remote = local)]
 pub fn settings_removed_theme(host: &Host, window: &str) -> Option<String> {
     match host.project(window) {
         Ok(p) => p.settings.named_removed_theme().or_else(|| host.global_settings.named_removed_theme()),
@@ -169,7 +168,7 @@ pub fn apply_setting(host: &Arc<Host>, window: &str, key: &str) {
 /// `value` is JSON text, e.g. `14` or `"dark"`. Every window (for a project
 /// value: that project's windows) is told (`IdeEvent::SettingsChanged`) so it
 /// re-reads its effective settings.
-#[command(trust = always, desktop_body = sync, remote = local)]
+#[command(trust = always, remote = local)]
 pub fn settings_set(
     host: &Arc<Host>,
     window: &str,
@@ -198,13 +197,13 @@ pub fn settings_set(
 /// Effective source / test / resource / excluded roots of the window's project:
 /// auto-detected from build files, overridden by Settings › Project Structure.
 /// Off the UI thread: Gradle source roots may walk the project for builds, slow on a share.
-#[command(trust = always, desktop_body = spawn)]
+#[command(trust = always)]
 pub fn project_roots(host: &Host, window: &str) -> IdeResult<ide_workspace::ProjectRoots> {
     Ok(host.project(window)?.roots())
 }
 
 /// A project attached to the window's project, with its own Project Structure.
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkspaceMember {
     pub root: ide_core::IpcPath,
@@ -218,7 +217,7 @@ pub struct WorkspaceMember {
 /// Each member's `for_project().layer(Project)` re-parses both settings layers and validates the
 /// merged tree against `Settings`; that stack-hungry work must not run on the IPC (main) thread,
 /// whose 1 MiB stack overflows on project open (STATUS_STACK_OVERFLOW).
-#[command(trust = always, desktop_body = spawn)]
+#[command(trust = always)]
 pub fn project_workspace_members(host: &Host, window: &str) -> IdeResult<Vec<WorkspaceMember>> {
     let project = host.project(window)?;
     Ok(project
@@ -235,7 +234,7 @@ pub fn project_workspace_members(host: &Host, window: &str) -> IdeResult<Vec<Wor
 /// Sets a `projectStructure.*` key in the settings of `root`, a project attached to the window's
 /// project (Mark Directory as there). Every open window holding that project follows.
 /// Like `project_workspace_members`, its `for_project` settings re-parse runs off the IPC thread.
-#[command(trust = always, desktop_body = spawn)]
+#[command(trust = always)]
 pub fn project_workspace_member_set(
     host: &Arc<Host>,
     window: &str,
@@ -294,12 +293,12 @@ pub fn project_trust_list(host: &Host) -> IdeResult<crate::trust::TrustDecisions
     host.trust.decisions()
 }
 
-#[command(trust = always, desktop_body = async)]
+#[command(trust = always)]
 pub async fn project_trust_set(host: &Host, path: PathBuf, trusted: bool, folder: bool) -> IdeResult<()> {
     host.set_project_trust(&path, trusted, folder).await
 }
 
-#[command(trust = always, desktop_body = async)]
+#[command(trust = always)]
 pub async fn project_trust_remove_location(host: &Host, path: PathBuf) -> IdeResult<()> {
     host.trust.remove_location(&path)?;
     host.refresh_project_trust().await
@@ -902,7 +901,7 @@ pub async fn workspace_discover_projects(
 }
 
 /// How New Workspace… ended.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum WorkspaceCreated {
     /// `workspace` is already stored there and was left as it is. `open`: a window has it, so it
@@ -935,7 +934,7 @@ pub async fn workspace_create(
 }
 
 /// Manage Workspace: renames the window's workspace and sets its projects.
-#[command(trust = always, desktop_body = async)]
+#[command(trust = always)]
 pub async fn workspace_update(
     host: &Arc<Host>,
     window: &str,
@@ -947,7 +946,7 @@ pub async fn workspace_update(
 }
 
 /// Attaches the trusted folder `path` to the window's project as a workspace member.
-#[command(trust = always, desktop_body = async)]
+#[command(trust = always)]
 pub async fn workspace_attach(host: &Arc<Host>, window: &str, path: PathBuf) -> IdeResult<ide_core::IpcPath> {
     let (h, window) = (host.clone(), window.to_owned());
     host.blocking(move || attach_workspace(&h, &window, &path)).await

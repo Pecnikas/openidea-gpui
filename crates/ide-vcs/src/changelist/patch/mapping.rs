@@ -8,13 +8,12 @@ use crate::worktree::diff::quote_path;
 use crate::{Repos, TextEncoding};
 use ide_core::{IdeError, IdeResult, IpcPath, ipc_path::to_ipc};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Component, Path, PathBuf};
 
 pub(crate) mod candidates;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchPathMapping {
     pub path: String,
@@ -23,7 +22,7 @@ pub struct PatchPathMapping {
     pub file: Option<IpcPath>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PatchPlacement {
     pub path: String,

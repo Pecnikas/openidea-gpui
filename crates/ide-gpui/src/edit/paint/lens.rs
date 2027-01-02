@@ -1,5 +1,5 @@
 //! Code lens: a row above each declaration with its number of usages, the author of its lines and the language
-//! server's lenses (rust-analyzer's Run, Debug and implementations), as the web editor draws them. The rows are
+//! server's lenses (rust-analyzer's Run, Debug and implementations). The rows are
 //! blank spacer rows of the editor, the text is painted over them; counts are asked 900 ms after an edit, sooner after
 //! a scroll, for the declarations in view only, blame and the server's lenses once per text. What is known stays when
 //! it is scrolled away. `editor.inlay.codeVision` turns them all off.
@@ -746,11 +746,10 @@ pub fn run_server_lens(view: &mut DocView, lens: ServerLens, window: &mut Window
             let command =
                 ide_lsp::types::Command { title: lens.title, command: lens.command, arguments: lens.arguments };
             let doc = view.doc;
-            view.backend
-                .call(cx, move |host, w| async move {
-                    ide_host::ops::lsp::lsp_execute_command(&host, &w, doc, command).await
-                })
-                .detach();
+            let task = view.backend.call(cx, move |host, w| async move {
+                ide_host::ops::lsp::lsp_execute_command(&host, &w, doc, command).await
+            });
+            view.backend.report("Cannot run the command: {error}", task, cx);
         }
     }
 }

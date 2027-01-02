@@ -1,5 +1,4 @@
-//! The xUnit, NUnit and MSTest classes and methods of a C# file for the gutter's run icons (upstream
-//! `features/run/csharpTargets.ts`).
+//! The xUnit, NUnit and MSTest classes and methods of a C# file for the gutter's run icons.
 
 use crate::exec::targets::{Kind, Target};
 use regex::Regex;
@@ -105,7 +104,7 @@ fn text_of(b: Vec<u8>) -> String {
 fn masked(text: &str) -> String {
     /// `new[] { 1, 2 }` in an attribute: its brackets and braces are not the attribute's or a block's.
     static ARRAY: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\bnew\b[^;{}()\[\]]*\[[^;{}\[\]]*\]\s*\{[^{}]*\}").unwrap());
+        LazyLock::new(|| Regex::new(r"\bnew\b[^;{}()\[\]]*\[[^;{}\[\]]*\]\s*\{[^{}]*\}").expect("a valid pattern"));
     let mut b = text.as_bytes().to_vec();
     let mut i = 0;
     while i < b.len() {
@@ -160,15 +159,15 @@ fn blank_brackets(code: &str) -> String {
 
 /// Whether the attribute list `inside` (the text between its brackets) marks a test.
 fn marks_test(inside: &str) -> bool {
-    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\([^()]*\)").unwrap());
+    static CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\([^()]*\)").expect("a valid pattern"));
     /// Type arguments, and arguments with an unpaired bracket.
-    static REST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^<>]*>|\((?s:.*)").unwrap());
+    static REST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<[^<>]*>|\((?s:.*)").expect("a valid pattern"));
     /// xUnit is extended by deriving from `Fact` and `Theory`: `[SkippableFact]`, a project's own `[DockerFact]`.
     static TEST: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(
             r"(?:^|[.,\s])(?:(?:[A-Z]\w*)?(?:Fact|Theory)|Test|TestCase|TestCaseSource|TestMethod|DataTestMethod|UnityTest)(?:Attribute)?\s*(?:[,\[]|$)",
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
     let mut names = inside.to_owned();
     loop {
@@ -194,7 +193,7 @@ pub fn targets(text: &str) -> Vec<Target> {
         Regex::new(
             r"\bnamespace\s+([\w.]+)\s*([;{])|\b(?:class|record|struct)\s+(\w+)[^;{}]*\{|(\[[^\];{}]*\])|\b(\w+)(?:\s*<[\w\s,]*>)?\s*\([^;{}]*\)\s*(?:where\s+\w+\s*:[^;{}=]*)?(\{|=>)|[{};]",
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
     let code = masked(text);
     let scan = blank_brackets(&code);

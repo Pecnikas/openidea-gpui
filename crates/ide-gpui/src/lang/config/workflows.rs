@@ -1,4 +1,4 @@
-//! `uses:` in GitHub workflows and action files (`githubWorkflows.ts` of the web), for Go to Declaration where the
+//! `uses:` in GitHub workflows and action files, for Go to Declaration where the
 //! YAML server has no answer: `./path` leads to the action or reusable workflow in the repository,
 //! `owner/repo/path@ref` to that version on GitHub.
 
@@ -9,9 +9,10 @@ use std::sync::LazyLock;
 
 static USES: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r#"^\s*(?:-\s+)*(?:uses|"uses"|'uses')\s*:\s+(?:"([^\s"'#][^\s"']*)"|'([^\s"'#][^\s"']*)'|([^\s"'#][^\s"']*))(?:\s+#.*|\s*)$"#)
-        .unwrap()
+        .expect("a valid pattern")
 });
-static REMOTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^([\w.-]+/[\w.-]+)((?:/[^/@]+)*)@([^@]+)$").unwrap());
+static REMOTE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^([\w.-]+/[\w.-]+)((?:/[^/@]+)*)@([^@]+)$").expect("a valid pattern"));
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Target {

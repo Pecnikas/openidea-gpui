@@ -2,11 +2,11 @@
 
 use crate::model::rebase::HistoryTip;
 use crate::model::status::HunkRange;
+use ide_core::IpcPath;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// Commit Options (IDEA's commit options popup).
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitOptions {
     pub amend: bool,
@@ -34,7 +34,17 @@ pub struct CommitOptions {
     pub exclude: Vec<ide_core::IpcPath>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+/// What a successful commit has to say besides its id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "text")]
+pub enum CommitNote {
+    /// What its hooks printed.
+    Hooks(String),
+    /// Why the local changes put aside for the merge that it concludes are not back, or not as they were.
+    ChangesNotBack(String),
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AmendTarget {
     pub commit: String,
@@ -45,7 +55,7 @@ pub struct AmendTarget {
 }
 
 /// A file of a partial commit: which of its changes against HEAD to commit.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PartialCommitFile {
     pub path: ide_core::IpcPath,
@@ -53,22 +63,20 @@ pub struct PartialCommitFile {
     pub hunks: Vec<HunkRange>,
     /// Hunks whose added and removed lines have individual inclusion.
     #[serde(default)]
-    #[specta(optional)]
     pub line_hunks: Vec<PartialCommitHunk>,
     /// Before-commit edits against the exact text selected by these hunks.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub prepared: Option<PreparedPartialCommit>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PreparedPartialCommit {
     /// LF version of the selected text before running the language server.
     pub before: String,
     pub text: String,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PartialCommitHunk {
     pub range: HunkRange,
@@ -80,13 +88,13 @@ pub struct PartialCommitHunk {
     pub additions: Vec<u32>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LargeCommitFile {
     pub path: ide_core::IpcPath,
     pub size: u64,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Stash {
     pub index: u32,
@@ -108,14 +116,14 @@ impl Stash {
 }
 
 /// Applying or popping a stash can leave the working tree with conflicts.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum StashApplyOutcome {
     Done,
     Conflicts { repository: ide_core::IpcPath },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StashApplyResult {
     /// The entry's position when the operation started.
     pub index: u32,
@@ -123,7 +131,7 @@ pub struct StashApplyResult {
 }
 
 /// Push dialog › Push tags: every tag, or only annotated tags on the pushed commits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PushTags {
     All,
@@ -162,4 +170,24 @@ pub struct PushOptions {
     pub tags: Option<PushTags>,
     /// Skip the pre-push hook (`--no-verify`).
     pub no_verify: bool,
+}
+
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum CommitApplyKind {
+    #[default]
+    CherryPick,
+    Revert,
+}
+
+#[derive(Clone, Debug, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitApplySource {
+    #[serde(default)]
+    pub kind: CommitApplyKind,
+    pub repo: IpcPath,
+    pub commit: String,
+    pub base: String,
+    pub author: Option<String>,
+    pub author_date: Option<String>,
 }

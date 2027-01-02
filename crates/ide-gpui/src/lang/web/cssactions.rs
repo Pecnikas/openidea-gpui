@@ -1,9 +1,10 @@
-//! Context actions of style sheets: a colour to another format (`color-preview/convert.ts` of the web) and the
-//! properties of a shorthand to that shorthand (`css-shorthand`). They read the text as `colors.rs` does, since the
+//! Context actions of style sheets: a colour to another format and the
+//! properties of a shorthand to that shorthand. They read the text as `colors.rs` does, since the
 //! Sass and Less files have no grammar.
 
 use crate::edit::paint::colors::{self, code_of, sheets};
 use ide_language::Intention;
+use ide_text::line_start;
 use regex::Regex;
 use std::ops::Range;
 use std::sync::LazyLock;
@@ -34,7 +35,8 @@ pub fn find(language: &str, text: &str, selection: Range<usize>) -> Vec<Intentio
 
 /// The language of the `<style>` element whose start tag ends `before`.
 fn element_kind(before: &str) -> &'static str {
-    static LANG: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\blang\s*=\s*["']?(scss|less)\b"#).unwrap());
+    static LANG: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"\blang\s*=\s*["']?(scss|less)\b"#).expect("a valid pattern"));
     let tag = &before[before.rfind('<').unwrap_or(0)..];
     match LANG.captures(tag).and_then(|c| c.get(1)).map(|m| m.as_str()) {
         Some("scss") => "scss",
@@ -52,7 +54,7 @@ fn sheet_at<'l>(language: &'l str, text: &str, at: usize) -> Option<(Range<usize
         };
         return Some((sheet, kind));
     }
-    static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\sstyle\s*=\s*["']"#).unwrap());
+    static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\sstyle\s*=\s*["']"#).expect("a valid pattern"));
     let tag = text[..at].rfind('<')?;
     let open = ATTRIBUTE.find_iter(&text[tag..at]).last()?.end() + tag;
     let quote = text[..open].chars().next_back()?;
@@ -65,9 +67,9 @@ static NOT_COLOR: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?i)^(?:-\w+-)?(?:animation|appearance|container|counter|font|grid|page|transition|view-transition|will-change)",
     )
-    .unwrap()
+    .expect("a valid pattern")
 });
-static PROPERTY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\w$@-]+)\s*:[^:]*$").unwrap());
+static PROPERTY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"([\w$@-]+)\s*:[^:]*$").expect("a valid pattern"));
 
 #[derive(Clone, Copy, PartialEq)]
 enum Format {
@@ -87,8 +89,9 @@ fn convert(css: &str, kind: &str, at: usize) -> Vec<Intention> {
         "hsl" | "hsla" if source.contains('(') => Some(Format::Hsl),
         _ if source.contains('(') => return Vec::new(),
         _ => {
-            let line = css[..color.range.start].rfind('\n').map_or(0, |i| i + 1);
-            let property = PROPERTY.captures(&css[line..color.range.start]).map_or("", |c| c.get(1).unwrap().as_str());
+            let line = line_start(css, color.range.start);
+            let property =
+                PROPERTY.captures(&css[line..color.range.start]).and_then(|c| c.get(1)).map_or("", |m| m.as_str());
             // A Sass map's key can be a colour name too: `(red: #f00, blue: #00f)`.
             if NOT_COLOR.is_match(property) || css[color.range.end..].trim_start().starts_with(':') {
                 return Vec::new();
@@ -212,7 +215,7 @@ struct Declaration<'t> {
 
 fn declaration(css: &str, range: Range<usize>) -> Option<Declaration<'_>> {
     static DECLARATION: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"(?is)^([\w-]+)(\s*:\s*)(.+?)(\s*!\s*important)?$").unwrap());
+        LazyLock::new(|| Regex::new(r"(?is)^([\w-]+)(\s*:\s*)(.+?)(\s*!\s*important)?$").expect("a valid pattern"));
     let c = DECLARATION.captures(&css[range.clone()])?;
     let part = |i: usize| c.get(i).map_or("", |m| m.as_str());
     let (colon, value, important) = (part(2), part(3), part(4));
@@ -242,7 +245,7 @@ fn block_items(css: &str, code: &[u8], at: usize) -> Option<Vec<(Range<usize>, b
         let from = code[..open].iter().rposition(|c| matches!(c, b';' | b'{' | b'}')).map_or(0, |i| i + 1);
         let owner = css[from..open].trim();
         static MAP: LazyLock<Regex> =
-            LazyLock::new(|| Regex::new(r"^(?:@[\w-]+\s*:|:(?:export|import)\b)|:$").unwrap());
+            LazyLock::new(|| Regex::new(r"^(?:@[\w-]+\s*:|:(?:export|import)\b)|:$").expect("a valid pattern"));
         if MAP.is_match(owner) {
             return None;
         }
@@ -334,7 +337,7 @@ fn is_single(value: &str) -> bool {
         Regex::new(
             r"(?is)^(?:[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?(?:%|[a-z]+)?|#[\da-f]{3,8}|[a-z][\w-]*|(?:[a-z][\w-]*\.)?[a-z][\w-]*\(.*\))$",
         )
-        .unwrap()
+        .expect("a valid pattern")
     });
     let mut depth = 0isize;
     let flat = value.chars().all(|c| {
@@ -346,8 +349,9 @@ fn is_single(value: &str) -> bool {
 
 fn shorthand_value(shorthand: &str, mut parts: Vec<&str>) -> Option<String> {
     /// Calls that may give no value, or another one each time.
-    static UNSURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bnull\b|random\(").unwrap());
-    static LENGTH_CALL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:calc|min|max|clamp|env)\(").unwrap());
+    static UNSURE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bnull\b|random\(").expect("a valid pattern"));
+    static LENGTH_CALL: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"(?i)^(?:calc|min|max|clamp|env)\(").expect("a valid pattern"));
     /// Values that cannot stand next to others.
     const ALONE: [&str; 7] = ["inherit", "initial", "unset", "revert", "revert-layer", "revert-rule", "null"];
     if !parts.iter().all(|p| is_single(p)) || parts.iter().any(|p| p.contains('(') && UNSURE.is_match(p)) {

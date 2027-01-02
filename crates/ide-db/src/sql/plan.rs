@@ -2,13 +2,12 @@
 //! dialect and its output read into one flat tree of operations.
 
 use crate::DbDriver;
-use crate::conn::QueryResult;
+use crate::model::QueryResult;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use specta::Type;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbPlanProperty")]
 pub struct PlanProperty {
@@ -17,7 +16,7 @@ pub struct PlanProperty {
 }
 
 /// One operation of a plan; `parent` indexes the plan's node list (roots: `None`).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "DbPlanNode")]
 pub struct PlanNode {
@@ -78,7 +77,7 @@ pub fn parse(driver: DbDriver, result: &QueryResult) -> IdeResult<Vec<PlanNode>>
             Ok(mysql(&names, &result.rows))
         }
         DbDriver::Jdbc => Err(IdeError::invalid("Custom JDBC execution plans are unsupported")),
-        DbDriver::Mongodb => Err(crate::engine::mongo::unsupported()),
+        DbDriver::Mongodb => Err(crate::source::no_statements()),
         DbDriver::SqlServer => Ok(Vec::new()),
         DbDriver::Snowflake => {
             let names: Vec<&str> = result.columns.iter().map(|c| c.name.as_str()).collect();
@@ -310,7 +309,7 @@ fn mysql(names: &[&str], rows: &[Vec<Option<String>>]) -> Vec<PlanNode> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::conn::ResultColumn;
+    use crate::model::ResultColumn;
 
     fn result(columns: &[&str], rows: Vec<Vec<Option<&str>>>) -> QueryResult {
         QueryResult {

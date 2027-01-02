@@ -1,12 +1,10 @@
-//! Annotate (git blame) gutter and the inline blame after the caret line, as `blame.ts` and `inlineBlame.ts`:
-//! the blame is read for the editor's text (so lines edited since the commit come back uncommitted), 300 ms after
-//! the last edit or caret move; lines edited meanwhile are marked uncommitted at once, and nothing is shown or
-//! clickable for an uncommitted line.
+//! Annotate (git blame) gutter and the inline blame after the caret line: the blame is read for the editor's text (so
+//! lines edited since the commit come back uncommitted), 300 ms after the last edit or caret move; lines edited
+//! meanwhile are marked uncommitted at once, and nothing is shown or clickable for an uncommitted line.
 //!
-//! The gutter's context menu has the options of `blame.ts`: Annotate Previous Revision (the text blamed as of the
-//! line's commit's parent, so the lines that commit and later ones changed show as not committed yet), Ignore
-//! Whitespace (the `vcs.git.annotate.ignoreWhitespace` setting), Show Commit Details and Add to
-//! `.git-blame-ignore-revs`.
+//! The gutter's context menu has Annotate Previous Revision (the text blamed as of the line's commit's parent, so the
+//! lines that commit and later ones changed show as not committed yet), Ignore Whitespace (the
+//! `vcs.git.annotate.ignoreWhitespace` setting), Show Commit Details and Add to `.git-blame-ignore-revs`.
 
 use crate::backend::{Backend, BackendEvent};
 use crate::ui::theme::{self, metrics};
@@ -46,7 +44,7 @@ fn placeholder() -> BlameLine {
     }
 }
 
-/// "3 days ago", the web's `relativeBlameDate`.
+/// "3 days ago".
 pub fn relative_date(time_ms: f64, now_ms: f64) -> String {
     let seconds = ((now_ms - time_ms) / 1000.).max(0.);
     let units = [("year", 365. * 86400.), ("month", 30. * 86400.), ("day", 86400.), ("hour", 3600.), ("minute", 60.)];
@@ -79,8 +77,8 @@ pub fn shift(lines: &mut Vec<BlameLine>, start: usize, old_end: usize, new_end: 
     lines.splice(start..=end, std::iter::repeat_with(placeholder).take(new_end.saturating_sub(start) + 1));
 }
 
-/// `shortAuthorName` of the web with Last Name, its default: an `<email>` part is dropped (it stands in for a
-/// missing name) and a bare email's local part is split on delimiters and capitalized.
+/// The author's last name: an `<email>` part is dropped (it stands in for a missing name) and a bare email's local part
+/// is split on delimiters and capitalized.
 pub fn short_author(author: &str) -> String {
     let raw = author.split_whitespace().collect::<Vec<_>>().join(" ");
     let mut name = raw.clone();
@@ -209,6 +207,8 @@ pub struct Blame {
     fetching: bool,
     /// What the last gutter action said (no previous revision, a failure).
     pub notice: Option<String>,
+    /// Why the blame could not be read the last time.
+    read_error: Option<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -260,6 +260,7 @@ impl Blame {
             shallow_closed: false,
             fetching: false,
             notice: None,
+            read_error: None,
             _subscriptions: subscriptions,
         };
         this.read_settings();
@@ -375,13 +376,21 @@ impl Blame {
     /// Flips `vcs.git.annotate.ignoreWhitespace` for the user; every gutter reads the blame again on the settings event.
     pub fn toggle_ignore_whitespace(&mut self, cx: &mut Context<Self>) {
         let on = !self.ignore_whitespace();
-        self.backend
-            .call(cx, move |host, w| async move {
-                use ide_workspace::SettingsScope::Global;
-                let key = "vcs.git.annotate.ignoreWhitespace".into();
-                ide_host::ops::project::settings_set(&host, &w, Global, key, on.to_string()).map(drop)
-            })
-            .detach();
+        let saved = self.backend.call(cx, move |host, w| async move {
+            use ide_workspace::SettingsScope::Global;
+            let key = "vcs.git.annotate.ignoreWhitespace".into();
+            ide_host::ops::project::settings_set(&host, &w, Global, key, on.to_string()).map(drop)
+        });
+        cx.spawn(async move |this, cx| {
+            if let Err(e) = saved.await {
+                this.update(cx, |this, cx| {
+                    this.notice = Some(e.message);
+                    cx.notify();
+                })
+                .ok();
+            }
+        })
+        .detach();
     }
 
     /// Add to .git-blame-ignore-revs: annotate skips the commit from now on (the host says the repository changed).
@@ -459,10 +468,14 @@ impl Blame {
             Ok((vcs::vcs_blame(&host, &w, path, Some(text), revision).await?, shallow))
         });
         cx.spawn(async move |this, cx| {
-            let (lines, shallow): (Vec<BlameLine>, Option<PathBuf>) = task.await.unwrap_or_default();
+            let (read, read_error): ((Vec<BlameLine>, Option<PathBuf>), _) = match task.await {
+                Ok(read) => (read, None),
+                Err(e) => (Default::default(), Some(e.message)),
+            };
             this.update(cx, |this, cx| {
                 if this.generation == generation {
-                    (this.lines, this.shallow) = (lines, shallow);
+                    (this.lines, this.shallow) = read;
+                    this.read_error = read_error;
                     this.fresh = true;
                     cx.notify();
                 }
@@ -638,11 +651,11 @@ impl Blame {
 }
 
 impl Blame {
-    /// The foot of the strip: the revision the annotations are as of (a click returns to the current one), or the
-    /// notice of the last gutter action.
+    /// The foot of the strip: the revision the annotations are as of (a click returns to the current one), the notice
+    /// of the last gutter action, or why there are no annotations.
     fn badge(&self, this: &Entity<Self>, cx: &App) -> Option<AnyElement> {
         let p = *theme::palette(cx);
-        let text = match (&self.notice, &self.revision) {
+        let text = match (self.notice.as_ref().or(self.read_error.as_ref()), &self.revision) {
             (Some(notice), _) => notice.clone(),
             (None, Some(rev)) => format!("Annotated at {} \u{b7} back to current", short(rev)),
             (None, None) => return None,

@@ -19,7 +19,6 @@ use ide_search::{FileMask, SearchScope};
 use ide_workspace::Documents;
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -54,7 +53,7 @@ fn load(project: &Project, languages: &LanguageRegistry, path: &Path) -> Option<
 
 // ---- Inspect Code ----
 
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InspectedFile {
     pub path: IpcPath,
@@ -62,7 +61,7 @@ pub struct InspectedFile {
     pub diagnostics: Vec<Diagnostic>,
 }
 
-#[derive(Clone, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InspectSummary {
     /// Files inspected by a language server or reporting structural findings.
@@ -76,7 +75,7 @@ pub struct InspectSummary {
     pub elapsed_ms: u32,
 }
 
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum InspectEvent {
     /// Files about to be inspected.
@@ -239,14 +238,14 @@ pub async fn structural_preview(
 
 // ---- Structural Search ----
 
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum StructuralEvent {
     File { file: StructuralFile },
     Done { summary: StructuralSummary },
 }
 
-#[derive(Clone, Serialize, Deserialize, Type)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StructuralLanguage {
     pub id: LanguageId,

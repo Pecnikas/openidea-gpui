@@ -8,8 +8,6 @@ license.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-specta.workspace = true
-specta-typescript.workspace = true
 toml.workspace = true
 tracing.workspace = true
 parking_lot.workspace = true
@@ -19,6 +17,11 @@ zip.workspace = true
 base64.workspace = true
 dunce.workspace = true
 ed25519-dalek = "3"
+tempfile = { workspace = true, optional = true }
+
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = ["dep:tempfile"]
 
 [dev-dependencies]
 tempfile.workspace = true

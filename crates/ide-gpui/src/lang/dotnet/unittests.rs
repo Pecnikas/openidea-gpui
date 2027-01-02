@@ -85,9 +85,7 @@ fn projects_of(configs: &[RunConfig]) -> Vec<Project> {
         .filter_map(|c| {
             let file = c.extras.params.get("project")?.clone();
             let path = Path::new(&file);
-            let project = path
-                .extension()
-                .is_some_and(|e| ["csproj", "fsproj", "vbproj"].iter().any(|p| e.eq_ignore_ascii_case(p)));
+            let project = super::dotnetcmds::is_project(path);
             let name = path.file_stem()?.to_string_lossy().into_owned();
             (project && seen.insert(file.clone())).then(|| Project {
                 name,
@@ -550,9 +548,7 @@ impl UnitTestsPanel {
     /// Runs, debugs or covers the selected tests, or all of them.
     pub fn start(&mut self, mode: Mode, cx: &mut Context<Self>) {
         let runs = self.tests.runs(&self.selected);
-        if runs.is_empty() {
-            return;
-        }
+        let Some(first) = runs.first().cloned() else { return };
         if mode != Mode::Run && runs.len() > 1 {
             let text = "Select the tests of one project to debug them or run them with coverage.";
             return cx.emit(UnitTestsEvent::Tell(text.into()));
@@ -562,8 +558,8 @@ impl UnitTestsPanel {
         }
         cx.emit(match mode {
             Mode::Run => UnitTestsEvent::Run(runs.into()),
-            Mode::Debug => UnitTestsEvent::Debug(Box::new(runs.into_iter().next().unwrap())),
-            Mode::Coverage => UnitTestsEvent::Coverage(Box::new(runs.into_iter().next().unwrap())),
+            Mode::Debug => UnitTestsEvent::Debug(Box::new(first)),
+            Mode::Coverage => UnitTestsEvent::Coverage(Box::new(first)),
         });
         cx.notify();
     }
@@ -942,7 +938,7 @@ impl Render for UnitTestsPanel {
                 .size_full()
                 .overflow_scroll()
                 .p_2()
-                .font_family(theme::CODE_FONT)
+                .font_family(theme::code_family())
                 .children(lines.into_iter().map(|l| div().whitespace_nowrap().child(l)))
                 .into_any_element()
         };

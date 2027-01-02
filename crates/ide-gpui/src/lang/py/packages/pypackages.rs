@@ -1,4 +1,4 @@
-//! The Python Packages tool window (`features/python-packages` of the web version, PyCharm's Python
+//! The Python Packages tool window (PyCharm's Python
 //! Packages): the packages of the interpreter the active file runs on, with their newer releases, a
 //! PyPI project looked up by name or found in PyPI's name list, and install / upgrade / uninstall
 //! through pip (or `uv pip --python`, `conda install`), as the host's `sdk_python_pip` does it.
@@ -26,6 +26,9 @@ actions!(python, [ShowPythonPackages]);
 
 /// PyPI matches listed; the host sends one more, to tell when there are others.
 pub const SHOWN_NAMES: usize = 50;
+/// How long the query, or the selection, rests before PyPI is asked about it.
+const SEARCH_DELAY: Duration = Duration::from_millis(300);
+const DETAILS_DELAY: Duration = Duration::from_millis(200);
 /// Versions offered beside the installed one: the newest releases.
 const SHOWN_VERSIONS: usize = 12;
 const LOG_LINES: usize = 400;
@@ -151,7 +154,7 @@ pub fn vcs_requirement(url: &str) -> String {
 pub fn is_vcs_url(url: &str) -> bool {
     static RE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
         regex::Regex::new(r"(?i)^([A-Za-z0-9][\w.-]*(\[[^\]]*\])?\s*@\s*)?((git|hg|svn|bzr)\+[a-z]+://|bzr\+lp:)\S+$")
-            .unwrap()
+            .expect("a valid pattern")
     });
     RE.is_match(url)
 }
@@ -507,7 +510,7 @@ impl PackagesPanel {
             return;
         }
         self.search = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(300)).await;
+            cx.background_executor().timer(SEARCH_DELAY).await;
             if exact {
                 this.update(cx, |this, cx| this.lookup(name.clone(), cx)).ok();
             }
@@ -608,7 +611,7 @@ impl PackagesPanel {
 
     fn ask_details(&mut self, name: String, cx: &mut Context<Self>) {
         self.details = Some(cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(200)).await;
+            cx.background_executor().timer(DETAILS_DELAY).await;
             this.update(cx, |this, cx| this.lookup(name, cx)).ok();
         }));
     }

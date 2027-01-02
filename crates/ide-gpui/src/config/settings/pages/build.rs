@@ -1,6 +1,5 @@
-//! Build, Execution, Deployment (web: `pages/execution.tsx`, `pages/toolchains.tsx`): SDKs,
-//! Compiler, Console, Debugger (Data Views, Stepping) and Run/Debug. The debugger options are read when a
-//! session starts, the console ones when a console opens.
+//! Build, Execution, Deployment: SDKs, Compiler, Console, Debugger (Data Views, Stepping) and Run/Debug. The debugger
+//! options are read when a session starts, the console ones when a console opens.
 
 pub mod cmake;
 pub mod run_targets;
@@ -119,7 +118,7 @@ pub(super) fn pages() -> Vec<PageSpec> {
                 "Built-in Server",
                 vec![
                     Opt::toggle("debugger.builtInServer", "Open files from links to this computer").hint(
-                        "http://localhost:63342/api/file/<path>:<line> opens the file in its project; a web page asks first.",
+                        "http://localhost:<port>/api/file/<path>:<line> opens the file in its project; a web page asks first.",
                     ),
                     Opt::int("debugger.builtInServerPort", "Port", 1024, 65_535)
                         .hint("The next free port when it is taken."),

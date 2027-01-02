@@ -700,7 +700,10 @@ mod tests {
         let (cache, cancel) = (Mutex::new(ConfigurationCache::default()), CancellationToken::new());
         let roots = std::slice::from_ref(&root);
         let found = configuration_files(roots, &patterns, &HashMap::new(), &cache, &cancel);
-        assert_eq!(found.locations.iter().map(|l| l.path.to_path_buf()).collect::<Vec<_>>(), [source.clone()]);
+        assert_eq!(
+            found.locations.iter().map(|l| l.path.to_path_buf()).collect::<Vec<_>>(),
+            std::slice::from_ref(&source)
+        );
         assert!(in_module(&root, &source) && !in_module(&root, &output));
     }
 

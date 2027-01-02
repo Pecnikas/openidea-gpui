@@ -1,5 +1,5 @@
 //! Integrated terminal sessions over a native PTY, or over a [`TerminalChannel`]
-//! such as an SSH shell. Rendering is xterm.js.
+//! such as an SSH shell. Rendering is up to the client.
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
@@ -7,6 +7,8 @@ mod busy;
 mod completion;
 mod feed;
 mod fish;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod history;
 mod integration;
 mod kill;
@@ -27,10 +29,9 @@ pub use manager::{DetachedTerminals, TerminalExitHook, TerminalManager};
 pub use scrollback::parse_file_url_path as file_url_path;
 use serde::{Deserialize, Serialize};
 pub use shell::{available_shells, default_shell_path, resolve_shell};
-use specta::Type;
 use std::collections::BTreeMap;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalOptions {
     pub cwd: ide_core::IpcPath,
@@ -42,11 +43,10 @@ pub struct TerminalOptions {
     pub rows: u16,
     /// Make zsh / bash / fish report their working directory (OSC 7) at every prompt.
     #[serde(default)]
-    #[specta(optional)]
     pub shell_integration: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalInfo {
     pub id: TerminalId,
@@ -55,7 +55,7 @@ pub struct TerminalInfo {
 }
 
 /// Live terminal session state for reattaching across window reconnects.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalSessionInfo {
     pub id: TerminalId,
@@ -67,7 +67,7 @@ pub struct TerminalSessionInfo {
 }
 
 /// Snapshot and live binding returned when reattaching to an existing session.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TerminalAttach {
     pub session: TerminalSessionInfo,

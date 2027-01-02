@@ -1,5 +1,5 @@
-//! Models the agent doesn't list (`ConfigPickers.tsx`): the search box of the model picker also takes a model ID, for
-//! agents that accept any. Typed IDs are kept per agent in `agents.customModels`.
+//! Models the agent doesn't list: the search box of the model picker also takes a model ID, for agents that accept any.
+//! Typed IDs are kept per agent in `agents.customModels`.
 
 use crate::ai::agent::{AgentPanel, Picker};
 use gpui_kit::component::input::{InputEvent, InputState};

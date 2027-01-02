@@ -4,21 +4,19 @@
 //! after a save and after a reformat, in a trusted project. Without `ktlint` on the `PATH` (`brew install ktlint`)
 //! nothing changes.
 
+use super::detekt::kotlin;
+use super::newest::Newest;
 use crate::edit::editor::DocView;
 use gpui_kit::*;
+use ide_core::cli_process::{CliTool, Decoding, Input, Output};
 use ide_core::{CancellationToken, Diagnostic, IdeError, IdeResult, Pos, Range, Severity, TextEdit};
-use std::collections::HashMap;
-use std::io::{Read as _, Write as _};
+use ide_text::pos_of;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
-use std::sync::{LazyLock, Mutex};
+use std::process::Command;
+use std::sync::LazyLock;
 
 /// The producer of the problems in the Problems view.
 pub const SOURCE: &str = "ktlint";
-
-fn kotlin(file: &Path) -> bool {
-    file.extension().is_some_and(|e| e == "kt" || e == "kts")
-}
 
 /// `ktlint` on the `PATH` (on Windows `ktlint.exe`, `ktlint.bat`… by `PATHEXT`).
 pub fn binary() -> Option<PathBuf> {
@@ -54,91 +52,34 @@ pub fn applies(file: &Path) -> bool {
     kotlin(file) && configured(file) && binary().is_some()
 }
 
-/// The newest check of each file, by number: a newer one stops the one running, whose answer is dropped.
-static CHECKS: LazyLock<Mutex<HashMap<PathBuf, (u64, CancellationToken)>>> = LazyLock::new(Default::default);
+static CHECKS: LazyLock<Newest> = LazyLock::new(Newest::default);
 
-/// Starts a check of `file`, stopping the one still running: its number and its token.
-fn begin_check(file: &Path) -> (u64, CancellationToken) {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let token = CancellationToken::new();
-    if let Some((_, older)) = CHECKS.lock().unwrap().insert(file.to_path_buf(), (number, token.clone())) {
-        older.cancel();
-    }
-    (number, token)
-}
+/// The JVM starts within seconds; a check is over long before this.
+const LIMIT: std::time::Duration = std::time::Duration::from_secs(300);
 
-/// Whether check `number` of `file` is still the newest; it is over either way.
-fn end_check(file: &Path, number: u64) -> bool {
-    let mut checks = CHECKS.lock().unwrap();
-    let newest = checks.get(file).is_some_and(|(n, _)| *n == number);
-    if newest {
-        checks.remove(file);
-    }
-    newest
-}
-
-fn run(bin: &Path, file: &Path, text: &str, args: &[&str]) -> IdeResult<std::process::Output> {
+fn run(bin: &Path, file: &Path, text: &str, args: &[&str]) -> IdeResult<Output> {
     run_until(bin, file, text, args, &CancellationToken::new())
 }
 
 /// [`run`], killing ktlint once `cancel` is cancelled.
-fn run_until(
-    bin: &Path,
-    file: &Path,
-    text: &str,
-    args: &[&str],
-    cancel: &CancellationToken,
-) -> IdeResult<std::process::Output> {
+fn run_until(bin: &Path, file: &Path, text: &str, args: &[&str], cancel: &CancellationToken) -> IdeResult<Output> {
     let mut command = Command::new(bin);
     command
         .arg("--stdin")
         .arg(format!("--stdin-path={}", file.display()))
         .arg("--log-level=none")
         .args(args)
-        .current_dir(file.parent().unwrap_or(Path::new(".")))
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child =
-        ide_core::process::prepare(&mut command).spawn().map_err(|e| IdeError::unavailable(format!("ktlint: {e}")))?;
-    let mut stdin = child.stdin.take().ok_or_else(|| IdeError::internal("ktlint: no stdin"))?;
-    let input = text.to_owned();
-    let writer = std::thread::spawn(move || stdin.write_all(input.as_bytes()));
-    let drain = |pipe: Option<Box<dyn std::io::Read + Send>>| {
-        std::thread::spawn(move || {
-            let mut bytes = Vec::new();
-            if let Some(mut pipe) = pipe {
-                pipe.read_to_end(&mut bytes).ok();
-            }
-            bytes
-        })
-    };
-    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as _));
-    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as _));
-    let failed = |e: std::io::Error| IdeError::internal(format!("ktlint: {e}"));
-    let status = loop {
-        if let Some(status) = child.try_wait().map_err(failed)? {
-            break status;
-        }
-        if cancel.is_cancelled() {
-            child.kill().ok();
-            child.wait().ok();
-            return Err(IdeError::cancelled());
-        }
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    writer.join().ok();
-    Ok(std::process::Output {
-        status,
-        stdout: stdout.join().unwrap_or_default(),
-        stderr: stderr.join().unwrap_or_default(),
-    })
+        .current_dir(file.parent().unwrap_or(Path::new(".")));
+    CliTool::new("ktlint", Decoding::Utf8Lossy).run_with_input(
+        command,
+        Some(Input::Threaded(text)),
+        LIMIT,
+        Some(cancel),
+    )
 }
 
-fn last_line(stderr: &[u8]) -> String {
-    let err = String::from_utf8_lossy(stderr);
-    let line = err.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
+fn last_line(stderr: &str) -> String {
+    let line = stderr.lines().rfind(|l| !l.trim().is_empty()).unwrap_or("failed").trim();
     format!("ktlint: {line}")
 }
 
@@ -178,11 +119,11 @@ pub fn check(bin: &Path, file: &Path, text: &str) -> IdeResult<Vec<Diagnostic>> 
 
 fn check_until(bin: &Path, file: &Path, text: &str, cancel: &CancellationToken) -> IdeResult<Vec<Diagnostic>> {
     let out = run_until(bin, file, text, &["--reporter=json"], cancel)?;
-    let report = [&out.stderr, &out.stdout].into_iter().find(|b| b.trim_ascii_start().starts_with(b"["));
+    let report = [&out.stderr, &out.stdout].into_iter().find(|b| b.trim_start().starts_with('['));
     match report {
-        Some(report) => Ok(problems(&String::from_utf8_lossy(report), text)),
+        Some(report) => Ok(problems(report, text)),
         // ktlint exits with 1 when violations remain, so only a missing report is a failure.
-        None if out.status.success() => Ok(Vec::new()),
+        None if out.success => Ok(Vec::new()),
         None => Err(IdeError::invalid(last_line(&out.stderr))),
     }
 }
@@ -193,14 +134,11 @@ pub fn format(bin: &Path, file: &Path, text: &str) -> IdeResult<String> {
     if out.stdout.is_empty() && !text.is_empty() {
         return Err(IdeError::invalid(last_line(&out.stderr)));
     }
-    String::from_utf8(out.stdout).map_err(|e| IdeError::internal(format!("ktlint: {e}")))
-}
-
-pub(crate) fn pos_of(text: &str, at: usize) -> Pos {
-    let before = &text[..at];
-    let line = before.matches('\n').count() as u32;
-    let start = before.rfind('\n').map_or(0, |i| i + 1);
-    Pos::new(line, before[start..].encode_utf16().count() as u32)
+    // Decoding puts this in place of bytes that are no UTF-8: they must not get into the file.
+    if out.stdout.contains(char::REPLACEMENT_CHARACTER) && !text.contains(char::REPLACEMENT_CHARACTER) {
+        return Err(IdeError::internal("ktlint: its answer is not UTF-8"));
+    }
+    Ok(out.stdout)
 }
 
 /// The one edit that turns `before` into `after`: the changed middle between the equal ends.
@@ -235,7 +173,7 @@ impl DocView {
         let text = self.state.read(cx).text().to_string();
         let intel = self.intel.clone();
         // One ktlint per file: a check of an older text stops, and only the newest one's problems are shown.
-        let (number, cancel) = begin_check(&path);
+        let (number, cancel) = CHECKS.begin(&path);
         // ktlint runs only in a trusted project, as every tool the project configures.
         let task = self.backend.call_trusted(cx, move |host, _| async move {
             host.blocking(move || check_until(&bin, &path, &text, &cancel).map(|found| (path, found))).await
@@ -243,7 +181,7 @@ impl DocView {
         let file = self.path.clone();
         cx.spawn(async move |_, cx| {
             let result = task.await;
-            if end_check(&file, number)
+            if CHECKS.end(&file, number)
                 && let Ok((path, found)) = result
             {
                 intel.update(cx, |intel, cx| intel.publish(path, SOURCE, found, cx));
@@ -296,7 +234,7 @@ mod tests {
             "#!/bin/sh\ncat > /dev/null\necho \"prepared=$OPENIDEA_TEST_PREPARED\"\n",
         );
         let out = run(&bin, &dir.path().join("A.kt"), "fun a() = 1\n", &[]).unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "prepared=yes");
+        assert_eq!(out.stdout.trim(), "prepared=yes");
     }
 
     #[test]
@@ -323,6 +261,18 @@ mod tests {
         (dir, bin)
     }
 
+    /// A wrapper script may leave a program running that holds the pipes open.
+    #[test]
+    #[cfg(unix)]
+    fn formatting_ends_with_ktlint() {
+        let (dir, bin) = shim("echo 'fun a() = 1'; sleep 15 &");
+        let start = std::time::Instant::now();
+        assert_eq!(format(&bin, &dir.path().join("A.kt"), "fun a()=1\n").unwrap(), "fun a() = 1\n");
+        assert!(start.elapsed() < std::time::Duration::from_secs(10), "waited {:?}", start.elapsed());
+        let (dir, bin) = shim("printf 'val a = \\377'");
+        assert!(format(&bin, &dir.path().join("A.kt"), "val a=1\n").is_err(), "not UTF-8");
+    }
+
     #[test]
     #[cfg(unix)]
     fn check_reads_the_report_from_stderr() {
@@ -337,19 +287,19 @@ mod tests {
     fn a_newer_check_of_a_file_stops_the_older_one() {
         let (dir, bin) = shim("sleep 30");
         let file = dir.path().join("A.kt");
-        let (first, cancel) = begin_check(&file);
+        let (first, cancel) = CHECKS.begin(&file);
         let running = std::thread::spawn({
             let (bin, file) = (bin.clone(), file.clone());
             move || check_until(&bin, &file, "x\n", &cancel)
         });
-        let (second, _) = begin_check(&file);
+        let (second, _) = CHECKS.begin(&file);
         let started = std::time::Instant::now();
         let err = running.join().unwrap().unwrap_err();
         assert_eq!(err.kind, ide_core::error::ErrorKind::Cancelled);
         assert!(started.elapsed() < std::time::Duration::from_secs(10), "the older ktlint is killed");
-        assert!(!end_check(&file, first), "the older answer is dropped");
-        assert!(end_check(&file, second));
-        assert!(!end_check(&file, second), "once");
+        assert!(!CHECKS.end(&file, first), "the older answer is dropped");
+        assert!(CHECKS.end(&file, second));
+        assert!(!CHECKS.end(&file, second), "once");
     }
 
     #[test]

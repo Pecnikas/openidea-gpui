@@ -9,7 +9,7 @@ use gix::index::entry::Stage;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use std::path::{Component, Path, PathBuf};
 
-#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SubmoduleRollbackSource {
     Head,
@@ -225,7 +225,7 @@ impl Repo {
                 ));
             }
             // The update writes this submodule's own index, which the status write-back may hold.
-            let _command = crate::worktree::index_writes::IndexCommand::begin(&self.gix()?.index_path());
+            let _command = crate::cli::index_writes::IndexCommand::begin(&self.gix()?.index_path());
             cli::run_streaming(
                 parent.root(),
                 &["-c", "submodule.recurse=false", "--literal-pathspecs", "submodule", "update", "--", &path],

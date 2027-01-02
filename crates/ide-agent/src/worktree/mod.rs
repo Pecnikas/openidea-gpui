@@ -1,9 +1,7 @@
 //! Task worktrees and the changes made in them.
 
 pub(crate) mod accept;
-pub(crate) mod attribution;
 pub(crate) mod changes;
-pub(crate) mod checkpoint_retention;
 pub(crate) mod copies;
 mod entry;
 mod names;

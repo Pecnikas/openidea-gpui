@@ -10,14 +10,13 @@ use crate::session::Session;
 use ide_core::{IdeError, IdeResult};
 use ide_jvm_attach::{AttachError, JavaVersion};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 /// The first release whose virtual threads are final and that writes the JSON dump.
 const VIRTUAL_THREADS_MAJOR: u32 = 21;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JvmThreadDump {
     pub text: String,
@@ -33,7 +32,7 @@ pub struct JvmThreadDump {
     pub virtual_note: Option<VirtualThreadsNote>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum VirtualThreadsNote {
     /// A debugger holds the VM, which would hang the JSON request until it resumes.
@@ -43,7 +42,7 @@ pub enum VirtualThreadsNote {
     Failed,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum JvmThreadsUnavailable {
     /// The reason a class table could not be read applies to the dump too.
@@ -59,7 +58,7 @@ pub enum JvmThreadsUnavailable {
     },
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum JvmThreadsResult {
     Ready { dump: JvmThreadDump },
