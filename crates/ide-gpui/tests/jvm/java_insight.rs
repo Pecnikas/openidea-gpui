@@ -266,14 +266,18 @@ fn completion_in_a_build_script_does_not_wait_for_its_catalog(cx: &mut TestAppCo
         let at = script.find(place).unwrap() + if place.starts_with("libs") { "libs.".len() } else { 0 };
         let returned = Arc::new(AtomicBool::new(false));
         let (asked, to) = (returned.clone(), pipe.clone());
-        let writer = std::thread::spawn(move || {
+        let (tell, in_time) = std::sync::mpsc::channel();
+        // Ends with the process of the test.
+        std::thread::spawn(move || {
             let limit = std::time::Instant::now() + Duration::from_secs(5);
             while !asked.load(Ordering::SeqCst) && std::time::Instant::now() < limit {
                 std::thread::sleep(Duration::from_millis(5));
             }
-            let in_time = asked.load(Ordering::SeqCst);
-            std::fs::write(to, "[libraries]\nktor-client = \"io.ktor:client:2.3.4\"\n").unwrap();
-            in_time
+            tell.send(asked.load(Ordering::SeqCst)).unwrap();
+            // Whoever reads it gets the catalog, also a second time.
+            while std::fs::write(&to, "[libraries]\nktor-client = \"io.ktor:client:2.3.4\"\n").is_ok() {
+                std::thread::sleep(Duration::from_millis(50));
+            }
         });
         let trigger_kind = lsp_types::CompletionTriggerKind::INVOKED;
         let context = lsp_types::CompletionContext { trigger_kind, trigger_character: None };
@@ -283,7 +287,7 @@ fn completion_in_a_build_script_does_not_wait_for_its_catalog(cx: &mut TestAppCo
         let found = answer.clone();
         rig.cx.update(|_, cx| cx.spawn(async move |_| *found.borrow_mut() = Some(task.await)).detach());
         rig.until("the completions", |_| answer.borrow().is_some());
-        assert!(writer.join().unwrap(), "the editor waited for the catalog at {place}");
+        assert!(in_time.recv().unwrap(), "the editor waited for the catalog at {place}");
         let found = format!("{:?}", answer.borrow_mut().take());
         assert!(found.contains("io.ktor:client:2.3.4"), "{place}: {found}");
         std::fs::remove_file(&pipe).unwrap();
