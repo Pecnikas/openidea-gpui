@@ -319,8 +319,15 @@ async fn a_copy_and_the_text_of_a_missing_file_are_written_on_the_server() {
     let (note, copy, gone) = (rig.root.join("note.txt"), rig.root.join("new/copy.txt"), rig.root.join("gone.txt"));
     let doc = ops::doc::doc_open(&rig.here, "w7", note.clone()).await.unwrap();
     assert_eq!(*ops::doc::doc_path(&rig.here, "w7", doc.id).await.unwrap(), *note);
-    ops::doc::doc_save_copy(&rig.here, "w7", doc.id, copy.clone(), "typed\n".into()).await.unwrap();
+    let save =
+        |text: &str, replace| ops::doc::doc_save_copy(&rig.here, "w7", doc.id, copy.clone(), text.to_owned(), replace);
+    save("typed\n", false).await.unwrap();
     assert_eq!(std::fs::read_to_string(&copy).unwrap(), "typed\n");
+    let taken = save("again\n", false).await.unwrap_err();
+    assert_eq!(taken.kind, ErrorKind::AlreadyExists, "{taken}");
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "typed\n", "a file made meanwhile stays as it is");
+    save("again\n", true).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&copy).unwrap(), "again\n");
     assert_eq!(std::fs::read_to_string(&note).unwrap(), "remote text\n", "the document's own file stays");
 
     let empty = ops::doc::doc_open_missing(&rig.here, "w7", gone.clone(), None).await.unwrap();
