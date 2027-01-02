@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Usage: scripts/mutants/run.sh [crate | tier] [--files part,part] [--sample n] [--matrix]
+# Usage: scripts/mutants/run.sh [crate | tier] [--files part,part] [--first filter] [--sample n] [--matrix]
 #        scripts/mutants/run.sh --clean
 # Changes the code in small ways ("mutants") and looks whether a test notices. Without a name: the code that differs
 # from the base branch. Needs Docker; nothing of the changed code runs outside a container.
