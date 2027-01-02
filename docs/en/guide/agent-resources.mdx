@@ -1,6 +1,6 @@
 ---
 title: "Agent resources and lifecycle"
-description: "How Plugins, Memory, MCP, Tools, and Skills fit together during an OpenIDEA agent task, including what enters the LLM context window."
+description: "How agent plugins, Memory, MCP, Tools, and Skills fit together during an OpenIDEA agent task, including what enters the LLM context window."
 ---
 
 An OpenIDEA agent task coordinates five distinct resources: **Plugin**, **Memory**, **MCP**, **Tool**, and **Skill**. Each has a different responsibility, persistence lifetime, and footprint in the LLM context window.
@@ -9,11 +9,13 @@ An OpenIDEA agent task coordinates five distinct resources: **Plugin**, **Memory
 
 | Resource   | What it is                                                                                                          | Lives across tasks?                                    | Loaded into the LLM context window?                                                                                 |
 | ---------- | ------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------- |
-| **Plugin** | Installable capability bundle (an OpenIDEA WASM plugin or an agent CLI plugin) packaging MCP tools and skills       | Yes (installed in the host or CLI)                     | **Never directly.** Plugin code stays outside the prompt; only tool schemas and skill metadata/bodies are exposed.  |
+| **Plugin** | Installable capability bundle of an agent CLI (Claude Code, Copilot, Codex, Gemini) packaging MCP servers and skills | Yes (installed in the CLI's own folders)               | **Never directly.** Plugin code stays outside the prompt; only tool schemas and skill metadata/bodies are exposed.  |
 | **Memory** | Persistent facts, user preferences, and repository rules (`AGENTS.md`, custom instructions, notes, checkpoints)     | Yes                                                    | **Yes** — relevant rules and recalled facts are injected at session start or on demand.                             |
 | **MCP**    | Model Context Protocol bridge connecting an agent to OpenIDEA or external servers (`tools/list`, `tools/call`)      | Server config persists; live connection is per session | **No** — MCP is the transport/registry. Only the **tool definitions** it advertises enter context.                  |
 | **Tool**   | Single executable function with a JSON Schema (`view`, `edit`, `bash`, `OpenIDEA-check_files`, `k8s__get_pod_logs`) | Registered per session                                 | **Yes** — tool schema at session start (unless disabled/deferred), plus each call and result per turn.              |
 | **Skill**  | Reusable playbook (`SKILL.md`) teaching the model how to combine tools for a workflow                               | Yes (on disk)                                          | **Two-stage:** only `name` + short `description` at session start; full `SKILL.md` body **on demand** when invoked. |
+
+**Plugin** here means a plugin of an agent CLI, as in **Settings › Agents › Plugins**.
 
 In short: **Plugins** _package_ capabilities, **MCP** _connects_ them, **Tools** _execute_ actions, **Skills** _instruct_ how to orchestrate tools, and **Memory** _remembers_ context and rules across tasks.
 
@@ -22,11 +24,8 @@ In short: **Plugins** _package_ capabilities, **MCP** _connects_ them, **Tools**
 ```mermaid
 flowchart LR
   subgraph Host["OpenIDEA Host (Persistent)"]
-    P["OpenIDEA WASM Plugin<br/>(plugin.toml)"]
     IMCP["OpenIDEA Built-in MCP Server<br/>(ide-host/src/mcp)"]
     SH["Skills Hub<br/>(SKILL.md registry)"]
-    P -- "contributes.mcpTools" --> IMCP
-    P -- "contributes.skills" --> SH
   end
 
   subgraph Ext["Agent CLI Plugin / External (Persistent Config)"]
@@ -34,6 +33,8 @@ flowchart LR
     EMCP["Standalone MCP Server<br/>(process / HTTP)"]
     EP -- "bundles / launches" --> EMCP
   end
+
+  EP -- "bundles skills" --> SH
 
   MEM["Memory<br/>(AGENTS.md, user rules, notes)"]
 
@@ -54,31 +55,15 @@ flowchart LR
 
 ## Plugin tools vs. the LLM context window
 
-It helps to separate **(a) where a plugin tool is registered and executed** from **(b) whether its schema enters the LLM context window**.
+A plugin's code never enters the prompt. What does is the schema of each tool its MCP server advertises, and what a call of it takes and returns.
 
-### OpenIDEA WASM plugin (`plugin.toml`)
-
-- **Registered in OpenIDEA's built-in MCP server:** A plugin declaring `[[contributes.mcpTools]]` registers its tools into OpenIDEA's built-in [MCP server](/en/guide/mcp) under `<plugin_id>__<tool_name>` (see [Plugin MCP tools](/en/plugins/guides/mcp)).
-- **Enters context indirectly via MCP:** When a task starts, OpenIDEA attaches its built-in `OpenIDEA` MCP server to the session. The agent CLI calls `tools/list` and loads the returned tool names, descriptions, and JSON Schemas into the LLM's tool catalog — unless the `OpenIDEA` MCP server is disabled for that session via `/mcp`, or the agent uses deferred/lazy tool loading.
-- **Code stays out of context:** The plugin's WASM binary and source code never enter the prompt. On `tools/call`, OpenIDEA dispatches to the sandboxed plugin host under its granted capabilities and `readOnly` / `destructive` approval rules.
-
-### Agent CLI plugin bundling `.mcp.json`
-
-- OpenIDEA plugins (`plugin.toml`) do not spawn standalone MCP server processes; they export WASM tools into OpenIDEA's built-in MCP server.
 - **Agent CLI plugins** (for example Copilot CLI plugins with `.mcp.json` or Claude plugins with `mcpServers` in `.claude-plugin/plugin.json`) bundle their own standalone MCP servers. When active or imported under **Settings › Agents › MCP Connections**, the agent connects to that separate MCP server at session start, calls `tools/list`, and injects its tool schemas into the LLM context window in the same way — as a sibling MCP server alongside `OpenIDEA`.
-
-| Dimension                     | OpenIDEA WASM plugin (`plugin.toml`)                     | Agent CLI plugin (`.mcp.json` / `plugin.json`)        |
-| ----------------------------- | -------------------------------------------------------- | ----------------------------------------------------- |
-| **Hosting / registry**        | OpenIDEA's built-in MCP server (`ide-host`)              | Standalone MCP server process or remote URL           |
-| **Execution sandbox**         | In-process `wasmtime` actor + OpenIDEA capability grants | External process or network service                   |
-| **How schemas reach the LLM** | `tools/list` on `OpenIDEA` MCP server → LLM tool catalog | `tools/list` on bundled MCP server → LLM tool catalog |
-| **Code in context window?**   | No (only schema + call arguments/result)                 | No (only schema + call arguments/result)              |
 
 ## End-to-end lifecycle walkthrough
 
 Suppose you have:
 
-- **Plugin:** A `kubernetes` OpenIDEA plugin that contributes an MCP tool (`k8s__get_pod_logs`) and a skill (`/debug-crashloop`).
+- **Plugin:** A `kubernetes` plugin of your agent CLI that bundles an MCP server (`k8s__get_pod_logs`) and a skill (`/debug-crashloop`).
 - **External MCP:** A GitHub/Slack MCP server configured for your workspace.
 - **Memory:** Persistent instructions stating _"staging namespace is `payments-stg`; always rebase onto `origin/main` before pushing."_
 
@@ -92,13 +77,12 @@ You start a new agent task and send:
 sequenceDiagram
   autonumber
   actor User
-  participant Host as OpenIDEA Host & Plugins
+  participant Host as OpenIDEA Host
   participant MCP as MCP Servers (Built-in + External)
   participant Agent as Agent Runtime (Context Window)
 
   Note over Host: Phase 1 — Host Startup (before task exists)
-  Host->>Host: Load kubernetes WASM plugin
-  Host->>MCP: Register k8s__get_pod_logs in built-in MCP
+  Host->>MCP: Start the built-in MCP server
   Host->>Host: Index /debug-crashloop SKILL.md in Skills Hub
 
   Note over Agent: Phase 2 — Session Initialization
@@ -114,8 +98,7 @@ sequenceDiagram
 
   Note over Agent,Host: Phase 4 — Execution Loop (Think -> Tool -> Observe)
   Agent->>MCP: tools/call k8s__get_pod_logs(ns="payments-stg")
-  MCP->>Host: Route to kubernetes WASM plugin (permission check)
-  Host-->>Agent: Stack trace: BillingService.java:84
+  MCP-->>Agent: Stack trace: BillingService.java:84
   Agent->>Agent: Built-in view + edit patch line 84
   Agent->>MCP: OpenIDEA-check_files + bash tests
   MCP-->>Agent: Build & tests pass
@@ -128,9 +111,8 @@ sequenceDiagram
 
 <Steps>
   <Step title="Phase 1 — Host startup (before the task exists)">
-    OpenIDEA loads enabled **Plugins** in its sandboxed host. The `kubernetes` plugin registers `k8s__get_pod_logs` in
-    OpenIDEA's built-in **MCP** server and indexes `debug-crashloop/SKILL.md` in the **Skills** hub. Nothing is in an
-    LLM context window yet.
+    OpenIDEA starts its built-in **MCP** server and indexes `debug-crashloop/SKILL.md` of the `kubernetes` **Plugin** in
+    the **Skills** hub. Nothing is in an LLM context window yet.
   </Step>
   <Step title="Phase 2 — Session initialization (before Turn 1)">
     **Memory** is injected into the system prompt (`AGENTS.md`, user rules, recalled facts). **MCP** clients connect to
@@ -145,7 +127,7 @@ sequenceDiagram
   </Step>
   <Step title="Phase 4 — Agent execution loop (Think → Tool Call → Observe)">
     Combining the **Skill** recipe with **Memory** (`payments-stg`), the model invokes `k8s__get_pod_logs` over **MCP**.
-    OpenIDEA routes the call to the sandboxed `kubernetes` **Plugin**, returning `BillingService.java:84`. Built-in
+    The server that the `kubernetes` **Plugin** bundles returns `BillingService.java:84`. Built-in
     **Tools** (`view`, `edit`) patch the bug, OpenIDEA's **MCP Tool** (`OpenIDEA-check_files`) and `bash` verify
     compilation and tests, and **Memory** rules guide rebasing and opening the pull request.
   </Step>
@@ -164,11 +146,5 @@ sequenceDiagram
   </Card>
   <Card title="MCP server" href="/en/guide/mcp">
     Enable OpenIDEA's built-in MCP server and connect IDE or external clients.
-  </Card>
-  <Card title="Plugin MCP tools" href="/en/plugins/guides/mcp">
-    Contribute sandboxed WASM tools from an OpenIDEA plugin to the built-in MCP server.
-  </Card>
-  <Card title="Plugin manifest" href="/en/plugins/manifest">
-    Declare skills, MCP tools, and capabilities in `plugin.toml`.
   </Card>
 </CardGroup>
