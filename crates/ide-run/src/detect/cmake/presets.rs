@@ -11,6 +11,7 @@
 //! evaluates the presets when it runs.
 
 use super::toolchain;
+use ide_core::bounded;
 use ide_core::settings::{CMakePresetRef, CMakeProfile, CMakeSettings, Toolchain};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -24,13 +25,24 @@ const NOT_INHERITED: [&str; 5] = ["name", "hidden", "inherits", "description", "
 /// Object fields merged key by key, the inheriting preset's entries winning.
 const MERGED: [&str; 2] = ["cacheVariables", "environment"];
 
+/// Largest presets file that is read.
+const MAX_FILE_BYTES: u64 = 16 << 20;
+
+/// Where the files that a presets file includes may be.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Includes {
+    Anywhere,
+    /// In the project's folder, links followed: for a project in Restricted Mode.
+    Project,
+}
+
 /// Every profile Settings › CMake lists: the explicit ones, then one per usable configure preset
 /// of `root`, enabled when `enabled_presets` names it. A broken presets file is logged and lists
 /// no preset: detection never fails.
-pub fn listed(root: &Path, settings: &CMakeSettings) -> Vec<CMakeProfile> {
+pub fn listed(root: &Path, settings: &CMakeSettings, includes: Includes) -> Vec<CMakeProfile> {
     let mut out = settings.profiles.clone().unwrap_or_default();
     if !settings.ignore_presets {
-        match load(root) {
+        match load(root, includes) {
             Ok(presets) => out.extend(presets.into_iter().map(|mut p| {
                 p.enabled = settings.enabled_presets.iter().any(|e| Some(e) == p.preset.as_ref().map(|r| &r.configure));
                 p
@@ -45,7 +57,7 @@ pub fn listed(root: &Path, settings: &CMakeSettings) -> Vec<CMakeProfile> {
 /// switcher; else the first enabled), each with its toolchain applied. `None` keeps the
 /// automatic discovery of configured build directories: no saved profile and no enabled preset.
 pub fn profiles(root: &Path, settings: &CMakeSettings, toolchains: &[Toolchain]) -> Option<Vec<CMakeProfile>> {
-    let mut enabled: Vec<_> = listed(root, settings).into_iter().filter(|p| p.enabled).collect();
+    let mut enabled: Vec<_> = listed(root, settings, Includes::Anywhere).into_iter().filter(|p| p.enabled).collect();
     if settings.profiles.is_none() && enabled.is_empty() {
         return None;
     }
@@ -110,7 +122,7 @@ fn cmake_from_cache(root: &Path, profile: &CMakeProfile) -> Option<PathBuf> {
 /// The schema version of the presets file CMake reads (`CMakeUserPresets.json` wins).
 fn presets_schema_version(root: &Path) -> Option<u64> {
     for name in ["CMakeUserPresets.json", "CMakePresets.json"] {
-        let Ok(text) = fs::read_to_string(root.join(name)) else { continue };
+        let Ok(text) = bounded::read_regular(&root.join(name), MAX_FILE_BYTES) else { continue };
         let Ok(value) = parse(&text) else { continue };
         if let Some(version) = value.get("version").and_then(|v| v.as_u64()) {
             return Some(version);
@@ -204,8 +216,12 @@ fn warn_once(root: &Path, problem: String) {
 /// One profile per visible configure preset whose condition holds, in file order (the user
 /// file's own presets after the project's); with several usable build presets, one per build
 /// preset, called `<configure> - <build>` as in CLion. Empty without a presets file.
-pub fn load(root: &Path) -> Result<Vec<CMakeProfile>, String> {
-    let mut raw = Raw::default();
+pub fn load(root: &Path, includes: Includes) -> Result<Vec<CMakeProfile>, String> {
+    let within = match includes {
+        Includes::Anywhere => None,
+        Includes::Project => Some(dunce::canonicalize(root).map_err(|e| format!("{}: {e}", root.display()))?),
+    };
+    let mut raw = Raw { within, ..Raw::default() };
     let user = root.join(USER);
     if user.is_file() {
         // The user file implicitly includes the project file.
@@ -332,6 +348,8 @@ fn parse(text: &str) -> serde_json::Result<Value> {
 /// Presets by kind, each with the directory of the file that declared it (`${fileDir}`).
 #[derive(Default)]
 struct Raw {
+    /// The folder every file has to be in, if any.
+    within: Option<PathBuf>,
     configure: Vec<(Value, PathBuf)>,
     build: Vec<(Value, PathBuf)>,
     test: Vec<(Value, PathBuf)>,
@@ -345,11 +363,14 @@ fn collect(
     implicit: Option<PathBuf>,
 ) -> Result<(), String> {
     let key = dunce::canonicalize(file).unwrap_or_else(|_| file.to_path_buf());
-    if !seen.insert(key) {
+    if !seen.insert(key.clone()) {
         // CMake allows a file to be included from several places; its presets count once.
         return Ok(());
     }
-    let text = fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    if raw.within.as_ref().is_some_and(|within| !key.starts_with(within)) {
+        return Err(format!("{}: a file outside the project is not read in Restricted Mode", file.display()));
+    }
+    let text = bounded::read_regular(file, MAX_FILE_BYTES).map_err(|e| format!("{}: {e}", file.display()))?;
     let value = parse(&text).map_err(|e| format!("{}: {e}", file.display()))?;
     let dir = file.parent().unwrap_or(Path::new("")).to_path_buf();
     // From version 7, include paths may use the macros that need no preset ($penv, ${sourceDir}…).
@@ -668,7 +689,7 @@ mod tests {
             "presets.json",
             json!({"version": 6, "configurePresets": [{"name": "included", "binaryDir": "${fileDir}/../build/inc"}]}),
         );
-        let profiles = load(root.path()).unwrap();
+        let profiles = load(root.path(), Includes::Anywhere).unwrap();
         assert_eq!(names(&profiles), ["included", "release - build-release", "release - build-release-2", "this-host"]);
         let release = &profiles[1];
         assert_eq!(release.build_dir, "out/release");
@@ -707,7 +728,7 @@ mod tests {
                     {"name": "test-release", "configurePreset": "x64", "configuration": "Release"},
                     {"name": "test-debug", "configurePreset": "x64", "configuration": "Debug"}]}),
         );
-        let profiles = load(root.path()).unwrap();
+        let profiles = load(root.path(), Includes::Anywhere).unwrap();
         assert_eq!(names(&profiles), ["x64 - x64-debug", "x64 - x64-release"]);
         assert_eq!(profiles[0].build_type, "Debug");
         assert_eq!(profiles[0].build_dir, "out/x64");
@@ -732,7 +753,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         write(root.path(), PROJECT, json!({"version": 3, "configurePresets": [{"name": "dev"}]}));
         write(root.path(), USER, json!({"version": 3, "configurePresets": [{"name": "mine", "inherits": "dev"}]}));
-        let profiles = load(root.path()).unwrap();
+        let profiles = load(root.path(), Includes::Anywhere).unwrap();
         assert_eq!(names(&profiles), ["dev", "mine"]);
         assert_eq!(profiles[1].build_dir, "build/mine");
         assert_eq!(profiles[1].cmake_args, ["-B", "build/mine"]);
@@ -748,10 +769,10 @@ mod tests {
             json!({"version": 10, "include": ["more.json"], "configurePresets": [{"name": "dev", "binaryDir": "out"}]}),
         );
         with_bom("more.json", json!({"version": 10, "configurePresets": [{"name": "extra"}]}));
-        assert_eq!(names(&load(root.path()).unwrap()), ["extra", "dev"]);
+        assert_eq!(names(&load(root.path(), Includes::Anywhere).unwrap()), ["extra", "dev"]);
         assert_eq!(presets_schema_version(root.path()), Some(10));
         fs::write(root.path().join(PROJECT), "\u{feff}\u{feff}{}").unwrap();
-        assert!(load(root.path()).is_err(), "CMake drops one BOM, not two");
+        assert!(load(root.path(), Includes::Anywhere).is_err(), "CMake drops one BOM, not two");
     }
 
     #[test]
@@ -763,15 +784,15 @@ mod tests {
             json!({"version": 3, "configurePresets": [
                 {"name": "a", "inherits": "b"}, {"name": "b", "inherits": "a"}]}),
         );
-        assert!(load(root.path()).unwrap_err().contains("cycle"));
+        assert!(load(root.path(), Includes::Anywhere).unwrap_err().contains("cycle"));
         let explicit = CMakeProfile::default();
         let settings = CMakeSettings { profiles: Some(vec![explicit.clone()]), ..Default::default() };
         assert_eq!(profiles(root.path(), &settings, &[]), Some(vec![explicit]));
         assert_eq!(profiles(root.path(), &CMakeSettings::default(), &[]), None);
         write(root.path(), PROJECT, json!({"version": 3, "configurePresets": [{"name": "a"}, {"name": "a"}]}));
-        assert!(load(root.path()).unwrap_err().contains("duplicate"));
+        assert!(load(root.path(), Includes::Anywhere).unwrap_err().contains("duplicate"));
         fs::write(root.path().join(PROJECT), "{").unwrap();
-        assert!(load(root.path()).is_err());
+        assert!(load(root.path(), Includes::Anywhere).is_err());
     }
 
     #[test]
@@ -787,7 +808,7 @@ mod tests {
                 "buildPresets": [{"name": "vs-release", "configurePreset": "vs", "configuration": "Release"}]}),
         );
         write(&root.join("cmake"), "more.json", json!({"version": 7, "configurePresets": [{"name": "extra"}]}));
-        let profiles = load(&root).unwrap();
+        let profiles = load(&root, Includes::Anywhere).unwrap();
         assert_eq!(names(&profiles), ["extra", "vs"]);
         // The build preset's configuration, so targets and runs match what CMake Build builds.
         assert_eq!(profiles[1].build_type, "Release");
@@ -814,7 +835,7 @@ mod tests {
         );
         let mut settings = CMakeSettings::default();
         // Listed, but like CLion's imported presets disabled: automatic discovery stays.
-        let listed_names = listed(root.path(), &settings);
+        let listed_names = listed(root.path(), &settings, Includes::Anywhere);
         assert_eq!(names(&listed_names), ["one", "two"]);
         assert!(listed_names.iter().all(|p| !p.enabled));
         assert_eq!(listed_names[0].toolchain, "MinGW");
@@ -822,7 +843,7 @@ mod tests {
         settings.enabled_presets = vec!["two".into(), "one".into()];
         let explicit = |name: &str, enabled| CMakeProfile { name: name.into(), enabled, ..Default::default() };
         settings.profiles = Some(vec![explicit("Mine", true), explicit("Off", false)]);
-        assert_eq!(names(&listed(root.path(), &settings)), ["Mine", "Off", "one", "two"]);
+        assert_eq!(names(&listed(root.path(), &settings, Includes::Anywhere)), ["Mine", "Off", "one", "two"]);
         assert_eq!(names(&profiles(root.path(), &settings, &[]).unwrap()), ["Mine", "one", "two"]);
         settings.active_profile = "two".into();
         assert_eq!(names(&profiles(root.path(), &settings, &[]).unwrap()), ["two", "Mine", "one"]);

@@ -423,6 +423,46 @@ fn attached_member_trust_is_required_after_restart_and_revocation() {
     assert!(trust.window_trusted(&root).unwrap());
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_restricted_project_lists_the_cmake_presets_of_its_own_files() {
+    let tmp = tempfile::tempdir().unwrap();
+    let base = dunce::canonicalize(tmp.path()).unwrap();
+    let root = base.join("project");
+    std::fs::create_dir_all(root.join("cmake")).unwrap();
+    let host = host(&base.join("app"), false);
+    let write = |file: &Path, name: &str, include: &[&str]| {
+        let presets = serde_json::json!({"version": 6, "include": include, "configurePresets": [{"name": name}]});
+        std::fs::write(file, presets.to_string()).unwrap();
+    };
+    let list = async || {
+        let listed = ide_host::ops::build::cmake_profiles(&host, "main").await.unwrap();
+        (listed.profiles.into_iter().map(|p| p.name).collect::<Vec<_>>(), listed.presets_error)
+    };
+    let main = root.join("CMakePresets.json");
+    write(&root.join("cmake/more.json"), "more", &[]);
+    write(&base.join("shared.json"), "shared", &[]);
+    assert!(!host.open_project("main", &root).unwrap().is_trusted());
+
+    write(&main, "own", &["cmake/more.json"]);
+    assert_eq!(list().await, (vec!["more".into(), "own".into()], None));
+    write(&main, "own", &["../shared.json"]);
+    let (names, error) = list().await;
+    assert!(names.is_empty(), "{names:?}");
+    assert!(error.is_some_and(|e| e.contains("Restricted Mode")));
+    // A link in the project is not in it.
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(base.join("shared.json"), root.join("cmake/link.json")).unwrap();
+        write(&main, "own", &["cmake/link.json"]);
+        assert!(list().await.0.is_empty());
+    }
+
+    host.set_project_trust(&root, true, false).await.unwrap();
+    write(&main, "own", &["../shared.json"]);
+    assert_eq!(list().await, (vec!["shared".into(), "own".into()], None));
+    host.shutdown().await;
+}
+
 /// A project can define a server with the id of one whose password is saved.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_saved_ftp_password_goes_only_to_its_own_server() {
