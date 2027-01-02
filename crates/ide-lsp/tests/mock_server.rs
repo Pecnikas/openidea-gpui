@@ -10633,14 +10633,37 @@ async fn spring_configuration_navigation_keeps_a_document_open_on_java_analyzer(
     h.mgr.shutdown_all().await;
 }
 
-/// With the shipped definitions, java-analyzer completes Spring Boot's YAML next to the YAML
+/// The shipped definitions and java-analyzer as somebody adds it: for Java behind jdtls, and for Spring Boot's YAML.
+fn registry_with_analyzer() -> LanguageRegistry {
+    let mut languages = LanguageRegistry::load(None).unwrap().all();
+    let java = languages.iter_mut().find(|l| l.id.as_str() == "java").unwrap();
+    let analyzer = LanguageServerConfig {
+        name: "java-analyzer".into(),
+        command: "java-analyzer".into(),
+        initialization_options: None,
+        fallback: true,
+        ..java.language_servers.iter().find(|s| s.name == "jdtls").unwrap().clone()
+    };
+    java.language_servers.insert(1, analyzer.clone());
+    let files = ["**/application*.yml", "**/application*.yaml", "**/bootstrap*.yml", "**/bootstrap*.yaml"];
+    let yaml = languages.iter_mut().find(|l| l.id.as_str() == "yaml").unwrap();
+    yaml.language_servers.push(LanguageServerConfig {
+        fallback: false,
+        joins: Some("java".into()),
+        files: files.map(Into::into).into(),
+        ..analyzer
+    });
+    LanguageRegistry::from_configs(languages)
+}
+
+/// java-analyzer completes Spring Boot's YAML next to the YAML
 /// server, keys still navigate to one place, and other YAML is not sent to it.
 #[tokio::test(flavor = "multi_thread")]
 async fn spring_configuration_yaml_is_completed_by_java_analyzer() {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
     std::fs::write(root.join("pom.xml"), "<project/>").unwrap();
-    let registry = Arc::new(LanguageRegistry::load(None).unwrap());
+    let registry = Arc::new(registry_with_analyzer());
     let launcher = Arc::new(MockLauncher::default());
     let (java, yaml) = (launcher.state("java-analyzer"), launcher.state("yaml-language-server"));
     for server in [&java, &yaml] {
@@ -10705,7 +10728,7 @@ async fn spring_configuration_yaml_does_not_start_jdtls() {
     mgr.shutdown_all().await;
 }
 
-/// A Spring Boot YAML an editor shows is open on java-analyzer with the shipped definitions. A key
+/// A Spring Boot YAML an editor shows is open on java-analyzer. A key
 /// that only code reads by name goes to that code there too, and the document stays open.
 /// A `.properties` file is not open there, and is opened for the request.
 #[tokio::test(flavor = "multi_thread")]
@@ -10713,7 +10736,7 @@ async fn spring_configuration_key_of_an_open_yaml_goes_to_the_code_that_reads_it
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
     std::fs::write(root.join("pom.xml"), "<project/>").unwrap();
-    let registry = Arc::new(LanguageRegistry::load(None).unwrap());
+    let registry = Arc::new(registry_with_analyzer());
     let launcher = Arc::new(MockLauncher::default());
     let (java, yaml) = (launcher.state("java-analyzer"), launcher.state("yaml-language-server"));
     for server in [&java, &yaml] {
@@ -10804,7 +10827,7 @@ async fn spring_configuration_key_of_an_open_yaml_goes_to_the_code_that_reads_it
 async fn spring_configuration_key_position_is_not_used_after_an_edit() {
     let dir = tempfile::tempdir().unwrap();
     let root = dunce::canonicalize(dir.path()).unwrap();
-    let registry = Arc::new(LanguageRegistry::load(None).unwrap());
+    let registry = Arc::new(registry_with_analyzer());
     let launcher = Arc::new(MockLauncher::default());
     let java = launcher.state("java-analyzer");
     *java.caps.lock() = incremental_caps();

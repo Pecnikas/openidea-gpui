@@ -4,7 +4,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
-## [0.5.0] - 2027-01-01
+## [0.5.0] - 2027-01-02
 
 Configuration files without language servers, and toolkits for the libraries Kotlin, Go and Rust projects are built on.
 
@@ -66,7 +66,6 @@ This version has no plugins: installed ones are not loaded, and the Plugins page
 - sqlx: a struct with `FromRow` is marked when the query does not return a column it needs. No database is needed for this.
 - Packages with `console-subscriber` have run configurations for tokio-console.
 - Tools › Check Cargo Dependencies runs those of cargo-audit, cargo-deny and cargo-machete that are installed.
-
 - Keywords, attributes, lifetimes, macros, format strings and documentation comments have their colours before rust-analyzer answers.
 - Alt+Enter on a lint of clippy or rustc suppresses it or opens its documentation. Inlay hints, the linter's arguments and the test runner have settings.
 - Alt+Enter on a lint also sets its level in `Cargo.toml` for the package or the workspace, or the limit it checks in `clippy.toml`.
@@ -100,6 +99,7 @@ This version has no plugins: installed ones are not loaded, and the Plugins page
 
 ### Changed
 
+- java-analyzer is no longer offered as a second Java server. Eclipse JDT LS serves Java, also where the settings had turned it off in favour of java-analyzer; a notification says so. Completion, hover and warnings for Spring Boot keys in `application*.yml` and `bootstrap*.yml` came from java-analyzer and are gone. Go to Definition and Find Usages on these keys stay.
 - These language servers are off by default, as the IDE does their work: vscode-json-language-server, yaml-language-server, taplo, lemminx, buf, dockerfile-language-server, graphql-lsp, marksman and markdown-oxide. Turn them back on in Settings › Languages & Frameworks › Language Servers. One that your settings already name stays on.
 - Validation against a whole XSD, buf's style rules and warnings about unknown YAML tags need those servers. GraphQL inside TypeScript and other languages needs graphql-lsp.
 - `application.conf`, `reference.conf`, nginx's files and systemd units are no longer INI. Other `.conf` files are told apart by their content; File Types in the settings wins.
@@ -109,8 +109,26 @@ This version has no plugins: installed ones are not loaded, and the Plugins page
 - gopls no longer colours strings in Go. `// language=text` keeps a string plain.
 - Unity: Play, Pause, Step, Refresh Unity Assets and the action that adds the OpenIDEA package are gone for now. That package does not accept this app as Unity's script editor, so they could not connect. Tests, the Console, Recompile Scripts and debugging do not need it.
 
+### Security
+
+- In Restricted Mode a project can no longer start an agent when its commands are listed or an imported conversation is opened, have a program run for a new project, or use spelling dictionaries and CMake presets from outside its folder.
+- A saved FTP password goes only to the host, port and user it was entered for. After the update it is asked for once more.
+- The sign-in request to the web server has a size limit, and the links in an unpacked zip are checked together.
+- The log hides passwords and tokens in the forms they usually have, also in the output of other programs. Look through it before you share it: a value on a line of its own is not recognised.
+
 ### Fixed
 
+- Settings, bookmarks, change lists and recent projects: a file that is damaged or was written by a newer version is kept as a copy, and the IDE says so. It was overwritten in silence.
+- Stop ends only what the IDE started. In a container it could end another program of this computer, and for Android the build of another window.
+- Undo right after a rename or refactoring brings back every file. Undo in the Project tree takes back a whole move.
+- Actions that failed in silence say why, and a repository that Git could not read no longer looks like one without changes.
+- Code in packages named `build`, `out`, `target`, `dist` or `bin` is seen by search, rename and the debugger.
+- Remote development: Find Usages, inspections, agents, databases, HTTP requests, Save As, Diesel migrations and pictures attached to a message use the files of the project's machine. Save As leaves a file alone that somebody made meanwhile. What an agent may do in new tasks is remembered for each machine.
+- Agents: correct patches were refused or went into the wrong file, and settings that Copilot refuses are reported.
+- Java: no full rebuild without need, and Gradle finds the JDKs that Debian and Ubuntu install.
+- The code font of the settings is used in every view.
+- No more crashes at an unclosed cron expression, wide characters in routes and damaged files.
+- The Python profiler no longer swaps the numbers of calls with new versions of yappi.
 - Remote development: a file with unsaved text can be saved after the connection was lost and restored.
 - Extract Method in Java renames the new method, not the type of a parameter.
 - Go to File closes Search Everywhere, and the other way round.
@@ -129,6 +147,15 @@ This version has no plugins: installed ones are not loaded, and the Plugins page
 - Rerunning a debug session no longer asks whether to stop the program that is just ending.
 - MCP tools wait for a window that is still opening its project, instead of finding nothing in it.
 - Java annotations and Python decorators keep their colour once the language server answers.
+
+### Known issues
+
+- Windows and macOS were tried mostly by automatic tests. Please report what you find.
+- Windows: opening the app a second time starts a second process.
+- The builds are not signed by Apple or Microsoft, so both systems warn at the first start. The notes under Install say what to do.
+- Spell checking has settings but does not run yet.
+- Remote development: a run configuration for Cargo takes its features and profile from this computer, and Check Cargo Dependencies, the Rust Console and New Rust Module look for the project here.
+- In 0.4.0 and older the plugin marketplace is empty once this version is the latest. Plugins that are installed there keep working.
 
 ## [0.4.0] - 2026-12-31
 

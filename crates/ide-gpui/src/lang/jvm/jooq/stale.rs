@@ -6,7 +6,7 @@ use crate::backend::{Backend, BackendEvent};
 use gpui_kit::*;
 use ide_core::IdeEvent;
 use ide_host::ops::jooq::{JooqDifference, jooq_stale};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -42,84 +42,175 @@ fn names(found: &[String]) -> String {
     found[..found.len().min(SHOWN)].join(", ") + more
 }
 
+/// The project and the names of what differs, without what was ignored.
+type Found = Option<(PathBuf, Vec<String>)>;
+
 pub struct Stale {
-    backend: Backend,
     path: PathBuf,
-    /// The project and the names of what differs, without what was ignored.
-    found: Option<(PathBuf, Vec<String>)>,
-    task: Option<Task<()>>,
+    found: Found,
+    /// The question that `found` answers.
+    answered: u64,
+    checks: Entity<Checks>,
+}
+
+/// Asks the host for all open files of a window together: it compares a module once for all of them.
+pub struct Checks {
+    backend: Backend,
+    open: Vec<WeakEntity<Stale>>,
+    /// Those that were not asked about yet.
+    new: Vec<WeakEntity<Stale>>,
+    /// How many questions were asked.
+    asked: u64,
+    /// For the files that were opened, and for all of them.
+    tasks: [Option<Task<()>>; 2],
     _events: Subscription,
 }
 
-impl Stale {
-    pub fn new(backend: Backend, path: PathBuf, cx: &mut Context<Self>) -> Self {
+/// The checks of each window, by its events.
+#[derive(Default)]
+struct Shared(HashMap<EntityId, WeakEntity<Checks>>);
+
+impl Global for Shared {}
+
+impl Checks {
+    fn of(backend: &Backend, cx: &mut App) -> Entity<Self> {
+        let window = backend.events.entity_id();
+        if let Some(known) = cx.default_global::<Shared>().0.get(&window).and_then(WeakEntity::upgrade) {
+            return known;
+        }
+        let checks = cx.new(|cx| Self::new(backend.clone(), cx));
+        let all = &mut cx.default_global::<Shared>().0;
+        all.retain(|_, checks| checks.upgrade().is_some());
+        all.insert(window, checks.downgrade());
+        checks
+    }
+
+    fn new(backend: Backend, cx: &mut Context<Self>) -> Self {
         let events = cx.subscribe(&backend.events.clone(), |this, _, event: &BackendEvent, cx| match event {
             // Generated folders are often excluded: the end of a run is all that tells of a change in them.
             BackendEvent::Ide(
                 IdeEvent::RunExited { .. }
                 | IdeEvent::ExcludedDirsChanged { .. }
                 | IdeEvent::ProjectTrustChanged { trusted: true, .. },
-            ) => this.check(true, cx),
+            ) => this.check_all(DELAY, cx),
             BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
                 let build = |p: &Path| {
                     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
                     name.starts_with("build.gradle") || name == "pom.xml"
                 };
                 if created.iter().chain(modified).chain(removed).any(|p| applies(p) || build(p)) {
-                    this.check(true, cx)
+                    this.check_all(DELAY, cx)
                 }
             }
             // The build tells where the classes are generated.
-            BackendEvent::BuildLoaded => this.check(false, cx),
+            BackendEvent::BuildLoaded => this.check_all(Duration::ZERO, cx),
             _ => {}
         });
-        let mut this = Self { backend, path, found: None, task: None, _events: events };
-        this.check(false, cx);
-        this
+        Self { backend, open: Vec::new(), new: Vec::new(), asked: 0, tasks: [None, None], _events: events }
+    }
+
+    /// How many questions were asked of the host.
+    pub fn asked(&self) -> u64 {
+        self.asked
+    }
+
+    /// Files that are opened one after the other, as at the start, are asked about together.
+    fn opened(&mut self, editor: WeakEntity<Stale>, cx: &mut Context<Self>) {
+        self.open.push(editor.clone());
+        self.new.push(editor);
+        self.tasks[0] = Some(cx.spawn(async move |this, cx| {
+            let asked = this.update(cx, |this, cx| this.ask(this.new.clone(), cx));
+            let Ok(answer) = asked else { return };
+            answer.await;
+            this.update(cx, |this, _| this.new.clear()).ok();
+        }));
+    }
+
+    fn check_all(&mut self, delay: Duration, cx: &mut Context<Self>) {
+        self.tasks[1] = Some(cx.spawn(async move |this, cx| {
+            if !delay.is_zero() {
+                cx.background_executor().timer(delay).await;
+            }
+            let asked = this.update(cx, |this, cx| {
+                this.open.retain(|editor| editor.upgrade().is_some());
+                this.ask(this.open.clone(), cx)
+            });
+            if let Ok(answer) = asked {
+                answer.await;
+            }
+        }));
+    }
+
+    fn ask(&mut self, editors: Vec<WeakEntity<Stale>>, cx: &mut Context<Self>) -> Task<()> {
+        let (editors, paths): (Vec<_>, Vec<_>) =
+            editors.into_iter().filter_map(|e| Some((e.clone(), e.upgrade()?.read(cx).path.clone()))).unzip();
+        if paths.is_empty() {
+            return Task::ready(());
+        }
+        self.asked += 1;
+        let (number, data) = (self.asked, self.backend.dirs.data.clone());
+        let found = self.backend.call_trusted(cx, move |host, w| async move {
+            let found = jooq_stale(&host, &w, paths.into_iter().map(Into::into).collect()).await?;
+            if found.iter().all(Vec::is_empty) {
+                return Ok(Vec::new());
+            }
+            let root = host.project_root(&w)?;
+            let ignored: Ignored = crate::app::session::ui_load(&data, IGNORED).unwrap_or_default();
+            let ignored = ignored.get(&root);
+            let named = |found: Vec<JooqDifference>| {
+                let names = found.iter().map(name).filter(|n| !ignored.is_some_and(|i| i.contains(n)));
+                let names: Vec<String> = names.collect();
+                (!names.is_empty()).then(|| (root.clone(), names))
+            };
+            Ok(found.into_iter().map(named).collect::<Vec<Found>>())
+        });
+        cx.spawn(async move |_, cx| {
+            let mut found = found.await.unwrap_or_default().into_iter();
+            for editor in editors {
+                let found = found.next().flatten();
+                editor.update(cx, |editor, cx| editor.answer(number, found, cx)).ok();
+            }
+        })
+    }
+}
+
+impl Stale {
+    pub fn new(backend: Backend, path: PathBuf, cx: &mut Context<Self>) -> Self {
+        let checks = Checks::of(&backend, cx);
+        let editor = cx.weak_entity();
+        // Once this entity is there to be read.
+        cx.defer({
+            let checks = checks.clone();
+            move |cx| checks.update(cx, |checks, cx| checks.opened(editor, cx))
+        });
+        Self { path, found: None, answered: 0, checks }
     }
 
     pub fn found(&self) -> Option<&[String]> {
         self.found.as_ref().map(|(_, names)| names.as_slice())
     }
 
-    fn check(&mut self, later: bool, cx: &mut Context<Self>) {
-        self.task = Some(cx.spawn(async move |this, cx| {
-            if later {
-                cx.background_executor().timer(DELAY).await;
-            }
-            let asked = this.update(cx, |this, cx| {
-                let (path, data) = (this.path.clone(), this.backend.dirs.data.clone());
-                this.backend.call_trusted(cx, move |host, w| async move {
-                    let found = jooq_stale(&host, &w, path.into()).await?;
-                    if found.is_empty() {
-                        return Ok(None);
-                    }
-                    let root = host.project_root(&w)?;
-                    let ignored: Ignored = crate::app::session::ui_load(&data, IGNORED).unwrap_or_default();
-                    let ignored = ignored.get(&root);
-                    let names: Vec<String> =
-                        found.iter().map(name).filter(|n| !ignored.is_some_and(|i| i.contains(n))).collect();
-                    Ok((!names.is_empty()).then_some((root, names)))
-                })
-            });
-            let Ok(asked) = asked else { return };
-            let found = asked.await.ok().flatten();
-            this.update(cx, |this, cx| {
-                if this.found != found {
-                    this.found = found;
-                    cx.notify();
-                }
-            })
-            .ok();
-        }));
+    pub fn checks(&self) -> &Entity<Checks> {
+        &self.checks
+    }
+
+    fn answer(&mut self, number: u64, found: Found, cx: &mut Context<Self>) {
+        if number < self.answered {
+            return;
+        }
+        self.answered = number;
+        if self.found != found {
+            self.found = found;
+            cx.notify();
+        }
     }
 
     fn ignore(&mut self, cx: &mut Context<Self>) {
         let Some((root, names)) = self.found.take() else { return };
-        let data = &self.backend.dirs.data;
-        let mut ignored: Ignored = crate::app::session::ui_load(data, IGNORED).unwrap_or_default();
+        let data = self.checks.read(cx).backend.dirs.data.clone();
+        let mut ignored: Ignored = crate::app::session::ui_load(&data, IGNORED).unwrap_or_default();
         ignored.entry(root).or_default().extend(names);
-        crate::app::session::ui_store(data, IGNORED, &ignored);
+        crate::app::session::ui_store(&data, IGNORED, &ignored);
         cx.notify();
     }
 }

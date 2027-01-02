@@ -57,6 +57,10 @@ pub struct DocumentInfo {
     /// Editor mode replacing the language's own one (an Angular project's
     /// HTML templates).
     pub ui_mode: Option<String>,
+    /// Unix permission bits of the file when this was made, or those a missing one gets when it is saved: what a window
+    /// on another machine keeps with unsaved text, for a recovery that has to make the file again.
+    #[serde(default)]
+    pub mode: Option<u32>,
 }
 
 /// The language and editor mode a file is shown with, like `DocumentInfo`.
@@ -334,6 +338,7 @@ impl Documents {
             editorconfig: st.editorconfig.clone(),
             uri: st.uri.clone(),
             ui_mode: st.ui_mode.clone(),
+            mode: st.create_mode.or_else(|| st.uri.is_none().then(|| ide_vfs::file_mode(&st.path)).flatten()),
         }
     }
 

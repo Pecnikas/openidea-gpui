@@ -45,7 +45,8 @@ mod external_maven_analyzer_tests {
         let manager = LspManager::new(app.clone(), languages, Arc::new(|_: ide_core::IdeEvent| {}));
         let language = LanguageId::new("java");
         let config = manager.languages.get(&language).unwrap();
-        let cfg = config.language_servers.iter().find(|s| s.name == "java-analyzer").unwrap();
+        let servers = crate::jdtls::with_analyzer(&config.language_servers);
+        let cfg = servers.iter().find(|s| s.name == "java-analyzer").unwrap();
         manager.set_content_roots(vec![producer.clone(), unrelated.clone()]);
         manager.set_jdtls_import_roots(vec![producer.clone()]);
         let primary = manager.server_for(cfg, &language, &app.join("src/main/java/A.java"));

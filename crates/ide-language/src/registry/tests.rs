@@ -384,7 +384,7 @@ fn alternative_servers_are_fallbacks() {
     for (lang, servers) in [
         ("python", vec!["basedpyright", "pyright", "ty", "pyrefly"]),
         ("typescript", vec!["vtsls", "typescript-language-server"]),
-        ("java", vec!["jdtls", "java-analyzer", "kmp-lsp"]),
+        ("java", vec!["jdtls", "kmp-lsp"]),
         ("kotlin", vec!["kotlin-lsp", "kotlin-language-server", "kmp-lsp"]),
     ] {
         let cfg = reg.get(&LanguageId::new(lang)).unwrap();
@@ -397,17 +397,6 @@ fn alternative_servers_are_fallbacks() {
         let expected: Vec<(&str, bool)> = servers.iter().enumerate().map(|(i, name)| (*name, i > 0)).collect();
         assert_eq!(got, expected);
     }
-}
-
-#[test]
-fn java_analyzer_does_not_fill_empty_files() {
-    let reg = reg();
-    let java = reg.get(&LanguageId::new("java")).unwrap();
-    let analyzer = java.language_servers.iter().find(|s| s.name == "java-analyzer").unwrap();
-    assert_eq!(
-        analyzer.initialization_options.as_ref().and_then(|v| v.get("newFileTemplate")).and_then(toml::Value::as_bool),
-        Some(false)
-    );
 }
 
 #[test]
@@ -693,22 +682,6 @@ fn phoxite_reads_templates_env_and_translation_files_where_it_serves_php() {
         }
     }
     assert!(php.language_servers.iter().all(|s| s.joins.is_none() && s.files.is_empty()));
-}
-
-#[test]
-fn java_analyzer_reads_spring_configuration_where_it_serves_java() {
-    let reg = reg();
-    let server = |language: &str| {
-        let cfg = reg.get(&LanguageId::new(language)).unwrap();
-        cfg.language_servers.into_iter().find(|s| s.name == "java-analyzer").unwrap()
-    };
-    let (of_yaml, of_java) = (server("yaml"), server("java"));
-    assert_eq!(of_yaml.joins.as_deref(), Some("java"));
-    // The same program and roots as Java's, so one process serves both.
-    assert_eq!(
-        (&of_yaml.command, &of_yaml.args, &of_yaml.root_markers),
-        (&of_java.command, &of_java.args, &of_java.root_markers)
-    );
 }
 
 #[test]
