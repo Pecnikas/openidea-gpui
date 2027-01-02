@@ -728,7 +728,7 @@ echo "added 1 package""#,
     assert_eq!(info.status, ToolStatus::Installed);
     assert_eq!(info.version.as_deref(), Some("5.4.0"));
     let args = fs::read_to_string(&log).unwrap();
-    assert!(args.contains("install") && args.contains("bash-language-server@latest"), "{args}");
+    assert!(args.contains("install") && args.contains(&versions::npm_spec("bash-language-server")), "{args}");
     assert!(args.contains(&env.root.display().to_string()), "{args}");
     assert!(env.root.join("package.json").exists());
 }
@@ -944,7 +944,7 @@ case " $* " in
     ;;
   *)
     echo "npm error code ETARGET" >&2
-    echo "npm error notarget No matching version found for @vtsls/language-server@latest." >&2
+    echo "npm error notarget No matching version found for @vtsls/language-server@0.3.0." >&2
     exit 1
     ;;
 esac"#,
@@ -970,13 +970,13 @@ esac"#,
     ;;
   *)
     echo "npm error code ETARGET" >&2
-    echo "npm error notarget No matching version found for pyright@latest." >&2
+    echo "npm error notarget No matching version found for pyright@1.1.414." >&2
     exit 1
     ;;
 esac"#,
     );
     let err = env.tools().install("pyright", &langs(), &CancellationToken::new(), &|_| {}).unwrap_err();
-    assert!(err.message.contains("No matching version found for pyright@latest"), "{}", err.message);
+    assert!(err.message.contains("No matching version found for pyright@1.1.414"), "{}", err.message);
     assert!(!err.message.contains("ECONNRESET"), "{}", err.message);
 }
 
@@ -1022,7 +1022,7 @@ for arg in "$@"; do
   case "$arg" in
     @vue/language-server@3.0.x) version=3.0.8;;
     @vue/language-server@3.1.2) version=3.1.2;;
-    @vue/language-server@latest) version=3.2.0;;
+    @vue/language-server@*) version=3.2.0;;
   esac
   previous="$arg"
 done
@@ -1061,7 +1061,7 @@ printf '#!/bin/sh\necho %s\n' "$version" > "$prefix/node_modules/.bin/vue-langua
     assert_eq!(legacy.info_for(vue::SERVER, None).unwrap().version.as_deref(), Some("3.0.8"));
 }
 
-/// Servers that load TypeScript as a library get one with its JS API: `@latest`
+/// Servers that load TypeScript as a library get one with its JS API: the newest
 /// is TypeScript 7 (native, no `ts.server`), which crashed vue-language-server (#25).
 /// Uninstalling one keeps the TypeScript another installed server still uses.
 #[cfg(unix)]
@@ -1079,9 +1079,9 @@ prefix=""; for a in "$@"; do [ "$prev" = "--prefix" ] && prefix="$a"; prev="$a";
 [ "$1" = "install" ] || exit 0
 /bin/mkdir -p "$prefix/node_modules/.bin"
 for a in "$@"; do case "$a" in
-  typescript-language-server@latest) n=typescript-language-server;;
-  @vue/language-server@latest) n=vue-language-server; d=@vue/language-server;;
-  @astrojs/language-server@latest) n=astro-ls; d=@astrojs/language-server;;
+  typescript-language-server@*) n=typescript-language-server;;
+  @vue/language-server@*) n=vue-language-server; d=@vue/language-server;;
+  @astrojs/language-server@*) n=astro-ls; d=@astrojs/language-server;;
   @mdx-js/language-server@0.6.4) n=mdx-language-server; d=@mdx-js/language-server; v=0.6.4;;
   *) continue;;
 esac
@@ -1101,10 +1101,11 @@ done"#,
     }
     let installs = fs::read_to_string(&log).unwrap();
     for line in installs.lines() {
-        assert!(line.contains("typescript@6") && !line.contains("typescript@latest"), "{line}");
+        assert!(line.contains("typescript@6") && !line.contains("@latest"), "{line}");
     }
-    assert!(installs.contains("@vue/language-server@latest"), "{installs}");
-    assert!(installs.contains("@astrojs/language-server@latest"), "{installs}");
+    for package in ["@vue/language-server", "@astrojs/language-server"] {
+        assert!(installs.contains(&versions::npm_spec(package)), "{installs}");
+    }
     assert!(installs.contains(registry::MDX_LANGUAGE_SERVER), "{installs}");
 
     fs::write(&log, "").unwrap();
@@ -1832,68 +1833,38 @@ fn moving_a_locked_tool_folder_is_retried_until_it_is_free() {
     assert_eq!(tries, 1, "other errors are not retried");
 }
 
-/// An npm tool the IDE installed is offered the version the user's npm registry has now.
+/// npm and Go tools that the IDE installed are offered the version of this IDE when theirs is older. A newer one, which
+/// an IDE from before 0.6.0 installed, stays. No program is asked.
 #[cfg(unix)]
 #[test]
-fn npm_tools_report_a_newer_registry_version() {
+fn npm_and_go_tools_are_offered_the_version_of_the_ide() {
     let env = Env::new();
-    let sdk = env._tmp.path().join("node-sdk/bin");
-    let modules = env.root.join("node_modules");
-    env.script(&modules.join(".bin"), "bash-language-server", "echo 5.4.0");
-    fs::create_dir_all(modules.join("bash-language-server")).unwrap();
-    fs::write(modules.join("bash-language-server/package.json"), r#"{"version":"5.4.0"}"#).unwrap();
-    env.script(&sdk, "node", "exit 0");
-    let tools = |latest: &str| {
-        env.script(&sdk, "npm", &format!(r#"[ "$1 $2 $3" = "view bash-language-server version" ] && echo {latest}"#));
-        env.tools().with_runtime(BTreeMap::from([("node".into(), sdk.join("node"))]), BTreeMap::new())
+    for (name, command) in [("node", "exit 0"), ("npm", "echo 999.0.0"), ("go", "echo 999.0.0")] {
+        env.script(&env.sys, name, command);
+    }
+    let package = env.root.join("node_modules/bash-language-server");
+    let delve = env.root.join("delve");
+    env.script(&env.root.join("node_modules/.bin"), "bash-language-server", "exit 0");
+    env.script(&delve.join("bin"), "dlv", "exit 0");
+    fs::create_dir_all(&package).unwrap();
+    let npm = versions::npm("bash-language-server").unwrap();
+    let go = registry::find("delve").and_then(|t| match t.method {
+        Method::Go { module } => registry::go_version(module),
+        _ => None,
+    });
+    let go = go.unwrap();
+    let updates = |npm: &str, go: &str| {
+        fs::write(package.join("package.json"), format!(r#"{{"version":"{npm}"}}"#)).unwrap();
+        fs::write(delve.join(MANIFEST), format!(r#"{{"version":"{go}","source":null}}"#)).unwrap();
+        env.tools().updates(&CancellationToken::new()).unwrap()
     };
-    let cancel = CancellationToken::new();
-    assert_eq!(
-        tools("5.6.1").updates(&cancel).unwrap(),
-        vec![ToolUpdate { name: "bash-language-server".into(), current: "5.4.0".into(), latest: "5.6.1".into() }]
-    );
-    assert_eq!(tools("5.4.0").updates(&cancel).unwrap(), vec![]);
-}
-
-/// The update check runs a few npm lookups at a time, and offline does not wait for the timeout once per round.
-#[cfg(unix)]
-#[test]
-fn npm_update_lookups_take_turns() {
-    let env = Env::new();
-    let sdk = env._tmp.path().join("node-sdk/bin");
-    env.script(&sdk, "node", "exit 0");
-    let mut installed = 0;
-    for spec in TOOLS {
-        if let Method::Npm { packages } = spec.method
-            && npm_name(packages[0]) == packages[0]
-        {
-            let dir = env.root.join("node_modules").join(packages[0]);
-            fs::create_dir_all(&dir).unwrap();
-            fs::write(dir.join("package.json"), r#"{"version":"1.0.0"}"#).unwrap();
-            installed += 1;
-        }
-    }
-    assert!(installed > 2 * NPM_LOOKUPS);
-    let log = env._tmp.path().join("log");
-    let npm = |body: &str| env.script(&sdk, "npm", &format!("echo start >> '{log}'\n{body}", log = log.display()));
-    let tools = env.tools().with_runtime(BTreeMap::from([("node".into(), sdk.join("node"))]), BTreeMap::new());
-    let cancel = CancellationToken::new();
-
-    npm(&format!("/bin/sleep 0.2; echo end >> '{}'; echo 2.0.0", log.display()));
-    assert_eq!(tools.updates(&cancel).unwrap().len(), installed);
-    let (mut running, mut most) = (0, 0);
-    for line in fs::read_to_string(&log).unwrap().lines() {
-        running = if line == "start" { running + 1 } else { running - 1 };
-        most = most.max(running);
-    }
-    assert!(most <= NPM_LOOKUPS, "{most} npm processes at once");
-
-    fs::remove_file(&log).unwrap();
-    npm("exec /bin/sleep 30");
-    let offline = Tools { npm_view_timeout: Duration::from_secs(1), ..tools };
-    assert!(offline.updates(&cancel).unwrap().is_empty());
-    let started = fs::read_to_string(&log).unwrap().lines().count();
-    assert!(started <= NPM_LOOKUPS, "{started} lookups waited for the timeout");
+    let update =
+        |name: &str, latest: &str| ToolUpdate { name: name.into(), current: "0.1.0".into(), latest: latest.into() };
+    assert_eq!(updates("0.1.0", "0.1.0"), [update("bash-language-server", npm), update("delve", go)]);
+    assert_eq!(updates(npm, go), []);
+    assert_eq!(updates("900.0.0", "900.0.0"), []);
+    let info = env.tools().info("bash-language-server", &langs()).unwrap();
+    assert_eq!((info.status, info.version.as_deref()), (ToolStatus::Installed, Some("900.0.0")));
 }
 
 /// Tools › Download sources: a configured mirror serves a GitHub release the official host

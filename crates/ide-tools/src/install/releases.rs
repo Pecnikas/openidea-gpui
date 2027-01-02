@@ -442,8 +442,9 @@ impl Tools {
     }
 
     /// Newer versions of the tools the IDE installed into its tools folder, for the install
-    /// sources that can be asked: release downloads (GitHub, Open VSX, Maven Central, …) and
-    /// npm packages. A tool whose lookup fails (offline, rate limited) is left out.
+    /// sources that can be asked (release downloads: GitHub, Open VSX, Maven Central, …) and for the npm
+    /// packages and Go tools, whose version the IDE names itself. A tool whose lookup fails (offline, rate
+    /// limited) is left out.
     pub fn updates(&self, cancel: &CancellationToken) -> IdeResult<Vec<ToolUpdate>> {
         let installed: Vec<(&ToolSpec, Method, String)> = TOOLS
             .iter()
@@ -456,32 +457,11 @@ impl Tools {
                 Some((spec, method, self.installed_version(spec, method)?))
             })
             .collect();
-        let started = Instant::now();
-        let npm_slots = [const { Mutex::new(()) }; NPM_LOOKUPS];
-        let (npm_turn, npm_answered) = (AtomicUsize::new(0), AtomicBool::new(false));
-        let latest_version = |method: Method| {
-            let tools = self.for_method(method);
-            if !matches!(method, Method::Npm { .. }) {
-                return tools.latest_version(method, cancel);
-            }
-            let _slot = npm_slots[npm_turn.fetch_add(1, Ordering::Relaxed) % NPM_LOOKUPS].lock();
-            if cancel.is_cancelled() {
-                return Err(IdeError::cancelled());
-            }
-            // Offline, every lookup runs into the timeout: the ones still waiting would add it up.
-            if !npm_answered.load(Ordering::Relaxed) && started.elapsed() >= self.npm_view_timeout {
-                return Err(IdeError::unavailable("npm answered no lookup in time"));
-            }
-            let latest = tools.latest_version(method, cancel);
-            npm_answered.fetch_or(latest.is_ok(), Ordering::Relaxed);
-            latest
-        };
-        let latest_version = &latest_version;
         let updates = std::thread::scope(|scope| {
             let lookups: Vec<_> = installed
                 .iter()
                 .map(|(spec, method, current)| {
-                    scope.spawn(move || match latest_version(*method) {
+                    scope.spawn(move || match self.for_method(*method).latest_version(*method, cancel) {
                         Ok(Some(latest)) if ide_core::updates::is_newer(&latest, current) => {
                             Some(ToolUpdate { name: spec.name.into(), current: current.clone(), latest })
                         }
@@ -509,8 +489,8 @@ impl Tools {
                 managed_bin_dir(&self.root, spec, self.platform).and_then(|dir| self.exe_in(&dir, spec.commands[0]))?;
                 self.manifest(spec.name)?.version
             }
-            // A pinned package (`typescript@6`) stays on its major version.
-            Method::Npm { packages } if npm_name(packages[0]) == packages[0] => self.npm_package_version(packages[0]),
+            Method::Npm { packages } => versions::npm(packages[0]).and_then(|_| self.npm_package_version(packages[0])),
+            Method::Go { .. } => self.manifest(spec.name)?.version,
             _ => None,
         }
     }
@@ -522,31 +502,8 @@ impl Tools {
                 let http = self.http()?;
                 Ok(Some(self.resolve_release(&http, source, assets, cancel)?.version))
             }
-            Method::Npm { packages } => {
-                let (manager, pnpm) = self.npm_manager()?;
-                let view = |extra: &[String]| {
-                    let mut c = self.command(&manager);
-                    c.args(["view", packages[0], "version"]).args(extra).current_dir(&self.root);
-                    run_quiet(c, self.npm_view_timeout)
-                };
-                // The registry the user's npm configuration names (a mirror, a proxy). A cold npm
-                // on a slow registry takes several seconds per package, more when run side by side.
-                let out = match view(&[]) {
-                    Some((true, out)) => Some(out),
-                    Some((false, out)) if !self.downloads.configured_registries_only && is_npm_registry_miss(&out) => {
-                        let extra = npm_public_registry_args([packages[0]], pnpm);
-                        view(&extra).and_then(|(ok, retry)| ok.then_some(retry))
-                    }
-                    _ => None,
-                };
-                match out {
-                    Some(out) => Ok(npm_view_version(&out)),
-                    None => Err(IdeError::unavailable(format!(
-                        "cannot look up the latest {} with npm (it uses the registry of the npm configuration: `npm config get registry`)",
-                        packages[0]
-                    ))),
-                }
-            }
+            Method::Npm { packages } => Ok(versions::npm(packages[0]).map(str::to_owned)),
+            Method::Go { module } => Ok(registry::go_version(module).map(str::to_owned)),
             _ => Ok(None),
         }
     }

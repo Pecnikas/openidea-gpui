@@ -60,16 +60,6 @@ pub fn npm_public_registry_args<'a>(specs: impl IntoIterator<Item = &'a str>, pn
     args
 }
 
-/// The version `npm view <package> version` (or pnpm's) printed. The output carries stderr
-/// after stdout, so a warning such as `npm warn Unknown user config "…"` can be the last line.
-pub(crate) fn npm_view_version(output: &str) -> Option<String> {
-    output
-        .lines()
-        .map(str::trim)
-        .rfind(|l| l.starts_with(|c: char| c.is_ascii_digit()) && !l.contains(char::is_whitespace))
-        .map(String::from)
-}
-
 /// Whether `npm` / `pnpm` output indicates a mirror miss or private-registry auth rejection
 /// (`ETARGET`, `E404`, `E401`, `ENEEDAUTH`, `E403`).
 pub fn is_npm_registry_miss(output: &str) -> bool {

@@ -36,6 +36,7 @@ pub mod platform;
 mod process;
 pub mod registry;
 pub mod server;
+mod versions;
 pub mod vue;
 
 use ide_core::error::ErrorKind;
@@ -49,7 +50,7 @@ pub use process::{
     Emit, Http, PUBLIC_NPM_REGISTRY, Streams, is_npm_registry_miss, npm_public_registry_args,
     run_npm_with_public_fallback, run_quiet, run_split, run_streamed,
 };
-use process::{npm_view_version, run_collect, run_streamed_picking};
+use process::{run_collect, run_streamed_picking};
 pub use registry::{Method, ReleaseSource, TOOLS, ToolKind, ToolSpec};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -57,9 +58,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub use install::replace::recover_interrupted_installs;
 pub use moved_venv::drop_moved_venvs;
@@ -192,9 +193,6 @@ const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 const QUERY_TIMEOUT: Duration = Duration::from_secs(10);
 /// The lock shared by every tool in the npm prefix, `<tools>/node_modules`.
 const NPM_LOCK: &str = "npm";
-
-/// How many `npm view` runs an update check has going at once: each is a Node process.
-const NPM_LOOKUPS: usize = 4;
 
 /// The methods that install into a folder of their own, `<tools>/<name>`.
 fn owns_folder(method: Method) -> bool {
@@ -441,8 +439,6 @@ pub struct Tools {
     runtime_commands: BTreeMap<String, PathBuf>,
     runtime_env: BTreeMap<String, String>,
     version_timeout: Duration,
-    /// How long one `npm view` of an update check may take.
-    npm_view_timeout: Duration,
     /// The project the tools are used for: tools that install into "the active runtime" (gems) run here,
     /// so a version manager picks the project's Ruby.
     work_dir: Option<PathBuf>,
@@ -476,7 +472,6 @@ impl Tools {
             runtime_commands: BTreeMap::new(),
             runtime_env: BTreeMap::new(),
             version_timeout: Duration::from_secs(4),
-            npm_view_timeout: Duration::from_secs(60),
             work_dir: None,
             vue_version: None,
             downloads: ToolDownloadSettings::default(),

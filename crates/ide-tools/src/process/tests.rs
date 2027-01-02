@@ -1,14 +1,6 @@
 use super::*;
 
 #[test]
-fn npm_view_version_skips_npm_warnings() {
-    let out = "0.3.0\nnpm warn Unknown user config \"safe-delete\". This will stop working in the next major version of npm.\n";
-    assert_eq!(npm_view_version(out).as_deref(), Some("0.3.0"));
-    assert_eq!(npm_view_version("npm warn config\n1.96.0\n").as_deref(), Some("1.96.0"));
-    assert_eq!(npm_view_version("npm warn only a warning\n"), None);
-}
-
-#[test]
 fn curl_gets_the_system_proxy_it_cannot_read() {
     use hyper_util::client::proxy::matcher::Matcher;
     let system = Matcher::builder().http("127.0.0.1:7890").https("127.0.0.1:7890").no("internal.test").build();

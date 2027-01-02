@@ -199,8 +199,7 @@ impl Tools {
     fn install_npm(&self, packages: &[&str], cancel: &CancellationToken, emit: Emit) -> IdeResult<()> {
         let (manager, pnpm) = self.npm_manager()?;
         self.ensure_package_json()?;
-        let specs: Vec<String> =
-            packages.iter().map(|p| if npm_name(p) == *p { format!("{p}@latest") } else { (*p).to_string() }).collect();
+        let specs: Vec<String> = packages.iter().map(|p| versions::npm_spec(p)).collect();
         run_npm_with_public_fallback(
             |extra| {
                 let mut c = self.command(&manager);

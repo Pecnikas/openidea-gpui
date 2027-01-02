@@ -41,9 +41,10 @@ pub enum Method {
     Bundled { filename: &'static str, version: &'static str, bytes: &'static [u8] },
     /// `rustup component add <component>`.
     Rustup { component: &'static str },
-    /// npm / pnpm packages installed into `<tools>/node_modules`; the first is the primary one.
+    /// npm / pnpm packages installed into `<tools>/node_modules`; the first is the primary one. A name without a
+    /// version gets that of `versions.rs`.
     Npm { packages: &'static [&'static str] },
-    /// `go install <module>` with `GOBIN=<tools>/<name>/bin`.
+    /// `go install <module>@<version>` with `GOBIN=<tools>/<name>/bin`.
     Go { module: &'static str },
     /// A private virtualenv at `<tools>/<name>/venv` (uv when available).
     PipVenv { package: &'static str },
@@ -133,7 +134,7 @@ const fn ver(cmd: &'static str) -> Option<(&'static str, &'static [&'static str]
 }
 
 /// The TypeScript these npm servers load as a library (`tsserver.js`, `ts.server`):
-/// TypeScript 7 (the native port) ships neither, and `@latest` resolves to it.
+/// TypeScript 7 (the native port) ships neither.
 pub const TYPESCRIPT: &str = "typescript@6";
 
 /// The last release with TypeScript in it, which hover, completion and checks of JSX in `.mdx` need: 0.7.0 removed it
@@ -146,6 +147,11 @@ pub const CSS_MODULES_KIT: &str = "@css-modules-kit/ts-plugin@1.4.2";
 
 /// The tsserver plugin for CSS in styled-components / emotion templates, pinned likewise.
 pub const TYPESCRIPT_STYLED_PLUGIN: &str = "@styled/typescript-styled-plugin@1.1.1";
+
+/// The version in `<module>@v<version>`, without the `v`.
+pub(crate) fn go_version(module: &str) -> Option<&str> {
+    module.rsplit_once("@v").map(|(_, version)| version)
+}
 
 pub static TOOLS: &[ToolSpec] = &[
     ToolSpec {
@@ -799,7 +805,7 @@ pub static TOOLS: &[ToolSpec] = &[
         display: "gopls",
         kind: LanguageServer,
         commands: &["gopls"],
-        method: Method::Go { module: "golang.org/x/tools/gopls@latest" },
+        method: Method::Go { module: "golang.org/x/tools/gopls@v0.24.0" },
         fallback: None,
         version: Some(("gopls", &["version"])),
         homepage: "https://pkg.go.dev/golang.org/x/tools/gopls",
@@ -810,7 +816,7 @@ pub static TOOLS: &[ToolSpec] = &[
         display: "templ",
         kind: LanguageServer,
         commands: &["templ"],
-        method: Method::Go { module: "github.com/a-h/templ/cmd/templ@latest" },
+        method: Method::Go { module: "github.com/a-h/templ/cmd/templ@v0.3.1118" },
         fallback: None,
         version: Some(("templ", &["version"])),
         homepage: "https://templ.guide",
@@ -829,7 +835,7 @@ pub static TOOLS: &[ToolSpec] = &[
             assets: &[rule(Linux, X64, "sqls-linux-*.zip"), rule(Windows, X64, "sqls-windows-*.zip")],
             locate: &["sqls"],
         },
-        fallback: Some(Method::Go { module: "github.com/sqls-server/sqls@latest" }),
+        fallback: Some(Method::Go { module: "github.com/sqls-server/sqls@v0.2.48" }),
         version: Some(("sqls", &["--version"])),
         homepage: "https://github.com/sqls-server/sqls",
         needs: &[],
@@ -839,7 +845,7 @@ pub static TOOLS: &[ToolSpec] = &[
         display: "Delve (Go debugger)",
         kind: Debugger,
         commands: &["dlv"],
-        method: Method::Go { module: "github.com/go-delve/delve/cmd/dlv@latest" },
+        method: Method::Go { module: "github.com/go-delve/delve/cmd/dlv@v1.28.0" },
         fallback: None,
         version: Some(("dlv", &["version"])),
         homepage: "https://github.com/go-delve/delve",
