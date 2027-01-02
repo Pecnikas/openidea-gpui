@@ -290,7 +290,10 @@ impl PathArgument for PathBuf {
 impl PathArgument for Option<PathBuf> {
     type Spelled = Option<String>;
     fn spelled(&self, from_windows: bool) -> Option<Option<String>> {
-        self.as_ref().map(|path| path.spelled(from_windows)).transpose()
+        match self {
+            Some(path) => path.spelled(from_windows).map(Some),
+            None => Some(None),
+        }
     }
 }
 
