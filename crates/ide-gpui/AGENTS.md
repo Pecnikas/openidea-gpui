@@ -13,7 +13,9 @@ before a visible change. It must look and behave like the rest of the IDE.
   small window.
 - Features for agents and MCP are restrained, predictable and reversible.
 - A window can show a project on another machine, which has no `Project` here: call a command of `ide_host::ops`, take
-  the folder from `Host::project_root`, and hide what cannot work there or say so (`backend::project_here`).
+  the folder from `Host::project_root`, and hide what cannot work there or say so (`backend::project_here`). Nor is its
+  disk this one's: a feature for such windows gets a line in `a_project_at_a_path_that_only_the_other_machine_has`
+  (`tests/tools/remote.rs`); the tests beside it cannot see a wrong read.
 - A new layout or navigation, or a changed default, needs a maintainer's decision first (`needs-decision`).
 
 The unit tests of this crate need about 11 GB to compile. Build them by themselves (`cargo test -p ide-gpui --lib`): a plain
