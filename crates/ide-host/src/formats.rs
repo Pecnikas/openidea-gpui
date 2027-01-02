@@ -18,8 +18,10 @@ pub use ide_formats::markdown;
 #[doc(hidden)]
 pub use schemas::copy_of;
 
+use ide_core::error::ErrorKind;
 use ide_core::{
-    CancellationToken, Diagnostic, DocId, IdeEvent, OutlineItem, Pos, Range, ServerId, SharedSink, SymbolKind,
+    CancellationToken, Diagnostic, DocId, IdeError, IdeEvent, IdeResult, OutlineItem, Pos, Range, ServerId, SharedSink,
+    SymbolKind,
 };
 use ide_formats::schema::Schema;
 use ide_formats::support::SUPPORTED;
@@ -91,6 +93,7 @@ pub struct Formats {
     sink: SharedSink,
     runtime: tokio::runtime::Handle,
     release_after: Mutex<Duration>,
+    search_wait: Mutex<Duration>,
 }
 
 /// What the module holds, for tests and diagnosis.
@@ -159,6 +162,7 @@ impl Formats {
             sink,
             runtime,
             release_after: Mutex::new(RELEASE_AFTER),
+            search_wait: Mutex::new(SEARCH_WAIT),
         })
     }
 
@@ -177,6 +181,12 @@ impl Formats {
     #[doc(hidden)]
     pub fn set_release_after(&self, after: Duration) {
         *self.release_after.lock() = after;
+    }
+
+    /// Shorter in tests.
+    #[doc(hidden)]
+    pub fn set_search_wait(&self, wait: Duration) {
+        *self.search_wait.lock() = wait;
     }
 
     /// The format of a file the IDE itself serves: its language has one, and settings did not turn the server that
@@ -497,9 +507,19 @@ impl Formats {
         doc: DocId,
         ask: impl FnOnce(&Snapshot, &Context<'_>) -> T + Send + 'static,
     ) -> Option<T> {
-        let snapshot = self.snapshot(doc)?;
+        self.try_ask(wait, doc, ask).await.ok().flatten()
+    }
+
+    /// `None`: the document is none of ours. An error: there was no answer, or none in time.
+    async fn try_ask<T: Send + 'static>(
+        self: &Arc<Self>,
+        wait: Duration,
+        doc: DocId,
+        ask: impl FnOnce(&Snapshot, &Context<'_>) -> T + Send + 'static,
+    ) -> IdeResult<Option<T>> {
+        let Some(snapshot) = self.snapshot(doc) else { return Ok(None) };
         self.shown(doc);
-        let (this, schemas) = (self.clone(), self.schemas()?);
+        let (this, Some(schemas)) = (self.clone(), self.schemas()) else { return Ok(None) };
         let cancel = CancellationToken::new();
         // Whoever stops waiting, by a timeout or by dropping the request, stops the work.
         let _stop = cancel.clone().drop_guard();
@@ -508,12 +528,12 @@ impl Formats {
             this.with_context(&snapshot, &schema, &cancel, Duration::ZERO, |c| ask(&snapshot, c))
         });
         match tokio::time::timeout(wait, answer).await {
-            Ok(Ok(answer)) => Some(answer),
+            Ok(Ok(answer)) => Ok(Some(answer)),
             Ok(Err(e)) => {
                 tracing::error!("a request about a configuration file failed: {e}");
-                None
+                Err(IdeError::new(ErrorKind::Internal, format!("reading the file failed: {e}")))
             }
-            Err(_) => None,
+            Err(_) => Err(IdeError::new(ErrorKind::TimedOut, "reading the files of the project took too long")),
         }
     }
 
