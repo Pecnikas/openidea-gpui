@@ -31,7 +31,7 @@ const MAIN: &str = r#"fn main() {
 /// 0-based line of `println!`.
 const LOOP_LINE: u32 = 4;
 
-/// The tests count lldb-dap processes, so they run one at a time.
+/// One of the tests counts the lldb-dap processes of this process, so they run one at a time.
 static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn project(tag: &str) -> PathBuf {
@@ -83,12 +83,27 @@ fn manager() -> (Arc<DebugManager>, SessionOwner, Events) {
     (manager, SessionOwner::new("test", sink), Events(events))
 }
 
+/// The adapters this process started: other tests may run theirs at the same time. On Windows all of them.
 fn lldb_dap_processes() -> Vec<u32> {
+    let own = if cfg!(windows) { Vec::new() } else { children() };
     attach::list_processes()
         .unwrap()
         .into_iter()
         .filter(|p| p.exe.rsplit('/').next().is_some_and(|n| n.starts_with("lldb-dap") || n.starts_with("lldb-vscode")))
         .map(|p| p.pid)
+        .filter(|pid| cfg!(windows) || own.contains(pid))
+        .collect()
+}
+
+fn children() -> Vec<u32> {
+    let out = std::process::Command::new("ps").args(["-A", "-o", "pid=,ppid="]).output().unwrap();
+    assert!(out.status.success(), "{out:?}");
+    let parent = std::process::id().to_string();
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim().split_once(char::is_whitespace))
+        .filter(|(_, of)| of.trim() == parent)
+        .map(|(pid, _)| pid.parse().unwrap())
         .collect()
 }
 
