@@ -42,10 +42,11 @@ pub fn tell_kept(file: &Path, aside: &Path) {
 
 /// The value in `file`, `None` when there is no file. Damaged and unreadable files are errors that name the file.
 pub fn read_json<T: DeserializeOwned>(file: &Path) -> IdeResult<Option<T>> {
-    let Some(bytes) = read(file)? else { return Ok(None) };
-    serde_json::from_slice(&bytes)
-        .map(Some)
-        .map_err(|e| IdeError::invalid(format!("{} is damaged: {e}", file.display())))
+    read(file)?.map(|bytes| parse(file, &bytes)).transpose()
+}
+
+fn parse<T: DeserializeOwned>(file: &Path, bytes: &[u8]) -> IdeResult<T> {
+    serde_json::from_slice(bytes).map_err(|e| IdeError::invalid(format!("{} is damaged: {e}", file.display())))
 }
 
 /// The bytes of `file`, `None` when there is no file.
@@ -57,6 +58,34 @@ pub fn read(file: &Path) -> IdeResult<Option<Vec<u8>>> {
             let message = format!("Cannot read {}: {e}", file.display());
             Err(IdeError { message, ..e.into() })
         }
+    }
+}
+
+/// Whether a store that keeps its values in memory has yet to see what its file holds.
+#[derive(Debug, Default)]
+pub struct Unseen(bool);
+
+impl Unseen {
+    /// The value in `file` when the store starts. Only a file that could not be read stays unseen: a damaged one holds
+    /// nothing to join later, and [`keep_damaged`] keeps it.
+    pub fn load<T: DeserializeOwned>(&mut self, file: &Path) -> Option<T> {
+        let bytes = read(file);
+        self.0 = bytes.is_err();
+        bytes.and_then(|bytes| bytes.map(|b| parse(file, &b)).transpose()).unwrap_or_else(|e| {
+            tracing::warn!("{}", e.message);
+            None
+        })
+    }
+
+    /// Call before each save: the value the store has to join, as the save would replace it. At most once, so that it
+    /// is never what the store itself wrote.
+    pub fn take<T: DeserializeOwned>(&mut self, file: &Path) -> Option<T> {
+        if self.0 { self.load(file) } else { None }
+    }
+
+    /// The file could not be read so far.
+    pub fn is_unseen(&self) -> bool {
+        self.0
     }
 }
 
@@ -139,6 +168,40 @@ mod tests {
             std::fs::write(&file, text).unwrap();
             assert_eq!(refuse_newer(&file, "version", 1).is_err(), newer, "{text}");
             assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+    }
+
+    #[test]
+    fn a_file_is_unseen_until_it_can_be_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("lists.json");
+        let good = r#"{"a": [1]}"#;
+        // Missing, damaged and good at the start: seen, so what is there later is the store's own.
+        for start in [None, Some("{"), Some(good)] {
+            if let Some(text) = start {
+                std::fs::write(&file, text).unwrap();
+            }
+            let mut unseen = Unseen::default();
+            assert_eq!(unseen.load::<Lists>(&file).is_some(), start == Some(good));
+            std::fs::write(&file, good).unwrap();
+            assert_eq!(unseen.take::<Lists>(&file), None, "{start:?}");
+            std::fs::remove_file(&file).unwrap();
+        }
+        // A folder cannot be read as a file, for any user.
+        for later in [None, Some("{"), Some(good)] {
+            std::fs::create_dir(&file).unwrap();
+            let mut unseen = Unseen::default();
+            assert_eq!(unseen.load::<Lists>(&file), None);
+            assert_eq!(unseen.take::<Lists>(&file), None);
+            assert!(unseen.is_unseen());
+            std::fs::remove_dir(&file).unwrap();
+            if let Some(text) = later {
+                std::fs::write(&file, text).unwrap();
+            }
+            assert_eq!(unseen.take::<Lists>(&file).is_some(), later == Some(good));
+            std::fs::write(&file, good).unwrap();
+            assert_eq!(unseen.take::<Lists>(&file), None, "{later:?}");
+            std::fs::remove_file(&file).unwrap();
         }
     }
 

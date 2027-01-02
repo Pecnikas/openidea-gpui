@@ -879,11 +879,11 @@ impl Debugger {
         self.saved.watches.iter().map(|e| (e.clone(), value(e).unwrap_or_default())).collect()
     }
 
-    pub fn console(&self) -> Vec<Line> {
+    pub fn console(&self) -> &[Line] {
         match (self.current(), &self.finished) {
-            (Some(s), _) => s.console.clone(),
-            (None, Some(f)) => f.console.clone(),
-            _ => Vec::new(),
+            (Some(s), _) => &s.console,
+            (None, Some(f)) => &f.console,
+            _ => &[],
         }
     }
 
