@@ -256,6 +256,54 @@ pub struct Call {
     error: Option<IdeError>,
 }
 
+/// `path` as a server reads it, when it was made on Windows (`from_windows`): `\` becomes `/`, a verbatim prefix
+/// (`\\?\`) goes, and a drive letter is a capital, as in `ide_core::ipc_path::to_ipc`. A path made elsewhere is left
+/// alone: there `\` is part of a name.
+fn spelled_for_server(path: &str, from_windows: bool) -> String {
+    if !from_windows {
+        return path.to_owned();
+    }
+    let path = match path.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => path.strip_prefix(r"\\?\").unwrap_or(path).to_owned(),
+    };
+    let mut spelled = path.replace('\\', "/");
+    if spelled.as_bytes().get(1) == Some(&b':') {
+        spelled[..1].make_ascii_uppercase();
+    }
+    spelled
+}
+
+/// What [`Call::path`] takes. `None`: a path that isn't Unicode.
+pub trait PathArgument {
+    type Spelled: Serialize;
+    fn spelled(&self, from_windows: bool) -> Option<Self::Spelled>;
+}
+
+impl PathArgument for PathBuf {
+    type Spelled = String;
+    fn spelled(&self, from_windows: bool) -> Option<String> {
+        Some(spelled_for_server(self.to_str()?, from_windows))
+    }
+}
+
+impl PathArgument for Option<PathBuf> {
+    type Spelled = Option<String>;
+    fn spelled(&self, from_windows: bool) -> Option<Option<String>> {
+        match self {
+            Some(path) => path.spelled(from_windows).map(Some),
+            None => Some(None),
+        }
+    }
+}
+
+impl PathArgument for Vec<PathBuf> {
+    type Spelled = Vec<String>;
+    fn spelled(&self, from_windows: bool) -> Option<Vec<String>> {
+        self.iter().map(|path| path.spelled(from_windows)).collect()
+    }
+}
+
 impl Call {
     pub fn arg<T: Serialize + ?Sized>(&mut self, key: &str, value: &T) {
         match serde_json::to_value(value) {
@@ -263,6 +311,16 @@ impl Call {
             Err(e) => {
                 self.error.get_or_insert_with(|| IdeError::invalid(format!("argument {key}: {e}")));
             }
+        }
+    }
+
+    /// A path argument (`PathBuf`, `Option<PathBuf>`, `Vec<PathBuf>`), spelled with `/` when this is Windows: the UI
+    /// joins paths of the server with this system's separator, and `/home/me/app\shop` is one file name on Linux.
+    pub fn path<P: PathArgument + Serialize + ?Sized>(&mut self, key: &str, value: &P) {
+        match value.spelled(cfg!(windows)) {
+            Some(spelled) => self.arg(key, &spelled),
+            // Not Unicode: serde says so, as it did.
+            None => self.arg(key, value),
         }
     }
 
@@ -372,5 +430,61 @@ impl Handler for Client {
         }
         // In particular a server cannot read this machine's plugin secrets.
         Err((ide_jsonrpc::codes::METHOD_NOT_FOUND, method.to_owned()))
+    }
+}
+
+#[cfg(test)]
+mod path_argument_tests {
+    use super::{PathArgument, spelled_for_server};
+    use std::path::PathBuf;
+
+    #[test]
+    fn a_path_made_on_windows_is_spelled_with_slashes() {
+        for (made, sent) in [
+            (r"/home/me/app\shop", "/home/me/app/shop"),
+            (r"/home/me/app\shop\__init__.py", "/home/me/app/shop/__init__.py"),
+            ("/home/me/app/shop", "/home/me/app/shop"),
+            (r"C:\a\b", "C:/a/b"),
+            (r"c:\a\b", "C:/a/b"),
+            (r"C:/a\b", "C:/a/b"),
+            (r"\\?\C:\a\b", "C:/a/b"),
+            (r"\\server\share\a", "//server/share/a"),
+            (r"\\?\UNC\server\share\a", "//server/share/a"),
+            (r"\\wsl$\Ubuntu\home\me", "//wsl$/Ubuntu/home/me"),
+            (r"app\shop", "app/shop"),
+            ("", ""),
+        ] {
+            assert_eq!(spelled_for_server(made, true), sent, "{made}");
+        }
+    }
+
+    #[test]
+    fn a_path_made_elsewhere_is_sent_as_it_is() {
+        // On Linux and macOS a backslash is part of a name, and a Windows server reads `C:/a/b`.
+        for made in [r"/home/me/a\b.txt", "/home/me/app/shop", "C:/a/b", r"\\?\C:\a", ""] {
+            assert_eq!(spelled_for_server(made, false), made);
+        }
+    }
+
+    #[test]
+    fn optional_and_listed_paths_are_spelled_too() {
+        let joined = PathBuf::from(r"/home/me/app\shop");
+        assert_eq!(joined.spelled(true).as_deref(), Some("/home/me/app/shop"));
+        assert_eq!(Some(joined.clone()).spelled(true), Some(Some("/home/me/app/shop".to_owned())));
+        assert_eq!(None::<PathBuf>.spelled(true), Some(None));
+        assert_eq!(
+            vec![joined.clone(), PathBuf::from("/tmp")].spelled(true),
+            Some(vec!["/home/me/app/shop".to_owned(), "/tmp".to_owned()])
+        );
+        assert_eq!(joined.spelled(false).as_deref(), Some(r"/home/me/app\shop"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_path_that_is_not_unicode_is_left_to_serde() {
+        use std::os::unix::ffi::OsStringExt;
+        let path = PathBuf::from(std::ffi::OsString::from_vec(vec![b'/', 0xff]));
+        assert_eq!(path.spelled(true), None);
+        assert_eq!(vec![path].spelled(true), None);
     }
 }

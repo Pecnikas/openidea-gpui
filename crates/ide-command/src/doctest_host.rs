@@ -36,6 +36,7 @@ pub struct RemoteCall;
 
 impl RemoteCall {
     pub fn arg<T: serde::Serialize + ?Sized>(&mut self, _key: &str, _value: &T) {}
+    pub fn path<T: serde::Serialize + ?Sized>(&mut self, _key: &str, _value: &T) {}
     pub fn channel<T>(&mut self, _key: &str, _channel: ops::Channel<T>) {}
     pub async fn send<T>(self) -> IdeResult<T> {
         Err(IdeError::unavailable("no server"))
