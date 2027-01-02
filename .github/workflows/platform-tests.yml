@@ -110,6 +110,9 @@ jobs:
           fi
       - uses: ./.github/actions/dotnet-tools
         if: matrix.part != 'gpui'
+        with:
+          # The action promises ilspycmd, and the app that ide-gpui's tests run looks for it on the PATH.
+          path: ${{ contains(inputs.targets, 'ide-gpui:') }}
       - name: Test
         env:
           TARGETS: ${{ inputs.targets }}
