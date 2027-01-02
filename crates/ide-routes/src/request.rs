@@ -1,6 +1,7 @@
 //! An endpoint as a request block of an `.http` file: the address its development server listens on, from the
 //! module's own settings, and the environment's host variable in its place when there is one.
 
+use super::ktor::server::Listens;
 use super::source::resolved;
 use super::{Endpoint, module_dir};
 use ide_http::env::Environments;
@@ -127,17 +128,29 @@ impl ConfFiles for SavedFiles {
     }
 }
 
-/// `ktor.deployment` in the `application.conf` of the module, whose environments are not chosen here.
+/// Where a Ktor module listens: what its `embeddedServer` says, else `ktor.deployment` in its configuration, whose
+/// environments are not chosen here. With an `sslPort` alone it serves HTTPS.
 fn ktor_address(source: &Path) -> Option<String> {
+    let module = super::module_of(source);
+    let sources = super::sources_of(Path::new(&module), &[], &[super::KTOR]).remove(0);
+    let embedded = super::ktor::server::embedded(&sources, &module);
     let dirs = super::resource_dirs(source);
     let mut all = dirs.iter().map(|dir| Layers::of_application(dir, &SavedFiles, &|| false));
-    let layers = all.find(|l| l.files.iter().any(|f| f.layer == Layer::Main))?;
-    let value = |key: &str| written(&layers, &parse_path(key)?, 0);
-    let port = value("ktor.deployment.port").filter(|p| p != "0" && p.parse::<u16>().is_ok());
+    let layers = all.find(|l| l.files.iter().any(|f| f.layer == Layer::Main));
+    let value = |key: &str| written(layers.as_ref()?, &parse_path(key)?, 0);
+    let port = |key: &str| value(key).filter(|p| p != "0" && p.parse::<u16>().is_ok());
+    if let Some(Listens { https, port }) = embedded {
+        return Some(format!("{}://localhost:{port}", if https { "https" } else { "http" }));
+    }
+    layers.as_ref()?;
+    let (scheme, port) = match (value("ktor.deployment.port"), port("ktor.deployment.sslPort")) {
+        (None, Some(port)) => ("https", Some(port)),
+        _ => ("http", port("ktor.deployment.port")),
+    };
     let context = value("ktor.deployment.rootPath").unwrap_or_default();
     let context = context.trim_matches('/');
     let slash = if context.is_empty() { "" } else { "/" };
-    Some(format!("http://localhost:{}{slash}{context}", port.as_deref().unwrap_or("8080")))
+    Some(format!("{scheme}://localhost:{}{slash}{context}", port.as_deref().unwrap_or("8080")))
 }
 
 /// The value the configuration gives a key without an environment and its variables: the last one of the
@@ -422,6 +435,37 @@ mod tests {
         assert_eq!(of(&[("other.conf", "ktor.deployment.port = 1")]), "http://localhost:8080");
     }
 
+    #[test]
+    fn a_ktor_request_reads_yaml_and_the_port_of_tls() {
+        let of = |files: &[(&str, &str)]| address_of("Ktor", files);
+        let yaml = |text: &str| of(&[("application.yaml", text)]);
+        assert_eq!(yaml("ktor:\n  deployment:\n    port: 9090\n    rootPath: /shop\n"), "http://localhost:9090/shop");
+        for port in ["\"$PORT:9090\"", "${PORT:9090}", "$http.port"] {
+            let text = format!("http:\n  port: 9090\nktor:\n  deployment:\n    port: {port}\n");
+            assert_eq!(yaml(&text), "http://localhost:9090", "{port}");
+        }
+        assert_eq!(yaml("ktor:\n  deployment:\n    port: $PORT\n"), "http://localhost:8080");
+        let conf = |text: &str| of(&[("application.conf", text)]);
+        assert_eq!(conf("ktor.deployment.sslPort = 8443"), "https://localhost:8443");
+        assert_eq!(conf("ktor.deployment { sslPort = 8443, rootPath = a }"), "https://localhost:8443/a");
+        assert_eq!(conf("ktor.deployment { port = 9090, sslPort = 8443 }"), "http://localhost:9090");
+        assert_eq!(conf("ktor.deployment { port = 0, sslPort = 8443 }"), "http://localhost:8080");
+    }
+
+    #[test]
+    fn an_embedded_server_has_the_port_of_its_code() {
+        let main = "import io.ktor.server.engine.*\nfun main() { embeddedServer(Netty, port = PORT) { } }\n";
+        let files = [
+            ("../kotlin/a/Main.kt", main),
+            ("../kotlin/a/Ports.kt", "const val PORT = 9191\n"),
+            ("application.conf", "ktor.deployment.port = 7000"),
+        ];
+        assert_eq!(address_of("Ktor", &files), "http://localhost:9191");
+        let unknown = main.replace("PORT", "args.port");
+        let files = [("../kotlin/a/Main.kt", unknown.as_str()), files[2]];
+        assert_eq!(address_of("Ktor", &files), "http://localhost:7000");
+    }
+
     /// The address of a Spring endpoint whose module has these resource files.
     fn spring_address(files: &[(&str, &str)]) -> String {
         address_of("Spring", files)
@@ -431,6 +475,7 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let resources = tmp.path().join("src/main/resources");
         std::fs::create_dir_all(&resources).unwrap();
+        std::fs::create_dir_all(tmp.path().join("src/main/kotlin/a")).unwrap();
         for (name, text) in files {
             std::fs::write(resources.join(name), text).unwrap();
         }

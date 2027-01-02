@@ -1,5 +1,6 @@
 //! gRPC in Kotlin: from the class that serves a service, and the methods it overrides, to the service and its calls in
-//! the `.proto` file, and back. Only the code `protoc` writes names both sides; it need not be there.
+//! the `.proto` file, and back. Only the code `protoc` writes names both sides; it need not be there. From a `.proto`
+//! file also to the Go code that serves it (`go_related`).
 
 use crate::Host;
 use ide_command::command;
@@ -196,6 +197,30 @@ fn of_proto(text: &str, sources: &[(PathBuf, String)]) -> Vec<RpcLink> {
     found
 }
 
+/// Adds the Go code that serves the services and calls of the `.proto` file `text`; `servers` finds it.
+fn with_go(
+    mut links: Vec<RpcLink>,
+    text: &str,
+    servers: impl FnOnce(&[(&str, Option<&str>)]) -> Vec<Vec<Location>>,
+) -> Vec<RpcLink> {
+    let proto = proto(text);
+    let named = proto.services.iter().flat_map(|(service, calls)| {
+        let own = calls.iter().map(|c| (c.range.start.line, service.text.as_str(), Some(c.text.as_str())));
+        std::iter::once((service.range.start.line, service.text.as_str(), None)).chain(own)
+    });
+    let named: Vec<(u32, &str, Option<&str>)> = named.collect();
+    let calls: Vec<_> = named.iter().map(|(_, service, call)| (*service, *call)).collect();
+    for ((line, ..), places) in named.iter().zip(servers(&calls)) {
+        match links.iter_mut().find(|l| l.line == *line) {
+            _ if places.is_empty() => {}
+            Some(link) => link.places.extend(places),
+            None => links.push(RpcLink { line: *line, places }),
+        }
+    }
+    links.sort_by_key(|l| l.line);
+    links
+}
+
 /// The other side of what a Kotlin or `.proto` file declares for gRPC, by its lines.
 #[command(trust = trusted)]
 pub async fn kotlin_grpc_links(host: &Host, window: &str, path: IpcPath, text: String) -> IdeResult<Vec<RpcLink>> {
@@ -217,7 +242,11 @@ pub async fn kotlin_grpc_links(host: &Host, window: &str, path: IpcPath, text: S
             text.contains(word).then_some((path, text))
         };
         let others: Vec<_> = files.into_iter().filter_map(read).collect();
-        Ok(if other == "proto" { of_kotlin(&text, &others) } else { of_proto(&text, &others) })
+        if other == "proto" {
+            return Ok(of_kotlin(&text, &others));
+        }
+        let links = of_proto(&text, &others);
+        Ok(with_go(links, &text, |calls| crate::ops::go_related::go_servers(&project, &path.0, calls)))
     })
     .await
 }
@@ -286,6 +315,19 @@ service Stock { rpc Count(Query) returns (Item); }
         // None fits: the build may have set the package.
         let found = shown(&of_kotlin(SERVICE, &protos[..1]), &protos[..1]);
         assert_eq!(found.len(), 3);
+    }
+
+    #[test]
+    fn a_proto_file_leads_to_kotlin_and_go() {
+        let sources = [(PathBuf::from("Shop.kt"), SERVICE.to_owned())];
+        let at = |line| Location::file(PathBuf::from("server.go"), Range::new(Pos::new(line, 0), Pos::new(line, 1)));
+        let links = with_go(of_proto(PROTO, &sources), PROTO, |calls| {
+            let asked: Vec<_> = calls.iter().map(|(s, c)| format!("{s}.{}", c.unwrap_or_default())).collect();
+            assert_eq!(asked, ["Shop.", "Shop.GetItem", "Shop.list_items", "Shop.Later", "Stock."]);
+            vec![vec![at(1)], vec![], vec![], vec![at(2)], vec![at(3), at(4)]]
+        });
+        let shown: Vec<_> = links.iter().map(|l| (l.line, l.places.len())).collect();
+        assert_eq!(shown, [(5, 2), (7, 1), (10, 1), (11, 1), (13, 2)]);
     }
 
     #[test]

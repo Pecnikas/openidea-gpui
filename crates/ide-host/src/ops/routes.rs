@@ -11,7 +11,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 pub(crate) use ide_routes::{
-    Code, FlaskEndpoint, UrlNames, config, file_names, module_of, names_places, reach, resource_dirs,
+    Code, FlaskEndpoint, UrlNames, config, file_names, module_of, names_places, plugins, reach, resource_dirs,
 };
 pub use ide_routes::{
     Endpoint, EndpointClient, RouteCall, RouteMistake, RouteProblem, RouteSource, is_python, is_python_call,

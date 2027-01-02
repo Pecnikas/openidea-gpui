@@ -91,6 +91,55 @@ async fn a_key_and_the_code_that_reads_it_lead_to_each_other() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_keys_and_modules_of_a_yaml_configuration_are_connected() {
+    let app = format!("{IMPORTS}fun Application.module() {{\n    environment.config.property(\"db.url\")\n}}\n");
+    let yaml =
+        "ktor:\n  application:\n    modules:\n      - com.example.AppKt.module\ndb:\n  url: \"$DB_URL:jdbc:x\"\n";
+    let shop = shop(&[
+        ("app/src/main/kotlin/App.kt", &app),
+        ("app/src/main/resources/application.yaml", yaml),
+        ("app/src/main/resources/application-dev.yaml", "db:\n  url: jdbc:y\n"),
+        ("spring/src/main/resources/application.yaml", "db:\n  url: other\n"),
+        ("lib/src/main/kotlin/Lib.kt", &app.replace("module()", "lib()")),
+    ]);
+    let (source, file) = ("app/src/main/kotlin/App.kt", "app/src/main/resources/application.yaml");
+    let keys = [format!("{file}:5:2-5"), "app/src/main/resources/application-dev.yaml:1:2-5".to_owned()];
+    assert_eq!(shop.definition(source, "property(\"db").await, keys);
+    assert_eq!(shop.definition("lib/src/main/kotlin/Lib.kt", "property(\"db").await, keys);
+    assert_eq!(shop.definition(file, "- com.exa").await, [format!("{source}:2:16-22")]);
+    let uses = [format!("{source}:3:32-40"), "lib/src/main/kotlin/Lib.kt:3:32-40".to_owned()];
+    assert_eq!(shop.definition(file, "  ur").await, uses);
+    assert_eq!(shop.usages(file, "  ur").await, uses);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn plugins_and_providers_lead_to_their_settings() {
+    let auth = "import io.ktor.server.auth.*\n";
+    let app = format!(
+        "{IMPORTS}{auth}class TimerConfig(config: Any)\nval Timer = createApplicationPlugin(\"Timer\", \"http.timer\", ::TimerConfig) {{ }}\nfun Application.module() {{\n    install(Timer)\n    install(Authentication) {{\n        basic(\"admin\") {{ }}\n    }}\n}}\n"
+    );
+    let routes = format!("{IMPORTS}{auth}fun Route.orders() {{\n    authenticate(\"admin\") {{ }}\n}}\n");
+    let shop = shop(&[
+        ("src/main/kotlin/App.kt", &app),
+        ("src/main/kotlin/Routes.kt", &routes),
+        ("src/main/resources/application.conf", "http.timer { header = X }\n"),
+    ]);
+    let (source, own) = ("src/main/kotlin/App.kt", "src/main/kotlin/Routes.kt");
+    assert_eq!(shop.definition(own, "authenticate(\"ad").await, [format!("{source}:8:14-21")]);
+    assert_eq!(shop.definition(source, "\"http.ti").await, ["src/main/resources/application.conf:0:5-10"]);
+    let related = async |file: &str, before: &str| {
+        let (_, pos) = shop.at(file, before).await;
+        let path = shop.root.join(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let found = ktor_related(&shop.host, "main", path.into(), text, pos).await.unwrap();
+        found.into_iter().map(|p| p.text).collect::<Vec<_>>()
+    };
+    assert_eq!(related(source, "install(Ti").await, ["class TimerConfig(config: Any)", "http.timer { header = X }"]);
+    assert_eq!(related(own, "authent").await, ["basic(\"admin\") { }"]);
+    assert_eq!(related(source, "        bas").await, ["authenticate(\"admin\") { }"]);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn unsaved_text_and_a_new_file_count() {
     let app = format!("{IMPORTS}fun Application.module() {{\n    environment.config.property(\"db.url\")\n}}\n");
     let shop = shop(&[("src/main/kotlin/App.kt", &app)]);

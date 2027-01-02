@@ -96,7 +96,8 @@ impl Checks {
             BackendEvent::Ide(IdeEvent::FsChanged { created, modified, removed, .. }) => {
                 let build = |p: &Path| {
                     let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-                    name.starts_with("build.gradle") || name == "pom.xml"
+                    // Convention plugins as well.
+                    name.ends_with(".gradle.kts") || name.ends_with(".gradle") || name == "pom.xml"
                 };
                 if created.iter().chain(modified).chain(removed).any(|p| applies(p) || build(p)) {
                     this.check_all(DELAY, cx)

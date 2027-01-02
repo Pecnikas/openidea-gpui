@@ -1,10 +1,13 @@
 //! Go to Declaration and Find Usages between Kotlin code and what it names in strings: the keys and modules of
-//! `application.conf`, the routes that a client's URL reaches and the stubs of WireMock.
+//! `application.conf` or `application.yaml`, the providers of `authenticate`, the routes that a client's URL reaches and
+//! the stubs of WireMock. Related Symbol goes from a plugin or a provider to what configures it.
 
+use crate::ops::koin::KoinPlace;
 use crate::ops::routes::{self, Code, RouteSource};
 use crate::{Host, Project};
-use ide_core::{DocId, IdeResult, Location, Pos};
-use ide_language::conf::hocon::{KeyPlace, Layers, parse_path, render_path};
+use ide_command::command;
+use ide_core::{DocId, IdeResult, IpcPath, Location, Pos, Range};
+use ide_language::conf::hocon::{KeyPlace, Layers, is_application_yaml, parse_path, render_path};
 use ide_language::conf::{ConfFiles, TextIndex};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -50,7 +53,7 @@ fn kotlin_or_java(path: &Path) -> bool {
 }
 
 fn conf(path: &Path) -> bool {
-    path.extension().is_some_and(|e| e == "conf")
+    path.extension().is_some_and(|e| e == "conf") || is_application_yaml(path)
 }
 
 fn with_text(sources: &[RouteSource], path: &Path, text: &str) -> Vec<RouteSource> {
@@ -112,6 +115,10 @@ async fn in_code(
         if let Some(key) = routes::config::key_at(&kotlin, &path, offset) {
             let found = places_from(&project, &code, &path, &render_path(&key));
             return Ok(found.into_iter().map(|(_, p)| Location::file(p.path, p.range)).collect());
+        }
+        let providers = routes::plugins::providers_at(&kotlin, &path, offset);
+        if !providers.is_empty() {
+            return Ok(providers.into_iter().map(|(path, range)| Location::file(path, range)).collect());
         }
         let jvm = with_text(&as_open(&project, &code.jvm), &path, &text);
         let found = routes::reach::targets(&kotlin, &jvm, &endpoints, &path, offset);
@@ -176,6 +183,44 @@ pub(crate) async fn config_uses(host: &Host, window: &str, doc: DocId, pos: Pos)
     };
     found.await.unwrap_or_default()
 }
+
+/// What configures the plugin of the `install(…)` or the provider of the `authenticate(…)` at `at` in the Kotlin file
+/// `path`, and from a provider the routes that ask for it.
+#[command(trust = trusted)]
+pub async fn ktor_related(
+    host: &Host,
+    window: &str,
+    path: IpcPath,
+    text: String,
+    at: Pos,
+) -> IdeResult<Vec<KoinPlace>> {
+    if !text.contains("io.ktor.") {
+        return Ok(Vec::new());
+    }
+    let project = host.project(window)?;
+    let code = routes::code(host, window).await?;
+    host.blocking(move || {
+        let kotlin = with_text(&as_open(&project, &code.kotlin), &path.0, &text);
+        let offset = TextIndex::new(&text).offset(at);
+        let found = routes::plugins::settings(&kotlin, &path.0, offset);
+        let mut places = found.places;
+        if let Some((source, key)) = found.key {
+            let keys = places_from(&project, &code, &source, &render_path(&key));
+            places.extend(keys.into_iter().map(|(_, p)| (p.path, p.range)));
+        }
+        let files = Files(&project);
+        let place = |(path, range): (PathBuf, Range)| {
+            let of_code = kotlin.iter().find(|s| s.path.0 == path).map(|s| s.text.as_str().into());
+            let text = of_code.or_else(|| files.read(&path)).unwrap_or_default();
+            let line = text.lines().nth(range.start.line as usize).unwrap_or_default().trim().to_owned();
+            KoinPlace { path: path.into(), pos: range.start, text: line }
+        };
+        Ok(places.into_iter().map(place).collect())
+    })
+    .await
+}
+
+ide_command::domain!(ktor: ktor_related);
 
 #[cfg(test)]
 #[path = "ktor_tests.rs"]

@@ -1,17 +1,25 @@
 //! Koin: Navigate › Related Symbol goes from a place that asks for a dependency to its definitions, and from a
-//! definition to the places that ask for it. The gutter icons (`decor.rs`) lead there too.
+//! definition to the places that ask for it. The gutter icons (`decor.rs`) lead there too. Where there is nothing of
+//! Koin, the settings of a Ktor plugin and the providers of `authenticate` are looked for.
 
 use crate::edit::editor::DocView;
 use crate::lang::jvm::line_item;
 use crate::ui::prompt::Level;
 use gpui_kit::*;
 use ide_host::ops::koin::{KoinPlace, koin_related};
+use ide_host::ops::ktor::ktor_related;
 
 /// Navigate › Related Symbol in a Kotlin file where the caret is on no jOOQ name (`jooq.rs`).
 pub fn related(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) {
     let (path, text) = (view.path.clone(), view.state.read(cx).text().to_string());
     view.ask(
-        move |host, w, _, _, pos| async move { koin_related(&host, &w, path.into(), text, pos).await },
+        move |host, w, _, _, pos| async move {
+            let found = koin_related(&host, &w, path.clone().into(), text.clone(), pos).await?;
+            if !found.is_empty() {
+                return Ok(found);
+            }
+            ktor_related(&host, &w, path.into(), text, pos).await
+        },
         |view, found: Vec<KoinPlace>, _, cx| go(view, &found, cx),
         window,
         cx,

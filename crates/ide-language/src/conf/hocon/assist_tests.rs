@@ -1,5 +1,5 @@
-use super::super::Severity;
 use super::super::test_files::Memory;
+use super::super::{Severity, TextIndex};
 use super::*;
 use std::path::PathBuf;
 
@@ -72,6 +72,49 @@ fn places_have_their_layer_value_and_elements() {
         assert_eq!(layers.key_at(&path, place.range.start).as_deref(), Some("ktor.deployment.port"));
     }
     assert_eq!(layers.children(&["ktor".into()]), [("deployment", true), ("application", true)]);
+}
+
+#[test]
+fn the_yaml_of_ktor_is_a_configuration_too() {
+    let text = "# Ktor\r\nktor:\r\n  deployment:\r\n    port: \"$PORT:8080\"\r\n    sslPort: ${SSL:8443}\r\n  application:\r\n    modules:\r\n      - com.example.ApplicationKt.модуль # one\r\n      - \"com.example.B.b\"\r\n\"db\": { url: jdbc:x, user: $?DB_USER, same: '$db.url', pool: 5 }\r\na.b: 1\r\n";
+    let files = Memory::new(&[("application.yaml", text), ("application-dev.yaml", "db:\n  url: jdbc:y\n")]);
+    let path = Memory::path("application.yaml");
+    let of_dir = Layers::of_application(path.parent().unwrap(), &files, &|| false);
+    for layers in [&of_dir, &load(&files, "application-dev.yaml").0] {
+        assert!(layers.application);
+        let urls = layers.places("db.url");
+        let seen: Vec<_> = urls.iter().map(|p| (p.layer.clone(), p.range.start.line, p.text.as_deref())).collect();
+        assert_eq!(seen, [(Layer::Main, 9, Some("jdbc:x")), (Layer::Environment("dev".into()), 1, Some("jdbc:y"))]);
+    }
+    let value = |key: &str| of_dir.places(key).first().map(|p| (p.kind, p.text.clone()));
+    assert_eq!(value("ktor.deployment.port"), Some((ValueKind::Number, Some("8080".into()))));
+    assert_eq!(value("ktor.deployment.sslPort"), Some((ValueKind::Number, Some("8443".into()))));
+    assert_eq!(value("db.user"), Some((ValueKind::Substitution, None)));
+    assert_eq!(value("db.pool"), Some((ValueKind::Number, Some("5".into()))));
+    assert_eq!((value("a.b"), value("db")), (None, Some((ValueKind::Object, None))));
+    let modules = &of_dir.places("ktor.application.modules")[0].elements;
+    let texts: Vec<_> = modules.iter().map(|e| (e.text.as_deref().unwrap(), e.range.start.col)).collect();
+    assert_eq!(texts, [("com.example.ApplicationKt.модуль", 8), ("com.example.B.b", 8)]);
+    let at = |word: &str| TextIndex::new(text).pos(files.after("application.yaml", word));
+    assert_eq!(of_dir.key_at(&path, at("sslP")).as_deref(), Some("ktor.deployment.sslPort"));
+    assert_eq!(of_dir.key_at(&path, at("$db.u")).as_deref(), Some("db.url"));
+}
+
+#[test]
+fn ktor_reads_one_configuration_of_a_folder() {
+    let of = |files: &[(&str, &str)]| {
+        let layers = Layers::of_application(Memory::path("").as_path(), &Memory::new(files), &|| false);
+        layers.places("a").into_iter().map(|p| p.text.unwrap_or_default()).collect::<Vec<_>>()
+    };
+    assert_eq!(of(&[("application.conf", "a = conf"), ("application.yaml", "a: yaml")]), ["conf"]);
+    assert_eq!(of(&[("application-dev.conf", "a = conf"), ("application.yaml", "a: yaml")]), ["yaml"]);
+    // The second document is not read, and Ktor does not look for `application.yml`.
+    assert_eq!(of(&[("application.yaml", "a: 1\n---\na: 2\n")]), ["1"]);
+    assert_eq!(of(&[("application.yml", "a: 1")]), [""; 0]);
+    for broken in ["a: [", "{", "\ta: 1", "- a", ": :", "a: *b", "a: !x &y", "\u{feff}a: 1", "'"] {
+        of(&[("application.yaml", broken)]);
+    }
+    of(&[("application.yaml", &"[".repeat(100_000))]);
 }
 
 #[test]

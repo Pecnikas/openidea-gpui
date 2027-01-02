@@ -23,7 +23,7 @@ pub mod reach;
 mod request;
 mod source;
 
-pub use ktor::{config, module_of};
+pub use ktor::{config, module_of, plugins};
 pub use python::FlaskEndpoint;
 pub use python::django::UrlNames;
 use python::{django, drf, python_body, python_calls};
@@ -292,6 +292,9 @@ const CONFIGS: RouteFiles = RouteFiles {
     generated: &[],
     constants: &[],
 };
+/// Those of Ktor in YAML: other frameworks have an `application.yaml` too.
+const YAML_CONFIGS: RouteFiles =
+    RouteFiles { extensions: &["yaml"], rules: &[RouteRule { words: &["ktor:"], owners: &[] }], ..CONFIGS };
 
 /// Axum routes: Rust sources that name a router or what one is made of (constants with a path, `pub use` of a
 /// function that makes one), and the manifests, which say what a crate is called and which Axum it uses. Not the
@@ -505,7 +508,7 @@ pub struct Code {
     pub kotlin: Vec<RouteSource>,
     /// The files of [`JVM_STRINGS`].
     pub jvm: Vec<RouteSource>,
-    /// Folders with an `application.conf`, not those of tests.
+    /// Folders with an `application.conf` or Ktor's `application.yaml`, not those of tests.
     pub configs: Vec<PathBuf>,
 }
 
@@ -518,10 +521,10 @@ pub fn names_places(text: &str) -> bool {
 pub fn read_code(roots: &[(PathBuf, Vec<String>)]) -> Code {
     let mut code = Code { kotlin: Vec::new(), jvm: Vec::new(), configs: Vec::new() };
     for (root, excludes) in roots {
-        let mut found = sources_of(root, excludes, &[KOTLIN_STRINGS, JVM_STRINGS, CONFIGS]).into_iter();
+        let mut found = sources_of(root, excludes, &[KOTLIN_STRINGS, JVM_STRINGS, CONFIGS, YAML_CONFIGS]).into_iter();
         code.kotlin.extend(found.next().unwrap_or_default());
         code.jvm.extend(found.next().unwrap_or_default());
-        let configs = found.next().unwrap_or_default().into_iter().map(|s| s.path.0);
+        let configs = found.flatten().map(|s| s.path.0);
         code.configs.extend(configs.filter(|p| is_application_config(p)).filter_map(|p| Some(p.parent()?.into())));
     }
     for sources in [&mut code.kotlin, &mut code.jvm] {
@@ -535,7 +538,7 @@ pub fn read_code(roots: &[(PathBuf, Vec<String>)]) -> Code {
 
 fn is_application_config(path: &Path) -> bool {
     let set = path.to_string_lossy().replace('\\', "/");
-    path.file_name().is_some_and(|n| n == "application.conf")
+    path.file_name().is_some_and(|n| n == "application.conf" || n == "application.yaml")
         && !ktor::resource_set(&set).is_some_and(|set| set.to_lowercase().contains("test"))
 }
 

@@ -10,7 +10,7 @@ use gpui_kit::component::input::{
     RopeExt as _, SyntaxNode,
 };
 use gpui_kit::{Context, HighlightStyle, SharedString, Window};
-use ide_language::{KotlinLexeme, KotlinRole, KtorVersion};
+use ide_language::{KotlinLexeme, KotlinNames, KotlinRole, KtorVersion};
 use std::cell::OnceCell;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -36,10 +36,59 @@ pub fn painter(language: &str, path: &Path) -> Option<Painter> {
         return None;
     }
     let ktor = ktor_of(path);
+    let path = path.to_path_buf();
     Some(Arc::new(move |text: &str| {
-        let found = ide_language::kotlin_paints(text, ktor);
+        let found = match names_of(&path) {
+            Some(names) => ide_language::kotlin_paints_with(text, ktor, &names),
+            None => ide_language::kotlin_paints(text, ktor),
+        };
         found.into_iter().map(|(range, role)| (range, name_of(role))).collect()
     }))
+}
+
+/// What the open Kotlin files see of the others of their projects, and how many editors each has. The painters of a file
+/// are made in several places, which know its path alone.
+type Seen = HashMap<PathBuf, (usize, Option<Arc<KotlinNames>>)>;
+static SEEN: LazyLock<Mutex<Seen>> = LazyLock::new(Default::default);
+
+fn names_of(path: &Path) -> Option<Arc<KotlinNames>> {
+    SEEN.lock().ok()?.get(path)?.1.clone()
+}
+
+/// An editor's hold on the names that the colours of its file depend on.
+pub struct Names(PathBuf);
+
+impl Names {
+    pub fn new(path: &Path) -> Self {
+        if let Ok(mut seen) = SEEN.lock() {
+            seen.entry(path.to_path_buf()).or_default().0 += 1;
+        }
+        Self(path.to_path_buf())
+    }
+
+    /// Keeps what the file sees now; whether that differs from before.
+    pub fn set(&self, names: KotlinNames) -> bool {
+        let Ok(mut seen) = SEEN.lock() else { return false };
+        let Some((_, known)) = seen.get_mut(&self.0) else { return false };
+        let differs = known.as_deref().map_or(!names.is_empty(), |known| *known != names);
+        if differs {
+            *known = Some(Arc::new(names));
+        }
+        differs
+    }
+}
+
+impl Drop for Names {
+    fn drop(&mut self) {
+        if let Ok(mut seen) = SEEN.lock()
+            && let Some((editors, _)) = seen.get_mut(&self.0)
+        {
+            *editors -= 1;
+            if *editors == 0 {
+                seen.remove(&self.0);
+            }
+        }
+    }
 }
 
 /// The editor's highlighter for such a file.
@@ -78,6 +127,9 @@ pub fn name_of(role: KotlinRole) -> &'static str {
         KotlinRole::MutableProperty => "property.mutable",
         KotlinRole::MutablePackageProperty => "property.package.mutable",
         KotlinRole::MutableVariable => "variable.mutable",
+        KotlinRole::EnumEntry => "constant",
+        KotlinRole::SmartCast => "variable.smartCast",
+        KotlinRole::SmartCastProperty => "property.smartCast",
         KotlinRole::NamedArgument => "argument.named",
         KotlinRole::Label => "label",
         KotlinRole::Annotation => "attribute",

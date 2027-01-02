@@ -204,6 +204,78 @@ fn a_grpc_call_and_the_method_that_serves_it_lead_to_each_other(cx: &mut TestApp
 }
 
 #[gpui_kit::test]
+fn a_grpc_call_leads_to_the_go_code_that_serves_it(cx: &mut TestAppContext) {
+    let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/go-grpc-app");
+    let mut rig = rig_prepared(cx, &[], false, |project| copy_dir(&fixture, project));
+    rig.trust();
+    let view = open(&mut rig, "api/library/v1/library.proto");
+    let [service, get, list] = ["service Library", "rpc GetBook", "rpc ListBooks"].map(|part| row(&rig, &view, part));
+    until(&mut rig, "the icon", &view, |v, _| !v.decor.marks.rpc_at(get).is_empty());
+    let at = |rig: &Rig, line| view.read_with(&rig.cx, |v, _| v.decor.marks.rpc_at(line));
+    assert!(at(&rig, get)[0].0.ends_with("internal/server/book.go"));
+    assert!(at(&rig, service)[0].0.ends_with("internal/server/server.go"));
+    assert_eq!(at(&rig, list), [], "it is not implemented yet");
+}
+
+#[gpui_kit::test]
+fn names_of_other_files_and_smart_casts_have_their_colours(cx: &mut TestAppContext) {
+    let app = "package shop\n\nfun show(order: Any) {\n    if (order is Order) print(order.note)\n    render(Kind.PAPER, LIMIT)\n}\n";
+    let types = "package shop\n\nconst val LIMIT = 1\nclass Order(val note: String)\nenum class Kind { PAPER }\nfun render(a: Any, b: Any) {}\n";
+    let files = [("src/App.kt", app.as_bytes()), ("src/Types.kt", types.as_bytes())];
+    let mut rig = rig_prepared(cx, &files, false, |_| {});
+    rig.trust();
+    let view = open(&mut rig, "src/App.kt");
+    let call = of(&mut rig, "function.package");
+    let state = view.clone();
+    rig.until_clocked("the names of the other file", |cx| {
+        state.read_with(cx, |v, cx| {
+            let (state, text) = (v.state.read(cx), v.text(cx));
+            let at = text.find("render(").unwrap();
+            let runs = state.painted_styles(&(0..text.len()));
+            runs.into_iter().any(|(run, style)| run.contains(&at) && style.color == call)
+        })
+    });
+    for (word, name) in [("PAPER", "constant"), ("LIMIT", "property.package")] {
+        let want = of(&mut rig, name);
+        assert_eq!(colour(&rig, &view, "    render(Kind.PAPER, LIMIT)", word), want, "{word}");
+    }
+    let cast = view.read_with(&rig.cx, |v, cx| {
+        let text = v.text(cx);
+        let at = text.find("order.note").unwrap();
+        let runs = v.state.read(cx).painted_styles(&(0..text.len()));
+        runs.into_iter().find(|(run, _)| run.contains(&at)).and_then(|(_, style)| style.background_color)
+    });
+    assert!(cast.is_some());
+}
+
+#[gpui_kit::test]
+fn a_missing_koin_definition_is_marked_until_it_is_there(cx: &mut TestAppContext) {
+    let mut rig = rig_of(cx, "kotlin-koin");
+    let view = open(&mut rig, "src/main/kotlin/com/example/library/Modules.kt");
+    let intel = rig.ws.read_with(&rig.cx, |w, _| w.intel().clone());
+    let marks = |v: &DocView, cx: &gpui_kit::App| {
+        let found = intel.read(cx).diagnostics_for(&v.path);
+        let koin = found.into_iter().filter(|d| d.source.as_deref() == Some("Koin"));
+        koin.map(|d| (d.range.start.line, d.message)).collect::<Vec<_>>()
+    };
+    until(&mut rig, "the icons", &view, |v, _| !v.decor.marks.koin().is_empty());
+    assert_eq!(view.read_with(&rig.cx, |v, cx| marks(v, cx)), []);
+    let line = "    singleOf(::SystemClock) { bind<Clock>() }\n";
+    let at = view.read_with(&rig.cx, |v, cx| v.text(cx)).find(line).unwrap();
+    let state = view.read_with(&rig.cx, |v, _| v.state.clone());
+    let edit = |rig: &mut Rig, range: std::ops::Range<usize>, text: &str| {
+        let change = [(range, text.to_owned())];
+        state.update_in(&mut rig.cx, |s, window, cx| s.replace_text_in_ranges(&change, window, cx));
+    };
+    edit(&mut rig, at..at + line.len(), "");
+    until(&mut rig, "the warning", &view, |v, cx| !marks(v, cx).is_empty());
+    let store = row(&rig, &view, "MemoryBookStore(get()");
+    assert_eq!(view.read_with(&rig.cx, |v, cx| marks(v, cx)), [(store, "No Koin definition of 'Clock'".to_owned())]);
+    edit(&mut rig, at..at, line);
+    until(&mut rig, "no warning", &view, |v, cx| marks(v, cx).is_empty());
+}
+
+#[gpui_kit::test]
 fn routes_show_their_whole_path_and_stand_in_the_structure(cx: &mut TestAppContext) {
     let mut rig = rig_of(cx, "ktor-app");
     let view = open(&mut rig, "src/main/kotlin/com/example/orders/OrderRoutes.kt");

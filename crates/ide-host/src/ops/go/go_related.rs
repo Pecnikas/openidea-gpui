@@ -288,6 +288,32 @@ impl Files {
         found.collect()
     }
 
+    fn line(&self, path: &Path, line: usize) -> &str {
+        let source = self.go.iter().chain(&self.proto).find(|f| f.path == path);
+        source.and_then(|f| f.text.lines().nth(line)).unwrap_or_default()
+    }
+
+    fn located(&self, path: PathBuf, at: &Named) -> Location {
+        // Names are ASCII, what stands before them need not be.
+        let before = self.line(&path, at.line).get(..at.col).unwrap_or_default();
+        let col = before.encode_utf16().count() as u32;
+        let start = Pos { line: at.line as u32, col };
+        let end = Pos { col: col + at.len as u32, ..start };
+        Location { path: path.into(), range: Range { start, end }, uri: None }
+    }
+
+    fn servers(&self, proto: &Path, calls: &[(&str, Option<&str>)]) -> Vec<Vec<Location>> {
+        let of = |(service, call): &(&str, Option<&str>)| {
+            let mut found = self.servers_of(proto, service, *call);
+            if let Some(call) = call {
+                found.retain(|(path, at)| self.line(path, at.line).get(at.col..at.col + at.len) == Some(call));
+            }
+            found.sort_by(|a, b| (&a.0, a.1.line).cmp(&(&b.0, b.1.line)));
+            found.into_iter().map(|(path, at)| self.located(path, &at)).collect()
+        };
+        calls.iter().map(of).collect()
+    }
+
     fn related(&self, path: &Path, text: &str, line: usize) -> Vec<(PathBuf, Named)> {
         let proto = path.extension().is_some_and(|e| e == "proto");
         match asked(text, line, proto) {
@@ -304,6 +330,14 @@ impl Files {
     }
 }
 
+/// The Go code that serves each of `calls`, a service of the `.proto` file `path` and one of its calls or none for the
+/// type itself. A call that the type leaves unimplemented has none.
+pub(crate) fn go_servers(project: &Project, path: &Path, calls: &[(&str, Option<&str>)]) -> Vec<Vec<Location>> {
+    let mut files = Files::read(project);
+    files.proto.clear();
+    files.servers(path, calls)
+}
+
 /// What is related to the line of a Go or `.proto` file.
 #[command(trust = trusted)]
 pub async fn go_related(host: &Host, window: &str, path: IpcPath, text: String, line: u32) -> IdeResult<Vec<Location>> {
@@ -313,16 +347,7 @@ pub async fn go_related(host: &Host, window: &str, path: IpcPath, text: String, 
         let mut found = files.related(&path, &text, line as usize);
         found.sort_by(|a, b| (&a.0, a.1.line).cmp(&(&b.0, b.1.line)));
         found.dedup();
-        let located = found.into_iter().map(|(path, at)| {
-            let source = files.go.iter().chain(&files.proto).find(|f| f.path == path);
-            let own = source.and_then(|f| f.text.lines().nth(at.line)).unwrap_or_default();
-            // Names are ASCII, what stands before them need not be.
-            let col = own.get(..at.col).unwrap_or_default().encode_utf16().count() as u32;
-            let start = Pos { line: at.line as u32, col };
-            let end = Pos { col: col + at.len as u32, ..start };
-            Location { path: path.into(), range: Range { start, end }, uri: None }
-        });
-        Ok(located.collect())
+        Ok(found.into_iter().map(|(path, at)| files.located(path, &at)).collect())
     })
     .await
 }
@@ -405,6 +430,20 @@ service Other {
         assert_eq!(related("/p/api/library/v2/library.proto", "rpc GetBook"), [""; 0]);
         assert_eq!(related(proto, "syntax"), [""; 0]);
         assert_eq!(related(proto, "service Other"), [""; 0]);
+    }
+
+    #[test]
+    fn a_proto_file_has_only_the_calls_that_are_written() {
+        let found = files().servers(
+            Path::new("/p/api/library/v1/library.proto"),
+            &[("Library", None), ("Library", Some("GetBook")), ("Library", Some("ListBooks")), ("Other", None)],
+        );
+        let shown = |l: &Location| format!("{}:{}", l.path.0.display(), l.range.start.line + 1);
+        let shown: Vec<Vec<String>> = found.iter().map(|l| l.iter().map(shown).collect()).collect();
+        assert_eq!(
+            shown,
+            [vec!["/p/server/server.go:9".to_owned()], vec!["/p/server/methods.go:3".into()], vec![], vec![]]
+        );
     }
 
     #[test]

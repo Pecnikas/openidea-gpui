@@ -3,7 +3,7 @@
 
 mod whole;
 
-pub use whole::{Reading, reading};
+pub use whole::{Reading, names_what_it_changes, reading};
 
 use std::cell::RefCell;
 use std::ops::Range;

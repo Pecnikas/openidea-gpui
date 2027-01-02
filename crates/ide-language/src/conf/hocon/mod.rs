@@ -1,4 +1,4 @@
-//! HOCON, the configuration format of Typesafe Config (Akka, Play, Ktor).
+//! HOCON, the configuration format of Typesafe Config (Akka, Play, Ktor), and the YAML that Ktor reads in its place.
 
 mod assist;
 #[cfg(test)]
@@ -11,6 +11,7 @@ mod parse_tests;
 pub mod secret;
 mod units;
 mod view;
+mod yaml;
 
 pub use assist::{EnvironmentVariable, Override};
 pub use layers::*;

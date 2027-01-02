@@ -3,4 +3,4 @@
 pub mod jooq;
 pub mod koin;
 pub mod kotlin_grpc;
-pub(crate) mod ktor;
+pub mod ktor;

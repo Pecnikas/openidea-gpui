@@ -142,8 +142,10 @@ impl Lexer<'_> {
                     self.push(Kind::Word, start..self.at);
                 }
                 _ => {
-                    const LONG: [&[u8]; 12] =
-                        [b"?.", b"::", b"->", b"===", b"!==", b"==", b"!=", b"<=", b">=", b"?:", b"!!", b".."];
+                    const LONG: [&[u8]; 14] = [
+                        b"?.", b"::", b"->", b"===", b"!==", b"==", b"!=", b"<=", b">=", b"?:", b"!!", b"..", b"&&",
+                        b"||",
+                    ];
                     let len = LONG.iter().find(|s| rest.starts_with(s)).map_or(1, |s| s.len());
                     self.at += len;
                     self.push(Kind::Symbol, start..self.at);

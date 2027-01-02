@@ -30,7 +30,8 @@ pub mod sqlddl;
 mod syntax;
 pub mod ui_toolkit;
 pub use kotlin_dsl::{
-    GrpcService, KotlinLexeme, KotlinRole, KtorVersion, grpc_services, kotlin_lexemes, kotlin_paints, ktor_outline,
+    GrpcService, KotlinCallable, KotlinDeclared, KotlinLexeme, KotlinNames, KotlinRole, KotlinType, KtorVersion,
+    grpc_services, kotlin_declared, kotlin_lexemes, kotlin_paints, kotlin_paints_with, ktor_outline,
 };
 pub use markers::{arduino_sketch_root, is_arduino_sketch_dir, marked_root, project_spelling};
 pub use plugin_point::{PluginLanguages, ServerDecl, parse_server_declaration};
@@ -76,8 +77,8 @@ pub use syntax::{
 };
 pub use syntax::{JooqName, JooqReference, JooqTable, is_jooq_table_class, jooq_table};
 pub use syntax::{
-    KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinType,
-    KoinUnit, KoinWanted, is_test_source, kotlin_top_level,
+    KoinClass, KoinCreated, KoinDefinition, KoinFunction, KoinParameter, KoinQualifier, KoinRequest, KoinScope,
+    KoinType, KoinUnit, KoinWanted, KoinWired, KoinWiring, is_test_source, kotlin_top_level,
 };
 pub use syntax::{
     KotlinHandler, KotlinUnit, TsClient, TsDeclared, TsItemKind, TsItemState, TsPlanItem, insertion_text,

@@ -13,6 +13,9 @@ use std::rc::Rc;
 use std::sync::LazyLock;
 use tree_sitter::Node;
 
+mod wiring;
+pub use wiring::{KoinScope, KoinWired, KoinWiring};
+
 /// A type as it is written: its name with the qualifier, and the name of its first argument.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KoinType {
@@ -59,6 +62,13 @@ pub struct KoinRequest {
     pub qualifier: Option<KoinQualifier>,
     /// `getAll()`: whatever the qualifier is.
     pub all: bool,
+    /// The end of the name of the function that starts at `at`.
+    pub end: Pos,
+    /// `getOrNull()`: it may well find nothing.
+    pub optional: bool,
+    /// In the block of a definition, where the parameters of a request answer too.
+    pub defining: bool,
+    pub scope: KoinScope,
 }
 
 /// How the main type of a definition is known.
@@ -80,6 +90,12 @@ pub struct KoinDefinition {
     pub qualifier: Option<KoinQualifier>,
     /// An annotated class without `binds`: it also stands for its interfaces and abstract classes.
     pub supertypes: bool,
+    /// Where it is defined; not known for one of an annotation.
+    pub scope: KoinScope,
+    /// The constructor or function whose parameters Koin gives by itself.
+    pub wired: Option<KoinWired>,
+    /// It stands for more types than `binds` has.
+    pub more: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -87,6 +103,8 @@ pub struct KoinParameter {
     pub name: String,
     pub ty: KoinType,
     pub vararg: bool,
+    /// It has a default value or may be `null`.
+    pub optional: bool,
 }
 
 /// A class, interface, object or type alias.
@@ -94,6 +112,8 @@ pub struct KoinParameter {
 pub struct KoinClass {
     /// With the classes around it: `Outer.Inner`.
     pub name: String,
+    /// A type alias: another name of something else.
+    pub alias: bool,
     pub interface: bool,
     pub is_abstract: bool,
     pub type_parameters: Vec<String>,
@@ -123,6 +143,7 @@ pub struct KoinUnit {
     pub functions: Vec<KoinFunction>,
     pub definitions: Vec<KoinDefinition>,
     pub requests: Vec<KoinRequest>,
+    pub wiring: KoinWiring,
 }
 
 const DEFINITIONS: &[&str] = &["single", "factory", "scoped", "viewModel", "worker"];
@@ -304,6 +325,10 @@ struct Context {
     scope: bool,
     /// In a class that is a `KoinComponent`.
     component: bool,
+    /// In the block of `startKoin { }`.
+    start: bool,
+    /// What the definitions belong to and the requests are answered by.
+    within: KoinScope,
     classes: Vec<String>,
     generics: Vec<String>,
 }
@@ -343,6 +368,8 @@ impl<'t> Reader<'t> {
                     own.scope = false;
                     own.generics.extend(class.type_parameters.iter().cloned());
                     own.component = class.supertypes.iter().any(|(name, _)| self.is_component(name));
+                    own.start = false;
+                    own.within = self.scope_of_class(node, &class);
                     if self.koin {
                         self.annotated(node, &context, KoinCreated::Type(class.name.clone()), true);
                     }
@@ -358,6 +385,12 @@ impl<'t> Reader<'t> {
                         matches!(r, "Module" | "ScopeDSL") && self.in_koin(r) || r.starts_with("org.koin.")
                     });
                     own.scope |= receiver.is_some_and(|r| r == "Scope" && self.in_koin(r));
+                    if let Some(receiver) = receiver {
+                        own.within = if receiver == "Module" { KoinScope::Root } else { KoinScope::Unknown };
+                    }
+                    if self.koin {
+                        self.declares(&function.name, node, own.module);
+                    }
                     if self.koin {
                         let made = function.returns.clone().map(KoinCreated::Type).or_else(|| self.body(node));
                         if let Some(made) = made {
@@ -369,10 +402,19 @@ impl<'t> Reader<'t> {
                     }
                     inside = Rc::new(own);
                 }
+                "property_declaration" if self.koin => {
+                    let name = child_of_kind(node, "variable_declaration").and_then(|n| child_of_kind(n, "identifier"));
+                    self.declares(name.map_or("", |n| self.of(n)), node, false);
+                }
                 "lambda_literal" => {
                     let own =
                         blocks.remove(&node.id()).unwrap_or_else(|| Context { module: false, ..(*context).clone() });
                     inside = Rc::new(own);
+                }
+                "ERROR" if self.koin => {
+                    // Part of a module that is being written may be in it.
+                    let text = self.of(node);
+                    self.unit.wiring.open |= ["module", "single", "factory", "scope"].iter().any(|w| text.contains(w));
                 }
                 "call_expression" if self.koin => {
                     // Of `f(…) { … }` the whole.
@@ -402,13 +444,27 @@ impl<'t> Reader<'t> {
             && (DEFINITIONS.contains(&call.name) && (call.lambda.is_some() || call.types.is_some())
                 || DEFINITIONS_OF.contains(&call.name));
         if let Some(lambda) = call.lambda {
+            let scoped = alone && call.name == "scope";
             let own = if defines {
                 // The block of `singleOf(::A) { … }` has the options.
                 Some(Context { module: false, scope: DEFINITIONS.contains(&call.name), ..context.clone() })
             } else if alone && known.is_some_and(|n| matches!(n, "module" | "lazyModule")) {
-                Some(Context { module: true, ..context.clone() })
+                self.unit.wiring.open |= lambda.has_error();
+                Some(Context { module: true, scope: false, within: KoinScope::Root, ..context.clone() })
             } else if context.module && BLOCKS.contains(&call.name) {
-                Some(context.clone())
+                let within = if scoped {
+                    self.scope_named(call)
+                } else if call.name.ends_with("Scope") {
+                    KoinScope::Unknown
+                } else {
+                    context.within.clone()
+                };
+                Some(Context { within, ..context.clone() })
+            } else if self.starts(call, known) {
+                Some(Context { start: true, module: false, scope: false, ..context.clone() })
+            } else if !context.module && matches!(call.name, "apply" | "run" | "with") {
+                // `scope.run { get<Cart>() }`
+                Some(Context { module: false, within: KoinScope::Unknown, ..context.clone() })
             } else {
                 None
             };
@@ -416,6 +472,13 @@ impl<'t> Reader<'t> {
                 blocks.insert(lambda.id(), own);
             }
         }
+        // `KoinApplication(application = { modules(app) }) { … }`
+        if self.starts(call, known) {
+            let own = Context { start: true, module: false, scope: false, ..context.clone() };
+            let given = call.arguments.iter().filter(|(_, n)| n.kind() == "lambda_literal");
+            blocks.extend(given.map(|(_, n)| (n.id(), own.clone())));
+        }
+        self.wires(call, context, known, defines);
         if defines {
             self.definition(call, context);
         } else if self.requests(call, context, known) {
@@ -591,12 +654,33 @@ impl<'t> Reader<'t> {
             },
         };
         let Some(wanted) = wanted else { return };
+        let root = call.receiver.is_some_and(|r| {
+            let receiver = self.of(r).trim();
+            matches!(receiver.rsplit('.').next(), Some("koin" | "getKoin()")) || receiver == "GlobalContext.get()"
+        });
+        let imported = IMPORTED.contains(&name);
         if matches!(&wanted, KoinWanted::Type(name) if context.generics.contains(name)) {
             return;
         }
         let (at, line) = self.place(call.word);
         let within = context.classes.clone();
-        self.unit.requests.push(KoinRequest { span, at, line, within, wanted, qualifier, all: name == "getAll" });
+        self.unit.requests.push(KoinRequest {
+            span,
+            at,
+            line,
+            within,
+            wanted,
+            qualifier,
+            all: name == "getAll",
+            end: self.lines.byte_to_pos(call.word.end_byte()),
+            optional: name.ends_with("OrNull"),
+            defining: context.scope,
+            scope: match (root, imported) {
+                (true, _) => KoinScope::Root,
+                (_, true) => KoinScope::Unknown,
+                _ => context.within.clone(),
+            },
+        });
     }
 
     /// The type written out for the value `node`, when it is that of a declaration, and where that starts.
@@ -705,12 +789,23 @@ impl<'t> Reader<'t> {
         items.into_iter().filter_map(|n| class_literal(n, self.text)).collect()
     }
 
+    fn bound(&self, class: Node<'t>, found: &mut KoinDefinition) {
+        let name = class_literal(class, self.text);
+        found.more |= name.is_none();
+        found.binds.extend(name);
+    }
+
+    fn all_bound(&self, classes: Node<'t>, found: &mut KoinDefinition) {
+        found.more |= !self.names_classes(classes);
+        found.binds.extend(self.classes(classes));
+    }
+
     /// Adds what an option of a definition says: `bind<X>()`, `binds(…)`, `named("x")`.
     fn option(&self, call: &Call<'t>, found: &mut KoinDefinition) {
         match (call.name, call.arguments.as_slice()) {
             ("bind", []) => found.binds.extend(call.first_type().map(|t| t.name)),
-            ("bind", [(_, class)]) => found.binds.extend(class_literal(*class, self.text)),
-            ("binds", [(_, classes)]) => found.binds.extend(self.classes(*classes)),
+            ("bind", [(_, class)]) => self.bound(*class, found),
+            ("binds", [(_, classes)]) => self.all_bound(*classes, found),
             ("withOptions" | "onOptions", _) => self.options(call.lambda, found),
             ("named", _) => found.qualifier = Some(self.qualifier(call.node)),
             _ => {}
@@ -737,10 +832,12 @@ impl<'t> Reader<'t> {
             None if of => call.arguments.first().and_then(|(_, n)| self.reference(*n)).map(KoinCreated::Called),
             None => call.lambda.and_then(|l| self.created(operands(l).into_iter().last()?)),
         };
-        let Some(created) = created else { return };
-        if matches!(&created, KoinCreated::Type(name) if context.generics.contains(name)) {
+        let created = created.filter(|c| !matches!(c, KoinCreated::Type(name) if context.generics.contains(name)));
+        let qualifier = if of { None } else { self.given_qualifier(call) };
+        let Some(created) = created else {
+            self.unit.wiring.unknown.push((qualifier, context.within.clone()));
             return;
-        }
+        };
         let (at, line) = self.place(call.word);
         let mut found = KoinDefinition {
             span: call.node.byte_range(),
@@ -749,8 +846,11 @@ impl<'t> Reader<'t> {
             within: context.classes.clone(),
             created,
             binds: Vec::new(),
-            qualifier: if of { None } else { self.given_qualifier(call) },
+            qualifier,
             supertypes: false,
+            scope: context.within.clone(),
+            wired: self.wired(call, of),
+            more: false,
         };
         if of {
             let options = call.arguments.iter().map(|(_, n)| *n).find(|n| n.kind() == "lambda_literal");
@@ -763,8 +863,8 @@ impl<'t> Reader<'t> {
                 "infix_expression" => {
                     let [_, operator, value] = operands(parent)[..] else { break };
                     match self.of(operator) {
-                        "bind" => found.binds.extend(class_literal(value, self.text)),
-                        "binds" => found.binds.extend(self.classes(value)),
+                        "bind" => self.bound(value, &mut found),
+                        "binds" => self.all_bound(value, &mut found),
                         "withOptions" => self.options(Some(value), &mut found),
                         _ => {}
                     }
@@ -825,6 +925,9 @@ impl<'t> Reader<'t> {
             supertypes: supertypes && binds.is_none(),
             binds: binds.unwrap_or_default(),
             qualifier,
+            scope: KoinScope::Unknown,
+            wired: None,
+            more: false,
         });
     }
 
@@ -841,11 +944,14 @@ impl<'t> Reader<'t> {
         let list = child_of_kind(node, "primary_constructor").and_then(|n| child_of_kind(n, "class_parameters"));
         for parameter in list.map(operands).unwrap_or_default().into_iter().filter(|n| n.kind() == "class_parameter") {
             let ty = operands(parameter).into_iter().find(|n| n.kind().ends_with("_type"));
+            let last = operands(parameter).last().copied();
+            let given = last.is_some_and(|last| ty.is_some_and(|ty| ty.end_byte() <= last.start_byte()));
             parameters.push(KoinParameter {
                 name: child_of_kind(parameter, "identifier").map(|n| self.of(n).to_owned()).unwrap_or_default(),
                 ty: ty.and_then(|n| type_of(self.of(n))).unwrap_or_default(),
                 vararg: child_of_kind(parameter, "modifiers")
                     .is_some_and(|n| self.of(n).split_whitespace().any(|w| w == "vararg")),
+                optional: given || ty.is_some_and(|n| n.kind() == "nullable_type"),
             });
         }
         let supertypes = child_of_kind(node, "delegation_specifiers").map(operands).unwrap_or_default();
@@ -858,6 +964,7 @@ impl<'t> Reader<'t> {
         let body = child_of_kind(node, "class_body");
         KoinClass {
             name,
+            alias: node.kind() == "type_alias",
             interface: crate::syntax::rewrites::all_children(node).iter().any(|n| n.kind() == "interface"),
             is_abstract: words.split_whitespace().any(|w| w == "abstract"),
             type_parameters: self.type_parameters(node),
@@ -885,8 +992,15 @@ impl<'t> Reader<'t> {
                         name: child_of_kind(part, "identifier").map(|n| self.of(n).to_owned()).unwrap_or_default(),
                         ty: ty.and_then(|n| type_of(self.of(n))).unwrap_or_default(),
                         vararg,
+                        optional: ty.is_some_and(|n| n.kind() == "nullable_type"),
                     });
                     vararg = false;
+                }
+                // The value behind a parameter.
+                _ if part.is_named() => {
+                    if let Some(last) = parameters.last_mut() {
+                        last.optional = true;
+                    }
                 }
                 _ => {}
             }
