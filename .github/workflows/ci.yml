@@ -18,6 +18,10 @@ on:
         type: choice
         options: [auto, self-hosted, github]
         default: auto
+      save_caches:
+        description: "Save the caches, as a run on main does; only later runs of the same branch find them"
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -364,7 +368,7 @@ jobs:
           # Every Linux job of tests starts from this one: GitHub keeps 10 GB for the repository, and with a cache for
           # each job they pushed each other out. ide-gpui uses all other crates, so its dependencies are nearly all.
           cache-key: ci-linux
-          save-cache: ${{ github.ref == 'refs/heads/main' && matrix.shard == 'alone' }}
+          save-cache: ${{ (github.ref == 'refs/heads/main' || inputs.save_caches) && matrix.shard == 'alone' }}
           compiler-cache: "true"
           nextest: "true"
       - uses: ./.github/actions/maven-mirror
@@ -400,7 +404,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: ci-linux-app
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          save-cache: ${{ github.ref == 'refs/heads/main' || inputs.save_caches }}
           compiler-cache: "true"
       - name: Check
         run: cargo check --locked -p ide-gpui -p ide-host --bins
@@ -419,7 +423,7 @@ jobs:
       - uses: ./.github/actions/setup-rust
         with:
           cache-key: ci-macos
-          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          save-cache: ${{ github.ref == 'refs/heads/main' || inputs.save_caches }}
           nextest: "true"
           compiler-cache: "true"
       - name: Test cases excluded on Linux
