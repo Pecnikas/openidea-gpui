@@ -26,7 +26,7 @@ pub fn read(file: &Path) -> IdeResult<Option<Vec<u8>>> {
 }
 
 /// Call before `file` is replaced by a store that starts empty when it cannot load it: a file that is no `T` moves to
-/// a free name beside it, which is returned. One that cannot be read is an error, as nobody has seen what it holds.
+/// a free name beside it, which is returned. Of a link the target moves, so the next write goes there again. One that cannot be read is an error, as nobody has seen what it holds.
 pub fn keep_damaged<T: DeserializeOwned>(file: &Path) -> IdeResult<Option<PathBuf>> {
     keep_unless(file, |bytes| serde_json::from_slice::<T>(bytes).map(drop).map_err(|e| e.to_string()))
 }
@@ -34,6 +34,7 @@ pub fn keep_damaged<T: DeserializeOwned>(file: &Path) -> IdeResult<Option<PathBu
 /// [`keep_damaged`] for another format: `check` says what is wrong with the bytes.
 pub fn keep_unless(file: &Path, check: impl FnOnce(&[u8]) -> Result<(), String>) -> IdeResult<Option<PathBuf>> {
     let Some(Err(damage)) = read(file)?.map(|bytes| check(&bytes)) else { return Ok(None) };
+    let file = &if file.is_symlink() { dunce::canonicalize(file)? } else { file.to_owned() };
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let free =
         |n: u32| file.with_file_name(if n == 1 { format!("{name}.damaged") } else { format!("{name}.damaged-{n}") });
