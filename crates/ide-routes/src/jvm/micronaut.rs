@@ -2,7 +2,7 @@
 //! inherited from an interface or base class.
 
 use super::{Annotation, Jvm, Kind, Method, join_url};
-use crate::ops::routes::Endpoint;
+use crate::Endpoint;
 
 const PACKAGE: &str = "io.micronaut.http.annotation";
 const VERBS: &[&str] = &["Get", "Post", "Put", "Delete", "Patch", "Head", "Options", "Trace"];
@@ -227,7 +227,7 @@ impl Jvm<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ops::routes::RouteSource;
+    use crate::RouteSource;
     use std::path::PathBuf;
 
     const IMPORT: &str = "import io.micronaut.http.annotation.*;\n";

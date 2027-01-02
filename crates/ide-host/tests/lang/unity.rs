@@ -430,6 +430,9 @@ impl FakePipeline {
                     std::thread::sleep(Duration::from_millis(5));
                     continue;
                 };
+                // On macOS an accepted stream inherits the listener's mode, and a request still on its way would read
+                // as an error.
+                stream.set_nonblocking(false).unwrap();
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
                 let mut buffer = Vec::new();
                 let mut chunk = [0u8; 4096];
