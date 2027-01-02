@@ -660,8 +660,9 @@ mod java_marker_tests {
             std::fs::write(root.join(dir).join("pom.xml"), "<project/>").unwrap();
         }
         std::fs::write(root.join("sub/wt/.git"), "gitdir: ../../.git/worktrees/wt").unwrap();
+        let servers = crate::jdtls::with_analyzer(&config.language_servers);
         for name in ["java-analyzer", "jdtls"] {
-            let server = config.language_servers.iter().find(|s| s.name == name).unwrap();
+            let server = servers.iter().find(|s| s.name == name).unwrap();
             let route = |path: &str| manager.server_for(server, &language, &root.join(path)).root.clone();
             assert_eq!(route("sub/wt/app/A.java"), root);
             assert_eq!(route("scratch/app/A.java"), root);

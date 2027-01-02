@@ -100,6 +100,7 @@ This version has no plugins: installed ones are not loaded, and the Plugins page
 
 ### Changed
 
+- java-analyzer is no longer offered as a second Java server. Eclipse JDT LS serves Java, also where the settings had turned it off in favour of java-analyzer; a notification says so. Completion, hover and warnings for Spring Boot keys in `application*.yml` and `bootstrap*.yml` came from java-analyzer and are gone. Go to Definition and Find Usages on these keys stay.
 - These language servers are off by default, as the IDE does their work: vscode-json-language-server, yaml-language-server, taplo, lemminx, buf, dockerfile-language-server, graphql-lsp, marksman and markdown-oxide. Turn them back on in Settings › Languages & Frameworks › Language Servers. One that your settings already name stays on.
 - Validation against a whole XSD, buf's style rules and warnings about unknown YAML tags need those servers. GraphQL inside TypeScript and other languages needs graphql-lsp.
 - `application.conf`, `reference.conf`, nginx's files and systemd units are no longer INI. Other `.conf` files are told apart by their content; File Types in the settings wins.

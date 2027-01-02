@@ -39,7 +39,7 @@ pub(in crate::config::settings) fn unset(key: &str) -> serde_json::Value {
     SQL_UNSET.iter().find(|(name, _)| *name == field).map_or(serde_json::Value::Null, |(_, v)| (*v).into())
 }
 
-const JAVA_WRAP: &str = "Where Reformat Code wraps Java, and the editor's right margin. 0 uses the General value, which java-analyzer ignores; a width in .editorconfig comes first there.";
+const JAVA_WRAP: &str = "Where Reformat Code wraps Java, and the editor's right margin. 0 uses the General value.";
 
 /// The sections Code Style › SQL has besides Tabs and Indents.
 fn sql(page: PageSpec) -> PageSpec {

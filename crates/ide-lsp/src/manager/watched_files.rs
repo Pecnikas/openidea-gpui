@@ -327,7 +327,8 @@ mod external_go_routing_tests {
         let manager = manager(root);
         let language = LanguageId::new("java");
         let config = manager.languages.get(&language).unwrap();
-        for server in config.language_servers.iter().filter(|s| matches!(s.name.as_str(), "java-analyzer" | "jdtls")) {
+        let servers = crate::jdtls::with_analyzer(&config.language_servers);
+        for server in servers.iter().filter(|s| matches!(s.name.as_str(), "java-analyzer" | "jdtls")) {
             let route = |path: &str| manager.server_for(server, &language, &root.join(path)).root.clone();
             assert_eq!(route("sub/wt/app/A.java"), root);
             assert_eq!(route("app/A.java"), root.join("app"));
