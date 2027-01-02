@@ -110,7 +110,7 @@ impl NewPythonProjectDialog {
         let shown = location.display().to_string();
         let task = backend.call(cx, move |host, w| async move {
             let offer = crate::lang::py::packages::venv::offer(&host, &w).await?;
-            let free = ops::scaffold::scaffold_free_name(location, "untitled".into()).await?;
+            let free = ops::scaffold::scaffold_free_name(&host, location, "untitled".into()).await?;
             Ok((offer, free))
         });
         let loading = cx.spawn_in(window, async move |this, cx| {

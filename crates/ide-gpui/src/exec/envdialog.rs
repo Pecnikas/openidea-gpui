@@ -202,7 +202,7 @@ impl EnvEditor {
         for (k, v) in env {
             this.add(k, v, window, cx);
         }
-        let task = backend.call(cx, |_, _| async { Ok(ops::run::run_system_env()) });
+        let task = backend.call(cx, |host, _| async move { ops::run::run_system_env(&host).await });
         cx.spawn(async move |this, cx| {
             let vars = task.await.unwrap_or_default();
             this.update(cx, |this, cx| {

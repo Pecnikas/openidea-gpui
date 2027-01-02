@@ -251,8 +251,8 @@ pub async fn run_import_configs(
 
 /// The environment runs inherit when "Include system environment variables" is on.
 #[command(trust = always)]
-pub fn run_system_env() -> std::collections::BTreeMap<String, String> {
-    ide_run::system_env()
+pub async fn run_system_env(host: &Host) -> IdeResult<std::collections::BTreeMap<String, String>> {
+    host.blocking(|| Ok(ide_run::system_env())).await
 }
 
 /// Variables of the environment files (`.env`, `.yaml`, `.json`) a debug launch names, for the
