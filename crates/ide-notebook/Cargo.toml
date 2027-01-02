@@ -10,8 +10,6 @@ ide-core.workspace = true
 ide-vfs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-specta.workspace = true
-specta-typescript.workspace = true
 uuid.workspace = true
 tokio.workspace = true
 parking_lot.workspace = true
@@ -23,6 +21,10 @@ ide-http.workspace = true
 reqwest.workspace = true
 tokio-tungstenite.workspace = true
 futures.workspace = true
+
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
 
 [dev-dependencies]
 ide-core = { workspace = true, features = ["testing"] }

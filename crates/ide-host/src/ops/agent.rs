@@ -633,6 +633,19 @@ pub async fn agent_import_session(
     blocking(move || agents.import_session(&provider, &session_id)).await
 }
 
+/// [`agent_import_session`] that answers once the recording was replayed: one that fails leaves no task behind.
+#[command(trust = trusted)]
+pub async fn agent_import_replayed(
+    host: &Host,
+    window: &str,
+    provider: String,
+    session_id: String,
+) -> IdeResult<AgentTask> {
+    host.require_trust(window)?;
+    let agents = host.project(window)?.agents.clone();
+    agents.import_local_session(provider, session_id).await
+}
+
 /// Re-read the agent's recording of an imported task.
 #[command(trust = trusted)]
 pub async fn agent_refresh_session(host: &Host, window: &str, task: String) -> IdeResult<()> {
@@ -970,7 +983,7 @@ pub async fn agent_context_usage(host: &Host, window: &str, task: String) -> Ide
     host.project(window)?.agents.context_usage(&task).await
 }
 
-#[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentStatusline {
     pub text: Option<String>,
@@ -3443,6 +3456,7 @@ ide_command::domain!(
     agent_handoff,
     agent_hermes_profiles,
     agent_import_listed_session,
+    agent_import_replayed,
     agent_import_session,
     agent_refresh_session,
     agent_listed_sessions,

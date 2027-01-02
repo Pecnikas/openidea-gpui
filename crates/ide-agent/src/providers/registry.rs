@@ -17,7 +17,6 @@ use ide_tools::archive::{self, ArchiveKind};
 use ide_tools::platform::{Arch, Os, Platform};
 use ide_tools::{Emit, Http, InstallEvent};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -56,7 +55,7 @@ impl RegistryPaths {
 }
 
 /// A registry agent this machine can run (or has installed).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RegistryAgent {
     pub id: String,
@@ -82,7 +81,7 @@ pub struct RegistryAgent {
     pub installing: bool,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RegistryDistribution {
     /// A release archive for this OS and architecture.
@@ -93,15 +92,13 @@ pub enum RegistryDistribution {
     Uvx,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentRegistry {
     pub agents: Vec<RegistryAgent>,
     /// Set when the registry could not be reached and the copy saved earlier is shown.
     pub warning: Option<String>,
 }
-
-// ---- the index (https://github.com/agentclientprotocol/registry) ----
 
 #[derive(Clone, Debug, Deserialize)]
 struct Entry {
@@ -327,8 +324,6 @@ fn on_path(command: &str) -> bool {
     ide_core::process::find_executable(command, &ide_core::tool_path::search_path()).is_some()
 }
 
-// ---- listing ----
-
 /// Registry agents this machine can run, except built-in ones and ids the user's own
 /// agent files take. Falls back to the saved index when the registry is unreachable.
 pub fn list(paths: &RegistryPaths, cancel: &CancellationToken) -> IdeResult<AgentRegistry> {
@@ -458,8 +453,6 @@ fn write_atomic(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     fs::write(&tmp, bytes)?;
     fs::rename(&tmp, path)
 }
-
-// ---- install / remove ----
 
 /// Installs (or updates to) the registry's current version of `id`, streaming progress
 /// through `emit`, and points the agent file at it.

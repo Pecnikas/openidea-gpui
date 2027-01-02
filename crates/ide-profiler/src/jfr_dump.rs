@@ -2,7 +2,7 @@
 //! once, so the JVM never writes the recording it would write on exit; `jcmd <pid> JFR.dump`
 //! from the JDK that runs the program writes it first.
 
-use std::io::Read;
+use ide_core::cli_process::PipeReader;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
@@ -54,7 +54,7 @@ fn recording_file(command_line: &str) -> Option<PathBuf> {
     Some(PathBuf::from(&options[at..end]))
 }
 
-/// The spec's path comes back from the frontend as `C:/a/b`; the command line has `C:\a\b`,
+/// The spec's path comes back from the window as `C:/a/b`; the command line has `C:\a\b`,
 /// and Windows paths ignore case.
 fn comparable(text: &str) -> String {
     text.trim_start_matches(r"\\?\").replace('\\', "/").to_lowercase()
@@ -91,6 +91,9 @@ fn run_jcmd(jcmd: &Path, args: &[String], timeout: Duration) -> Result<String, S
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|e| format!("cannot run {}: {e}", jcmd.display()))?;
+    // Read while it runs: a full pipe would stop jcmd.
+    let stdout = child.stdout.take().map(PipeReader::start);
+    let stderr = child.stderr.take().map(PipeReader::start);
     let deadline = Instant::now() + timeout;
     let status = loop {
         match child.try_wait() {
@@ -105,11 +108,8 @@ fn run_jcmd(jcmd: &Path, args: &[String], timeout: Duration) -> Result<String, S
         }
     };
     let mut out = String::new();
-    if let Some(mut stdout) = child.stdout.take() {
-        let _ = stdout.read_to_string(&mut out);
-    }
-    if let Some(mut stderr) = child.stderr.take() {
-        let _ = stderr.read_to_string(&mut out);
+    for pipe in [stdout, stderr].into_iter().flatten() {
+        out.push_str(&String::from_utf8_lossy(&pipe.finish()));
     }
     // jcmd reports a failed command in its output and still exits with 0.
     if status.success() && !out.contains("Exception") && !out.contains("Could not") {
@@ -177,6 +177,22 @@ mod tests {
         format!("-XX:StartFlightRecording=name=openidea,settings=profile,dumponexit=true,filename={}", file.display())
     }
 
+    /// More than a pipe holds, and a program left running that inherits both.
+    #[cfg(unix)]
+    #[test]
+    fn a_long_answer_of_jcmd_is_read_and_nothing_else_waited_for() {
+        let dir = tempfile::tempdir().unwrap();
+        let jcmd = dir.path().join("jcmd");
+        ide_core::script::write_executable_script(
+            &jcmd,
+            "#!/bin/sh\nsleep 15 &\nhead -c 300000 /dev/zero | tr '\\0' x\necho done >&2\n",
+        );
+        let start = Instant::now();
+        let out = run_jcmd(&jcmd, &[], Duration::from_secs(8)).unwrap();
+        assert!(start.elapsed() < Duration::from_secs(10), "waited {:?}", start.elapsed());
+        assert!(out.len() > 300_000 && out.ends_with("done\n"), "{} bytes", out.len());
+    }
+
     #[test]
     fn finds_the_jvms_that_record_into_the_profile() {
         let dir = tempfile::tempdir().unwrap();
@@ -200,7 +216,7 @@ mod tests {
         let found =
             |dir: &Path| recording_jvms(&processes, dir).into_iter().map(|(p, f)| (p.pid, f)).collect::<Vec<_>>();
         assert_eq!(found(&out), [(12, app.clone()), (13, client.clone())]);
-        // The path the frontend sends back has forward slashes.
+        // The path the window sends back has forward slashes.
         assert_eq!(found(&PathBuf::from(out.to_string_lossy().replace('\\', "/"))).len(), 2);
         assert!(found(&dir.path().join("profiles")).is_empty());
     }

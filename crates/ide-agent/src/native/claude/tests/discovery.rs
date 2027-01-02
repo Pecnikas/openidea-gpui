@@ -17,11 +17,11 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-// ---------- version probe ----------
-
 /// A shim connection used only for `initialize` (no session processes).
+#[cfg(unix)]
 struct VersionOnlyCli;
 
+#[cfg(unix)]
 impl Cli for VersionOnlyCli {
     fn launch(&self, _: &Launch, _: OnStderr) -> std::io::Result<cli::CliIo> {
         panic!("version probe tests must not launch a session")

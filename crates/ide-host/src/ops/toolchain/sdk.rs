@@ -18,7 +18,7 @@ pub use container_php::{ContainerPhp, sdk_container_php};
 pub use container_python::{ContainerPython, sdk_container_python, sdk_container_python_refresh, sdk_wsl_pythons};
 
 /// Executables found for "run this file", and where single files are compiled to.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LocatedTools {
     pub tools: Vec<ide_sdk::locate::LocatedTool>,
@@ -28,7 +28,7 @@ pub struct LocatedTools {
 }
 
 /// An interpreter another project uses: the project root and the SDK itself.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProjectInterpreter {
     pub project: ide_core::IpcPath,
@@ -296,7 +296,7 @@ pub async fn sdk_php_xdebug(
 
 /// The PHP language level of the project `path` belongs to (a workspace member, by path, as
 /// the language server configuration picks it).
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PhpLanguageLevels {
     /// The one Intelephense checks against; `None`: its default.
@@ -332,7 +332,7 @@ pub async fn sdk_php_language_level(host: &Host, window: &str, path: PathBuf) ->
 }
 
 /// The Composer project `path` belongs to, when its dependencies need `composer install`.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposerInstallState {
     pub root: ide_core::IpcPath,
@@ -691,6 +691,13 @@ pub async fn python_packages_changed(project: &crate::Project) {
     }
 }
 
+/// [`python_packages_changed`] after the window installed packages with a command of its own.
+#[command(trust = trusted)]
+pub async fn sdk_python_packages_changed(host: &Host, window: &str) -> IdeResult<()> {
+    python_packages_changed(&*host.project(window)?).await;
+    Ok(())
+}
+
 /// Installs (`uninstall = false`, in editable mode with `editable`) or removes a package; output
 /// streams through `on_output`.
 #[allow(clippy::too_many_arguments)]
@@ -798,10 +805,12 @@ pub async fn sdk_python_add_package(
 /// The JDK whose home is `path`, as the SDK list shows it; `None` when it is no JDK home. SDKs
 /// are IDE-wide, so Add JDK from Disk works from the Welcome screen as well (#7361).
 #[command(trust = outside_restricted)]
-pub async fn sdk_jdk_at(path: String) -> IdeResult<Option<Sdk>> {
+pub async fn sdk_jdk_at(host: &Host, path: String) -> IdeResult<Option<Sdk>> {
     // A macOS bundle too, or the folder just above the home (Add JDK from Disk…).
-    blocking_value(move || ide_sdk::java::jdk_at_or_inside(std::path::Path::new(&path)).map(|j| ide_sdk::jdk_sdk(&j)))
-        .await
+    host.blocking(
+        move || Ok(ide_sdk::java::jdk_at_or_inside(std::path::Path::new(&path)).map(|j| ide_sdk::jdk_sdk(&j))),
+    )
+    .await
 }
 
 /// `flutter --version --machine` of the Flutter SDK at `path`, or of the `flutter` on the
@@ -1413,6 +1422,7 @@ ide_command::domain!(
     sdk_python_interpreter,
     sdk_python_packages,
     sdk_python_package_index,
+    sdk_python_packages_changed,
     sdk_python_pip,
     sdk_python_add_package,
     sdk_python_project_interpreters,

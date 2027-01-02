@@ -11,12 +11,11 @@ use ide_language::CsharpType;
 use ide_search::{SearchContext, SearchQuery, SearchScope};
 use regex_lite::Regex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex};
 
 /// A type of the document and what is known about it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CsharpTypeUse {
     /// Kind, name and place among the same-named types of the file: the type after an edit has the same.
@@ -27,7 +26,7 @@ pub struct CsharpTypeUse {
     pub usage: CsharpUsage,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum CsharpUsage {
     /// `by` uses it; `None` for a class of a library, which other code may use.

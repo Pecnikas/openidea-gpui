@@ -284,6 +284,41 @@ fn undo_id(events: &Mutex<Vec<IdeEvent>>) -> u32 {
         .expect("successful transaction has one undo record")
 }
 
+/// The refactoring each change of an open document belongs to, in the order the editors hear of them.
+fn patches(events: &Mutex<Vec<IdeEvent>>) -> Vec<Option<u32>> {
+    let named = |event: &IdeEvent| match event {
+        IdeEvent::DocPatched { refactoring, .. } => Some(*refactoring),
+        _ => None,
+    };
+    events.lock().iter().filter_map(named).collect()
+}
+
+#[test]
+fn a_change_names_its_refactoring_before_that_is_reported() {
+    let tmp = tempfile::tempdir().unwrap();
+    let [a, b] = ["a.txt", "b.txt"].map(|name| tmp.path().join(name));
+    std::fs::write(&a, "old\n").unwrap();
+    std::fs::write(&b, "old\n").unwrap();
+    let (docs, events) = recorded_documents();
+    docs.open(&a).unwrap();
+    docs.open(&b).unwrap();
+    for by_agent in [false, true] {
+        events.lock().clear();
+        let edit = WorkspaceEdit { files: vec![edit(&a, "new"), edit(&b, "new")], ..Default::default() };
+        if by_agent { docs.apply_agent_workspace_edit(&edit) } else { docs.apply_workspace_edit(&edit) }.unwrap();
+        let id = undo_id(&events);
+        assert_eq!(patches(&events), [Some(id), Some(id)], "by_agent: {by_agent}");
+        let reported = |e: &IdeEvent| matches!(e, IdeEvent::WorkspaceEditApplied { .. });
+        let changed = |e: &IdeEvent| matches!(e, IdeEvent::DocPatched { .. });
+        let seen = events.lock().clone();
+        assert!(seen.iter().rposition(changed) < seen.iter().position(reported));
+
+        events.lock().clear();
+        docs.undo_workspace_edit(id).unwrap();
+        assert_eq!(patches(&events), [None, None], "an undo is no refactoring");
+    }
+}
+
 #[test]
 fn applied_event_lists_the_files_the_edit_renamed() {
     for by_agent in [false, true] {
@@ -836,6 +871,50 @@ fn preflight_never_writes_through_copied_or_moved_symlinks() {
         assert!(std::fs::symlink_metadata(&link).unwrap().file_type().is_symlink());
         assert!(!moved.exists());
     }
+}
+
+#[test]
+fn an_edit_that_moves_a_folder_into_itself_or_overwrites_one_changes_nothing() {
+    let tmp = tempfile::tempdir().unwrap();
+    let dir = tmp.path().join("tree");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("kept.txt"), "kept").unwrap();
+    let first = tmp.path().join("first.txt");
+    std::fs::write(&first, "old").unwrap();
+    let docs = documents();
+    for (last, reason) in [
+        (
+            FileEdit::Rename { from: dir.clone().into(), to: dir.join("inner/tree").into() },
+            "cannot move a directory into itself",
+        ),
+        (FileEdit::Create { path: dir.clone().into(), overwrite: true }, "cannot overwrite a directory"),
+    ] {
+        // The edit before it is taken back.
+        let files = vec![edit(&first, "new"), last];
+        let error = docs.apply_workspace_edit(&WorkspaceEdit { files, ..Default::default() }).unwrap_err();
+        assert!(error.message.contains(reason), "{error}");
+        assert_eq!(std::fs::read_to_string(&first).unwrap(), "old");
+        assert_eq!(std::fs::read_to_string(dir.join("kept.txt")).unwrap(), "kept");
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn an_edit_below_links_that_lead_to_each_other_is_refused() {
+    use std::os::unix::fs::symlink;
+    let tmp = tempfile::tempdir().unwrap();
+    let (first, second) = (tmp.path().join("first"), tmp.path().join("second"));
+    symlink(&second, &first).unwrap();
+    symlink(&first, &second).unwrap();
+    let created = tmp.path().join("created.txt");
+    let files = vec![
+        FileEdit::Create { path: created.clone().into(), overwrite: false },
+        FileEdit::Create { path: first.join("below.txt").into(), overwrite: false },
+    ];
+    let error = documents().apply_workspace_edit(&WorkspaceEdit { files, ..Default::default() }).unwrap_err();
+    assert!(error.message.contains("too many symbolic links"), "{error}");
+    assert!(!created.exists());
 }
 
 #[test]

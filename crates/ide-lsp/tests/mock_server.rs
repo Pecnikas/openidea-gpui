@@ -6373,6 +6373,48 @@ async fn rename_merges_the_servers_that_can_rename_there() {
 }
 
 #[tokio::test(flavor = "multi_thread")]
+async fn a_java_rename_reaches_kotlin_callers_in_packages_named_like_output_folders() {
+    const CALLER: &str = "package com.acme.build\n\nval tax = com.acme.Tax.taxFor(1)\n";
+    let (jdtls, kotlin) = ([("jdtls", incremental_caps())], [("kotlin-lsp", incremental_caps())]);
+    let h = harness_languages(&[("java", "java", &jdtls), ("kotlin", "kt", &kotlin)], |_| {});
+    let write = |path: &str, text: &str| {
+        let path = h.root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, text).unwrap();
+        path
+    };
+    write("build.gradle.kts", "");
+    let callers = ["build", "out", "target", "dist", "bin"]
+        .map(|name| write(&format!("src/main/kotlin/com/acme/{name}/Caller.kt"), &CALLER.replace("build", name)));
+    let generated = write("build/generated/ksp/com/acme/Gen.kt", "package com.acme\n\nval gen = Tax.taxFor(1)\n");
+    let source = "package com.acme;\nclass Tax {\n    static int taxFor(int x) { return x; }\n}\n";
+    write("src/main/java/com/acme/Tax.java", source);
+    h.mgr.did_open(DocId::next(), &callers[0], &LanguageId::new("kotlin"), 1, CALLER);
+    let (doc, java) = h.open("src/main/java/com/acme/Tax.java", source);
+    h.wait_status("jdtls", ServerStatus::Ready).await;
+    h.wait_status("kotlin-lsp", ServerStatus::Ready).await;
+    let range = json!({"start":{"line":2,"character":15},"end":{"line":2,"character":21}});
+    let declaration = json!({ "uri": uri_of(&java), "range": range });
+    let jdtls = h.launcher.state("jdtls");
+    jdtls.respond("textDocument/definition", declaration.clone());
+    jdtls.respond(
+        "textDocument/rename",
+        json!({ "changes": { uri_of(&java): [{ "range": range, "newText": "rateFor" }] } }),
+    );
+    h.launcher.state("kotlin-lsp").respond("textDocument/definition", declaration);
+
+    let renamed = h.mgr.rename(doc, Pos::new(2, 17), "rateFor".into(), Default::default()).await.unwrap();
+
+    assert_eq!(renamed.incomplete, None);
+    assert_eq!(edits_in(&renamed.edit, &java), [(rng(2, 15, 2, 21), "rateFor".into())]);
+    for caller in &callers {
+        let edits = edits_in(&renamed.edit, caller);
+        assert_eq!(edits, [(rng(2, 23, 2, 29), "rateFor".into())], "{}", caller.display());
+    }
+    assert!(edits_in(&renamed.edit, &generated).is_empty(), "build output is written again");
+}
+
+#[tokio::test(flavor = "multi_thread")]
 async fn a_rename_the_server_withdraws_while_analysing_is_asked_again_then_explained() {
     let h = harness(&[("dart", incremental_caps())]);
     let (doc, path) = h.open("a.mk", "count = 1\n");
@@ -8070,6 +8112,36 @@ async fn inspect(h: &Harness, lang: &str, files: Vec<PathBuf>) -> Vec<(PathBuf, 
     let mut out = out.into_inner();
     out.sort_by(|a, b| a.0.cmp(&b.0));
     out
+}
+
+/// A server clears the diagnostics of a file that closes: opened again, the file is not free of problems
+/// until the server has answered for it.
+#[tokio::test(flavor = "multi_thread")]
+async fn diagnostics_of_a_file_opened_again_wait_for_a_new_answer() {
+    let h = harness(&[("mock", incremental_caps())]);
+    let (first, path) = h.open("a.mk", "let unused = 1;\n");
+    h.wait_status("mock", ServerStatus::Ready).await;
+    let peer = h.launcher.state("mock").peer();
+    let publish = move |diagnostics: Value| {
+        let params = json!({ "uri": uri_of(&path), "diagnostics": diagnostics });
+        peer.notify("textDocument/publishDiagnostics", params).unwrap();
+    };
+    publish(json!([]));
+    eventually(|| h.events.lock().iter().any(|e| matches!(e, IdeEvent::Diagnostics { .. }))).await;
+    h.mgr.did_close(first);
+    // Longer than the quiet period of the answer before.
+    tokio::time::sleep(inspect_opts().settle * 2).await;
+
+    let (again, _) = h.open("a.mk", "let unused = 1;\n");
+    let cancel = CancellationToken::new();
+    let asked = h.mgr.document_diagnostics(again, None, inspect_opts(), &cancel);
+    let answered = async {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        let range = json!({ "start": { "line": 0, "character": 4 }, "end": { "line": 0, "character": 10 } });
+        publish(json!([{ "range": range, "severity": 2, "message": "unused" }]));
+    };
+    let (found, ()) = tokio::join!(asked, answered);
+    assert_eq!(found.unwrap().expect("a server").len(), 1);
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -13103,7 +13175,11 @@ async fn a_server_is_sent_the_documents_it_registers_a_selector_for() {
     let (_, after) = open_data("after.dt");
     eventually(|| fw.docs.lock().contains_key(&uri_of(&after))).await;
     // Its own server keeps the documents, and one the selector doesn't name stays with it alone.
-    assert!(own.docs.lock().contains_key(&uri_of(&after)) && own.docs.lock().contains_key(&uri_of(&unrelated)));
+    eventually(|| {
+        let docs = own.docs.lock();
+        docs.contains_key(&uri_of(&after)) && docs.contains_key(&uri_of(&unrelated))
+    })
+    .await;
     assert!(!fw.docs.lock().contains_key(&uri_of(&unrelated)));
     // The server list names the language among the ones it serves.
     let served = h.mgr.servers().into_iter().find(|s| s.name == "fw").unwrap().languages;

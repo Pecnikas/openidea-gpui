@@ -1,9 +1,8 @@
 //! Binary arguments of IPC commands travel as base64 text: [`IpcBytes`] is a `Vec<u8>` that
-//! serializes as a standard padded base64 string and is a plain `string` in the generated
-//! bindings.
+//! serializes as a standard padded base64 string.
 //!
 //! A plain `Vec<u8>` is a JSON array of numbers, 3.6 times the size of the bytes, and parsing it
-//! into a `serde_json::Value` (the remote protocol and Tauri both do) takes about 50 times the
+//! into a `serde_json::Value` (the remote protocol does) takes about 50 times the
 //! bytes in memory: 20 MB become about 1 GB. Base64 is 1.33 times the size and one string.
 
 use base64::Engine;
@@ -14,9 +13,8 @@ use std::fmt;
 use std::ops::Deref;
 
 /// A binary argument or result of an IPC command.
-#[derive(Clone, Default, PartialEq, Eq, specta::Type)]
-#[specta(transparent)]
-pub struct IpcBytes(#[specta(type = String)] pub Vec<u8>);
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct IpcBytes(pub Vec<u8>);
 
 impl IpcBytes {
     pub fn into_vec(self) -> Vec<u8> {

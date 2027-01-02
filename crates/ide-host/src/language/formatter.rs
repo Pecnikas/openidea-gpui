@@ -1423,7 +1423,7 @@ async fn provider_edits(
             Ok(false) => {}
             Err(e) if forced_dprint => return Err(e.with_tool("dprint")),
             // Not installed, no configuration, plugins not downloadable: the usual formatter.
-            Err(e) => tracing::warn!("dprint editor-info failed, using the usual formatter: {}", e.message),
+            Err(e) => ide_core::warn_with_output!(e.message, "dprint editor-info failed, using the usual formatter"),
         }
     }
     if selected.is_none() {

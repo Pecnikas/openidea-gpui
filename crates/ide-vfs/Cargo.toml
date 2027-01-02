@@ -10,7 +10,6 @@ dunce.workspace = true
 gix = { workspace = true, features = ["sha1", "sha256"] }
 ide-core.workspace = true
 serde.workspace = true
-specta.workspace = true
 ignore.workspace = true
 globset.workspace = true
 notify.workspace = true
@@ -23,6 +22,10 @@ zip.workspace = true
 flate2.workspace = true
 tar.workspace = true
 rayon.workspace = true
+
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
 
 [dev-dependencies]
 ide-core = { workspace = true, features = ["testing"] }

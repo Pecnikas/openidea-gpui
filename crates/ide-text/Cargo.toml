@@ -13,7 +13,10 @@ ide-core.workspace = true
 ropey = { version = "1.6", default-features = false, features = ["simd"] }
 serde.workspace = true
 similar = { version = "2.7", default-features = false }
-specta.workspace = true
+
+[features]
+# The entry points of the fuzz targets in `fuzz/`.
+fuzzing = []
 
 [dev-dependencies]
 proptest.workspace = true

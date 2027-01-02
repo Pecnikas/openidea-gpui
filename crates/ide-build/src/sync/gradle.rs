@@ -178,7 +178,7 @@ pub fn apply_gradle_cache(root: &Path, cache_dir: &Path, model: &mut GradleModel
             || !cache.kotlin
             || !cache.test_tasks
             || (!cache.included_tasks && cache.projects.iter().any(has_included_tasks))
-            || (!cache.android && crate::android::build_names_android_plugin(&root.join(&model.dir)))
+            || (!cache.android && gradle::android_plugin::build_names_android_plugin(&root.join(&model.dir)))
             || cache.projects.iter().any(no_unit_test_tasks));
     model.synced_at = Some(cache.at_ms);
     model.sync_error = cache.error;
@@ -209,7 +209,7 @@ pub fn sync_gradle_model(
     if cancel.is_cancelled() {
         return Err(IdeError::cancelled());
     }
-    crate::compile::with_build_slot(
+    crate::build_turn::with_build_slot(
         root,
         cancel,
         || progress(SyncProgress::step("Waiting for the running build of this project", None)),
@@ -286,7 +286,7 @@ fn sync_gradle_model_locked(
     }
     let mut isolated_failed = false;
     // No report with Isolated Projects kept (a Gradle too old for the script, a build that disables
-    // `tasks`, a violation of its own, a broken build): read it with Isolated Projects off, as before.
+    // `tasks`, a violation of its own, a broken build): read it with Isolated Projects off.
     // Remembered until the build files change, so a failing build pays for the second run once.
     if isolated && !known_failing && (!out.success || parse_reported_projects(&out.text).is_empty()) {
         isolated_failed = !unavailable.get();

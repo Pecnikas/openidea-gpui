@@ -592,3 +592,45 @@ fn mode_changes_and_copies_do_not_fail_the_patch() {
     }
     assert_eq!(ops[1].path(), "c.txt");
 }
+
+#[test]
+fn lines_added_at_the_end_keep_their_missing_newline() {
+    let patch = "--- a/x\n+++ b/x\n@@ -1,0 +2 @@\n+b\n\\ No newline at end of file\n";
+    assert_eq!(apply_patch("a\n", patch).unwrap(), "a\nb");
+}
+
+#[test]
+fn removed_dashes_before_added_pluses_are_no_file_header() {
+    let hunk = "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n--- old comment\n+++ counter\n end\n";
+    assert_eq!(apply_patch("-- old comment\nend\n", hunk).unwrap(), "++ counter\nend\n");
+    let last = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- one\n+++ two\n@@ -3 +3 @@\n-c\n+d\n";
+    assert_eq!(apply_patch("-- one\nb\nc\n", last).unwrap(), "++ two\nb\nd\n");
+}
+
+#[test]
+fn counts_that_are_too_high_do_not_reach_into_the_next_file() {
+    let change = "@@ -1 +1 @@\n-e\n+f\n";
+    for (old, new, hunk) in [
+        ("a/y", "b/y", change),
+        ("y", "y", change),
+        ("a/y.orig", "b/y", change),
+        ("/dev/null", "b/y", "@@ -0,0 +1 @@\n+f\n"),
+        ("a/y", "/dev/null", "@@ -1 +0,0 @@\n-e\n"),
+    ] {
+        for (removed, added) in [(3, 3), (4, 4), (4, 3), (3, 4), (5, 5), (10, 10)] {
+            let first = format!("--- a/x\n+++ b/x\n@@ -1,{removed} +1,{added} @@\n a\n-b\n+c\n d\n");
+            let patch = format!("{first}--- {old}\n+++ {new}\n{hunk}");
+            let ops = parse(&patch).unwrap_or_else(|e| panic!("{e}\n{patch}"));
+            assert_eq!(ops.len(), 2, "{patch}");
+            assert_eq!(apply("a\nb\nd\n", update(&ops)).unwrap().text, "a\nc\nd\n", "{patch}");
+        }
+    }
+}
+
+#[test]
+fn a_line_number_past_the_end_of_numbers_is_only_a_hint() {
+    for start in [isize::MAX as usize, usize::MAX] {
+        let patch = format!("--- a/x\n+++ b/x\n@@ -{start},0 +1 @@\n+b\n");
+        assert_eq!(apply_patch("a\n", &patch).unwrap(), "a\nb\n");
+    }
+}

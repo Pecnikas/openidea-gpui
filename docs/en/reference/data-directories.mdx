@@ -61,12 +61,21 @@ Set these in the environment OpenIDEA starts from:
 
 ## Logs
 
-OpenIDEA writes its log to standard output, not to a file. To see it, start the app [from a terminal](/en/reference/cli). Only errors are written unless you ask for more with `RUST_LOG`:
+OpenIDEA writes its log to `logs/openidea.log` in the data folder. **Help › Show Log in Finder** on macOS, or **Show Log in Explorer** (Windows) and **Show Log in Files** (Linux) in Find Action (`Ctrl+Shift+A`), selects the file.
+
+- At 5 MB the file becomes `openidea.log.old`, which replaces the one before.
+- All running OpenIDEA processes write to the same file. The number in brackets after the time is the process.
+- If OpenIDEA crashed on an internal error, the file has a line with `ERROR panic` and the backtrace below it.
+- The logs of language servers are files in `logs/lsp/`.
+
+The file holds what OpenIDEA did, with warnings and errors. When another program fails, it says what was run for which folder or container, not what the program printed. Passwords in URLs, access tokens, the output of other programs and their arguments are left out, but names of files and projects are not, and an error can quote more. Read the lines before you post them in public.
+
+For more detail, start the app [from a terminal](/en/reference/cli) with `RUST_LOG`:
 
 ```sh
-RUST_LOG=info openidea-gpui > openidea.log
+RUST_LOG=debug openidea-gpui
 ```
 
-`RUST_LOG=debug` writes the most useful detail. The logs of language servers are files in `logs/lsp/` of the data folder.
+The variable then decides what the file holds, so it can also hold messages of language servers and agents, command lines and other private text. The log goes to standard output as well, where only errors are written without `RUST_LOG`.
 
 Attach the log when you [report a problem](/en/reference/troubleshooting#report-a-problem).

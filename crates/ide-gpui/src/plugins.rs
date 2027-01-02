@@ -1,34 +1,24 @@
-//! Plugins (`features/plugins`): the plugin host every window shares, the Plugins page (installed plugins and the
-//! marketplace, Install from Disk, Import IntelliJ Theme), plugin commands in Find Action, and plugin themes.
+//! Plugins: the plugin host every window shares, the Plugins page (installed plugins and the marketplace, Install from
+//! Disk, Import IntelliJ Theme), plugin commands in Find Action, and plugin themes.
 
-pub mod buildtools;
-pub mod change_review;
+#![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
+
 pub mod commit;
-pub mod console;
-pub mod content;
-pub mod decorations;
-mod downloads;
+pub mod editor;
 pub mod events;
 pub mod links;
-pub mod markers;
 pub mod merge;
 pub mod navigation;
-pub mod programs;
-pub mod prompts;
-pub mod report;
+pub mod page;
 pub mod requests;
-pub mod screenshots;
-pub mod settings;
-pub mod status;
-pub mod tabtitles;
 pub mod ui;
-pub mod updates;
 pub mod view;
-pub mod when;
 mod window;
 
 use crate::backend::{Backend, BackendEvent, EVERY_WINDOW, Tagged};
-use crate::theme::{self, metrics};
+use crate::shell::workspace::Workspace;
+use crate::ui::theme::{self, metrics};
+use editor::decorations;
 use futures::channel::mpsc::UnboundedSender;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::menu::{DropdownMenu as _, PopupMenu, PopupMenuItem};
@@ -44,11 +34,13 @@ use ide_host::plugins::{
     PluginSource, PluginStatus, PluginsSnapshot, ThemeDef, ThemeKind,
 };
 use ide_plugin::{Appearance, Limits};
+use page::{downloads, report, screenshots, settings};
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Weak};
 use std::time::{Duration, Instant};
+use ui::console;
 
 actions!(plugins, [ShowPlugins, RunPluginCommand, InstallPluginFromDisk, ImportIntellijTheme]);
 
@@ -193,7 +185,7 @@ pub fn refresh(backend: &Backend, plugins: &PluginHost, cx: &mut App) {
     decorations::refresh(plugins, cx);
     apply_theme(snapshot.active_theme.as_ref(), cx);
     theme::set_plugin_schemes(themes_of(&snapshot), cx);
-    crate::settings::keymap::sync(cx);
+    crate::config::settings::keymap::sync(cx);
 }
 
 /// The themes `snapshot`'s live plugins contribute, in plugin order.
@@ -254,7 +246,7 @@ pub fn apply_theme(active: Option<&ActiveTheme>, cx: &mut App) {
 /// Tells the plugins the language and the light or dark appearance the windows have.
 pub fn report_ui(backend: &Backend, cx: &App) {
     let Some(plugins) = backend.plugins() else { return };
-    plugins.set_ui_locale(crate::locale::tag());
+    plugins.set_ui_locale(crate::app::locale::tag());
     plugins.set_ui_appearance(if theme::is_dark(cx) { Appearance::Dark } else { Appearance::Light });
 }
 
@@ -298,8 +290,8 @@ pub fn consent_to_run(plugin: &PluginInfo) -> Consent {
 pub fn capability_text(c: &ide_extension::CapabilityInfo) -> String {
     let Some(api) = &c.api else { return c.description.clone() };
     let what = "Call an API of the {plugin} plugin, which answers with its own permissions";
-    let what = crate::locale::message(what, "plugin", &api.plugin);
-    let words = crate::locale::message("{plugin} describes it as:", "plugin", &api.plugin);
+    let what = crate::app::locale::message(what, "plugin", &api.plugin);
+    let words = crate::app::locale::message("{plugin} describes it as:", "plugin", &api.plugin);
     format!("{what}. {words} {}", api.description)
 }
 
@@ -343,7 +335,7 @@ pub fn consent_text(preview: &InstallPreview) -> String {
     }
     if preview.capabilities.is_empty() {
         let none = if preview.has_code { "It asks for no permissions." } else { "It holds no code." };
-        lines.push(crate::locale::text(none).to_string());
+        lines.push(crate::app::locale::text(none).to_string());
     } else {
         lines.extend(asked_lines(&preview.capabilities));
     }
@@ -351,7 +343,7 @@ pub fn consent_text(preview: &InstallPreview) -> String {
     lines.join("\n")
 }
 
-/// OpenIDEA token ← IntelliJ `ui` keys, first present wins (`intellijTheme.ts`).
+/// OpenIDEA token ← IntelliJ `ui` keys, first present wins.
 const UI_KEYS: &[(&str, &[&str])] = &[
     ("--bg-app", &["Panel.background"]),
     ("--bg-frame", &["MainWindow.background", "MainToolbar.background", "Panel.background"]),
@@ -678,7 +670,7 @@ pub struct PackageSet {
 
 /// Why a plugin can't be installed with what it needs.
 fn problem_text(problem: &InstallProblem) -> String {
-    use crate::locale::{messages, text};
+    use crate::app::locale::{messages, text};
     match problem {
         InstallProblem::Missing { need } => messages(
             "{by} requires {requirement}, which is not in the marketplace.",
@@ -713,7 +705,7 @@ fn problem_text(problem: &InstallProblem) -> String {
 
 /// What the question before several plugins install together says: each with its own permissions.
 pub fn set_text(set: &PackageSet) -> String {
-    use crate::locale::text;
+    use crate::app::locale::text;
     let mut parts = Vec::new();
     if set.packages.len() > 1 {
         parts.push(text("These plugins are installed together. Each one asks for its own permissions.").to_string());
@@ -875,13 +867,13 @@ impl PluginsPage {
             .debug_selector(|| "market-sort".into())
             .ghost()
             .small()
-            .child(crate::icons::IconChild("sort".into()))
-            .tooltip(crate::locale::text("Sort By"))
+            .child(crate::ui::icons::IconChild("sort".into()))
+            .tooltip(crate::app::locale::text("Sort By"))
             .selected(current != MarketSort::Relevance);
         Some(button.dropdown_menu(move |mut menu: PopupMenu, _, _| {
             for (sort, available) in choices {
                 let me = me.clone();
-                let item = PopupMenuItem::new(crate::locale::text(sort.label()));
+                let item = PopupMenuItem::new(crate::app::locale::text(sort.label()));
                 let item = item.checked(sort == current).disabled(!available);
                 menu = menu.item(item.on_click(move |_, _, cx| me.update(cx, |this, cx| this.sort_market(sort, cx))));
             }
@@ -971,13 +963,13 @@ impl PluginsPage {
         let status = if let Some(error) = &plugin.error {
             Some((error.clone(), p.danger))
         } else if waiting {
-            Some((crate::locale::text("Waiting for your permission").to_string(), p.warning))
+            Some((crate::app::locale::text("Waiting for your permission").to_string(), p.warning))
         } else if plugin.project_override == Some(false) {
-            Some((crate::locale::text("Disabled in this project").to_string(), p.fg_muted))
+            Some((crate::app::locale::text("Disabled in this project").to_string(), p.fg_muted))
         } else if !plugin.enabled {
-            Some((crate::locale::text("Disabled").to_string(), p.fg_muted))
+            Some((crate::app::locale::text("Disabled").to_string(), p.fg_muted))
         } else if plugin.project_override == Some(true) {
-            Some((crate::locale::text("Enabled in this project only").to_string(), p.fg_muted))
+            Some((crate::app::locale::text("Enabled in this project only").to_string(), p.fg_muted))
         } else {
             None
         };
@@ -1050,7 +1042,7 @@ impl PluginsPage {
                                 .debug_selector(move || selector)
                                 .small()
                                 .primary()
-                                .label(crate::locale::text("Review Permissions\u{2026}"))
+                                .label(crate::app::locale::text("Review Permissions\u{2026}"))
                                 .on_click(cx.listener(move |_, _, _, cx| {
                                     cx.emit(PluginsEvent::Review(Box::new(asked.clone())))
                                 })),
@@ -1062,9 +1054,9 @@ impl PluginsPage {
                         Button::new(SharedString::from(selector.clone()))
                             .debug_selector(move || selector)
                             .small()
-                            .label(crate::locale::text("Settings"))
+                            .label(crate::app::locale::text("Settings"))
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                crate::settings::open(this.backend.clone(), Some(&page), window, cx)
+                                crate::config::settings::open(this.backend.clone(), Some(&page), window, cx)
                             }))
                     }))
                     .children(
@@ -1076,7 +1068,7 @@ impl PluginsPage {
                         Button::new(SharedString::from(toggle_id.clone()))
                             .debug_selector(move || toggle_id)
                             .small()
-                            .label(crate::locale::text(if enabled { "Disable" } else { "Enable" }))
+                            .label(crate::app::locale::text(if enabled { "Disable" } else { "Enable" }))
                             .disabled(busy)
                             .on_click(cx.listener({
                                 let id = id.clone();
@@ -1090,7 +1082,7 @@ impl PluginsPage {
                             .debug_selector(move || selector)
                             .small()
                             .icon(IconName::ChevronDown)
-                            .tooltip(crate::locale::text("Where the plugin is enabled"))
+                            .tooltip(crate::app::locale::text("Where the plugin is enabled"))
                             .disabled(busy)
                             .dropdown_menu(move |mut menu: PopupMenu, _, _| {
                                 for choice in &choices {
@@ -1099,7 +1091,7 @@ impl PluginsPage {
                                         continue;
                                     };
                                     let (me, id) = (me.clone(), id.clone());
-                                    let item = PopupMenuItem::new(crate::locale::text(label));
+                                    let item = PopupMenuItem::new(crate::app::locale::text(label));
                                     menu = menu.item(item.on_click(move |_, _, cx| {
                                         me.update(cx, |this, cx| this.set_enabled_in(&id, enabled, scope, cx))
                                     }));
@@ -1112,7 +1104,7 @@ impl PluginsPage {
                             Button::new(SharedString::from(remove_id.clone()))
                                 .debug_selector(move || remove_id)
                                 .small()
-                                .label(crate::locale::text("Uninstall"))
+                                .label(crate::app::locale::text("Uninstall"))
                                 .disabled(busy)
                                 .on_click(cx.listener(move |this, _, _, cx| this.uninstall(&id, cx))),
                         )
@@ -1126,7 +1118,7 @@ impl PluginsPage {
         let target = self.report_targets.get(&plugin.id)?.clone();
         let (selector, plugin) = (format!("plugin-report-{}", plugin.id), plugin.clone());
         let button = Button::new(SharedString::from(selector.clone())).debug_selector(move || selector).small();
-        let button = button.label(crate::locale::text("Report to Author\u{2026}"));
+        let button = button.label(crate::app::locale::text("Report to Author\u{2026}"));
         Some(button.on_click(
             cx.listener(move |_, _, _, cx| cx.emit(PluginsEvent::Report(Box::new(plugin.clone()), target.clone()))),
         ))
@@ -1138,7 +1130,7 @@ impl PluginsPage {
         Button::new(SharedString::from(selector.clone()))
             .debug_selector(move || selector)
             .small()
-            .label(crate::locale::text("Screenshots"))
+            .label(crate::app::locale::text("Screenshots"))
             .on_click(cx.listener(move |this, _, window, cx| {
                 screenshots::open(&this.backend, &id, &name, source, window, cx);
             }))
@@ -1158,7 +1150,7 @@ impl PluginsPage {
                 .debug_selector(move || selector)
                 .small()
                 .ghost()
-                .label(crate::locale::text(if expanded { "Show less" } else { "Show more" }))
+                .label(crate::app::locale::text(if expanded { "Show less" } else { "Show more" }))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if !this.expanded.remove(&id) {
                         this.expanded.insert(id.clone());
@@ -1204,7 +1196,8 @@ impl PluginsPage {
                     .child(div().text_size(metrics::fs_small()).text_color(p.fg_secondary).child(description))
                     .children(more.map(|button| div().flex().child(button)))
                     .children(self.suggested.get(&entry.id).map(|file| {
-                        let text = crate::locale::message("Suggested because this project has {file}.", "file", file);
+                        let text =
+                            crate::app::locale::message("Suggested because this project has {file}.", "file", file);
                         div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(text)
                     }))
                     .children(self.download_bar(&entry.id, cx)),
@@ -1233,6 +1226,7 @@ pub fn use_theme(backend: &Backend, plugin: &str, theme: &str, cx: &mut App) {
     let Some(plugins) = backend.plugins() else { return };
     let (host, window) = (backend.host.clone(), backend.window.to_string());
     let (plugin, theme) = (plugin.to_owned(), theme.to_owned());
+    let shown_in = backend.window.clone();
     let task = cx.background_spawn(async move {
         let active = plugins.set_theme(Some((&plugin, &theme)))?;
         let value = serde_json::to_string(&theme_ref(&plugin, &theme)).unwrap_or_default();
@@ -1243,16 +1237,22 @@ pub fn use_theme(backend: &Backend, plugin: &str, theme: &str, cx: &mut App) {
         Ok::<_, IdeError>(active)
     });
     cx.spawn(async move |cx| {
-        if let Ok(active) = task.await {
-            cx.update(|cx| {
-                apply_theme(active.as_ref(), cx);
-                // With the editor's font and colour scheme, which are not part of the appearance settings.
-                if let Some(settings) = Backend::settings(cx) {
-                    let system_dark = cx.window_appearance() == WindowAppearance::Dark;
-                    theme::set_setting(theme::Setting::from_settings(&settings), system_dark, cx);
+        let chosen = task.await;
+        cx.update(|cx| {
+            let active = match chosen {
+                Ok(active) => active,
+                Err(e) => {
+                    let text = crate::app::locale::message("Could not use the theme: {error}", "error", &e.message);
+                    return Workspace::notify_window(&shown_in, text, cx);
                 }
-            });
-        }
+            };
+            apply_theme(active.as_ref(), cx);
+            // With the editor's font and colour scheme, which are not part of the appearance settings.
+            if let Some(settings) = Backend::settings(cx) {
+                let system_dark = cx.window_appearance() == WindowAppearance::Dark;
+                theme::set_setting(theme::Setting::from_settings(&settings), system_dark, cx);
+            }
+        });
     })
     .detach();
 }
@@ -1321,7 +1321,7 @@ impl Render for PluginsPage {
                         self.sort == MarketSort::Relevance && self.suggested.contains_key(&pl.entry.id)
                     });
                     let heading = |text: &'static str| {
-                        let text = crate::locale::text(text);
+                        let text = crate::app::locale::text(text);
                         let line = div().px_3().pt_3().pb_1().text_size(metrics::fs_small()).text_color(p.fg_muted);
                         line.child(text).into_any_element()
                     };

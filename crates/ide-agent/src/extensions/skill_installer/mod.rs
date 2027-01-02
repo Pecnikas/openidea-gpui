@@ -16,6 +16,7 @@ mod tests;
 pub(super) mod write;
 
 use crate::model::McpScope;
+pub use crate::model::{RemoteSkillFile, SkillScanWarning, SkillScanWarningKind};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use scan::fetch_and_scan_bundle;
 pub(super) use scan::{FetchedSubtree, fetch_and_scan_subtree, scan_local_subtree};
@@ -25,7 +26,6 @@ pub use source::{
     GitHubHttpFetcher, GitTree, GitTreeEntry, ParsedSource, RepoRef, SkillSourceFetcher, parse_source, source_fetcher,
     use_local_source,
 };
-use specta::Type;
 use std::path::{Path, PathBuf};
 pub(super) use write::write_staged_subtree;
 
@@ -49,7 +49,7 @@ const SCRIPT_EXTENSIONS: &[&str] = &[
     "dll", "so", "dylib", "wasm",
 ];
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSkillCandidate {
     /// Target folder name (`<name>` under `.agents/skills/<name>`).
@@ -60,7 +60,7 @@ pub struct RemoteSkillCandidate {
     pub total_bytes: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSkillBrowseResult {
     pub owner: String,
@@ -71,34 +71,7 @@ pub struct RemoteSkillBrowseResult {
     pub skills: Vec<RemoteSkillCandidate>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct RemoteSkillFile {
-    /// Path relative to the skill folder (e.g. `"SKILL.md"`, `"scripts/check.sh"`).
-    pub path: String,
-    pub size: u64,
-    pub executable: bool,
-    pub symlink: bool,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub enum SkillScanWarningKind {
-    HiddenUnicode,
-    OutOfRootSymlink,
-    ExecutableScript,
-    AllowedToolsShell,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
-#[serde(rename_all = "camelCase")]
-pub struct SkillScanWarning {
-    pub kind: SkillScanWarningKind,
-    pub file: String,
-    pub message: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSkillPreview {
     pub owner: String,
@@ -115,7 +88,7 @@ pub struct RemoteSkillPreview {
     pub already_installed_workspace: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallRemoteSkillRequest {
     pub owner: String,

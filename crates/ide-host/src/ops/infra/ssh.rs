@@ -60,7 +60,7 @@ pub async fn ssh_password_saved(host: &Host, key: String) -> bool {
     match tokio::task::spawn_blocking(move || ssh.password_saved(&key)).await {
         Ok(saved) => saved,
         Err(e) => {
-            tracing::warn!("ssh_password_saved: {e}");
+            tracing::warn!("cannot tell whether an SSH password is saved, the question failed: {e}");
             false
         }
     }
