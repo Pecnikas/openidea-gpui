@@ -191,6 +191,38 @@ impl Tree {
         cx: &mut Context<Self>,
     ) {
         let Some(parent) = from.parent().map(Path::to_path_buf) else { return };
+        let editors = self.editors.clone();
+        let list = vec![ide_core::FileMove { from: from.clone().into(), to: to.clone().into() }];
+        let task = self.start_move(list, edit, "Rename", cx);
+        self.after_with(task, parent.clone(), window, cx, move |this, (id, edited), window, cx| {
+            let open = |cx: &mut Context<Self>| editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
+            // A tab typed in since the check stays as it is; a clean one comes back under the new name.
+            editors.update(cx, |a, cx| a.forget_under(&from, window, cx));
+            let reopen = was_open && !open(cx) && this.backend.is_file(&to);
+            if reopen {
+                editors.update(cx, |a, cx| a.open(to.clone(), None, window, cx));
+            }
+            editors.update(cx, |a, cx| a.file_moved(id, &edited, reopen.then(|| to.clone()), cx));
+            this.renamed = Some(Renamed {
+                id,
+                restored: from.clone(),
+                moves: vec![(from, to.clone())],
+                reload: vec![parent.clone()],
+            });
+            this.selected = Some(to);
+            this.load(parent, window, cx);
+        });
+    }
+
+    /// Moves the files and updates the references to them with `edit`. What it yields: the id that undoes both, and the
+    /// files with references, by their paths after the move.
+    fn start_move(
+        &mut self,
+        list: Vec<ide_core::FileMove>,
+        edit: ide_core::WorkspaceEdit,
+        label: &'static str,
+        cx: &mut Context<Self>,
+    ) -> Task<ide_core::IdeResult<(u32, Vec<PathBuf>)>> {
         let references: Vec<PathBuf> = edit
             .files
             .iter()
@@ -201,49 +233,32 @@ impl Tree {
             .collect();
         // An undo pressed in one of them before the move is done waits for it.
         self.editors.update(cx, |a, cx| a.file_move_begins(&references, cx));
-        let task = self.backend.call(cx, {
-            let list = vec![ide_core::FileMove { from: from.clone().into(), to: to.clone().into() }];
-            move |host, w| async move {
-                ide_vfs::validate_rename(&list[0].from, &list[0].to)?;
-                let edited: Vec<PathBuf> =
-                    references.iter().map(|path| ide_workspace::file_moves::moved_path(path, &list)).collect();
-                let id = ops::refactor::refactor_move_files(&host, &w, list, edit, "Rename".into()).await?;
-                Ok((id, edited))
+        let task = self.backend.call(cx, move |host, w| async move {
+            for m in &list {
+                ide_vfs::validate_rename(&m.from, &m.to)?;
             }
+            let edited = references.iter().map(|path| ide_workspace::file_moves::moved_path(path, &list)).collect();
+            let id = ops::refactor::refactor_move_files(&host, &w, list, edit, label.into()).await?;
+            Ok((id, edited))
         });
-        let editors = self.editors.clone();
-        let task = cx.spawn(async move |this, cx| {
+        cx.spawn(async move |this, cx| {
             let result = task.await;
             if result.is_err() {
                 this.update(cx, |this, cx| this.editors.update(cx, |a, cx| a.file_move_failed(cx))).ok();
             }
             result
-        });
-        self.after_with(task, parent.clone(), window, cx, move |this, (id, edited), window, cx| {
-            let open = |cx: &mut Context<Self>| editors.read(cx).tabs().iter().any(|v| v.read(cx).path == from);
-            // A tab typed in since the check stays as it is; a clean one comes back under the new name.
-            editors.update(cx, |a, cx| a.forget_under(&from, window, cx));
-            let reopen = was_open && !open(cx) && this.backend.is_file(&to);
-            if reopen {
-                editors.update(cx, |a, cx| a.open(to.clone(), None, window, cx));
-            }
-            editors.update(cx, |a, cx| a.file_moved(id, &edited, reopen.then(|| to.clone()), cx));
-            this.renamed = Some(Renamed { id, restored: from.clone(), from, to: to.clone(), reload: parent.clone() });
-            this.selected = Some(to);
-            this.load(parent, window, cx);
-        });
+        })
     }
 
-    /// Undo of the last rename (`id`, when it comes from a tab the rename left): the file gets its name back and the
-    /// references it updated their text, through the host's file move undo; its tab follows it.
+    /// Undo of the last rename or move (`id`, when it comes from a tab it left): the files get their names and places
+    /// back and the references it updated their text, through the host's file move undo; their tabs follow them.
     pub(super) fn undo_rename(&mut self, id: Option<u32>, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(Renamed { id, from, to, reload: parent, restored }) =
-            self.renamed.take_if(|r| id.is_none_or(|id| r.id == id))
+        let Some(Renamed { id, moves, reload, restored }) = self.renamed.take_if(|r| id.is_none_or(|id| r.id == id))
         else {
             return;
         };
         // Asked now: the watcher may close the tab of the file that goes before the undo reports back.
-        let open = self.editors.read(cx).tabs().iter().any(|v| v.read(cx).path == to);
+        let shown: Vec<PathBuf> = self.editors.read(cx).tabs().iter().map(|v| v.read(cx).path.clone()).collect();
         self.editors.update(cx, |a, cx| a.pause_for(id, true, cx));
         let task = self
             .backend
@@ -254,21 +269,25 @@ impl Tree {
             this.update_in(cx, |this, window, cx| {
                 match &result {
                     Ok(outcome) => {
-                        editors.update(cx, |a, cx| a.forget_under(&to, window, cx));
-                        if open && this.backend.is_file(&from) {
-                            editors.update(cx, |a, cx| a.open(from.clone(), None, window, cx));
+                        for (from, to) in &moves {
+                            editors.update(cx, |a, cx| a.forget_under(to, window, cx));
+                            if shown.contains(to) && this.backend.is_file(from) {
+                                editors.update(cx, |a, cx| a.open(from.clone(), None, window, cx));
+                            }
                         }
                         if !outcome.conflicts.is_empty() {
                             let files: Vec<String> =
                                 outcome.conflicts.iter().map(|p| p.0.display().to_string()).collect();
-                            let text = format!("Changed since the rename, so kept as they are:\n{}", files.join("\n"));
+                            let text = format!("Changed since, so kept as they are:\n{}", files.join("\n"));
                             this.overlay.update(cx, |o, cx| o.notify(Level::Warning, text, cx));
                         }
                         this.selected = Some(restored);
                     }
                     Err(e) => this.overlay.update(cx, |o, cx| o.notify(Level::Error, e.message.clone(), cx)),
                 }
-                this.load(parent, window, cx);
+                for folder in reload {
+                    this.load(folder, window, cx);
+                }
                 let result = result.map(drop);
                 events
                     .update(cx, |_, cx| cx.emit(BackendEvent::Refactored { id, redo: false, file_move: true, result }));
@@ -373,7 +392,7 @@ impl Tree {
                 editors.update(cx, |a, cx| a.open(to.clone(), None, window, cx));
             }
             editors.update(cx, |a, cx| a.file_moved(id, &edited, reopen.then(|| to.clone()), cx));
-            this.renamed = Some(Renamed { id, from, to, reload: reload.clone(), restored: path });
+            this.renamed = Some(Renamed { id, moves: vec![(from, to)], reload: vec![reload.clone()], restored: path });
             this.selected = Some(shown);
             this.load(reload, window, cx);
         });
@@ -619,53 +638,35 @@ impl Tree {
         if moves.is_empty() {
             return;
         }
+        let list: Vec<_> =
+            moves.iter().map(|(f, t)| ide_core::FileMove { from: f.clone().into(), to: t.clone().into() }).collect();
+        if cut {
+            return self.move_into(dir, moves, list, window, cx);
+        }
         let task = self.backend.call(cx, {
             move |host, w| async move {
-                let list: Vec<_> = moves
-                    .iter()
-                    .map(|(f, t)| ide_core::FileMove { from: f.clone().into(), to: t.clone().into() })
-                    .collect();
-                if cut {
-                    let request = ide_core::RequestId::next();
-                    let found = ops::refactor::refactor_file_move_edits(&host, &w, request, list.clone()).await?;
-                    ops::refactor::refactor_move_files(&host, &w, list, found.edit, "Move".into()).await?;
-                    Ok((moves, found.errors))
-                } else {
-                    let failed = ops::refactor::refactor_copy_files(&host, &w, list).await?;
-                    let (mut copied, mut errors) = (Vec::new(), Vec::new());
-                    for (paths, error) in moves.into_iter().zip(failed) {
-                        match error {
-                            None => copied.push(paths),
-                            Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
-                            Some(e) => errors.push(e.message),
-                        }
+                let failed = ops::refactor::refactor_copy_files(&host, &w, list).await?;
+                let (mut copied, mut errors) = (Vec::new(), Vec::new());
+                for (paths, error) in moves.into_iter().zip(failed) {
+                    match error {
+                        None => copied.push(paths),
+                        Some(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
+                        Some(e) => errors.push(e.message),
                     }
-                    Ok((copied, errors))
                 }
+                Ok((copied, errors))
             }
         });
-        let (editors, dir) = (self.editors.clone(), dir.clone());
         cx.spawn_in(window, async move |this, cx| {
             let result = task.await;
             this.update_in(cx, |this, window, cx| match result {
-                Ok((moves, errors)) => {
-                    if !errors.is_empty() && !cut {
+                Ok((copied, errors)) => {
+                    if !errors.is_empty() {
                         this.overlay.update(cx, |o, cx| o.notify(Level::Error, errors.join("\n"), cx));
-                    } else if !errors.is_empty() {
-                        let message = format!("Some references may not have been updated\n{}", errors.join("\n"));
-                        this.overlay.update(cx, |o, cx| o.notify(Level::Warning, message, cx));
-                    }
-                    if cut {
-                        for (from, _) in &moves {
-                            editors.update(cx, |a, cx| a.forget_under(from, window, cx));
-                            if let Some(parent) = from.parent() {
-                                this.load(parent.to_path_buf(), window, cx);
-                            }
-                        }
                     }
                     this.load(dir, window, cx);
-                    if !cut && !moves.is_empty() {
-                        this.announce(moves.into_iter().map(|(_, to)| to).collect(), cx);
+                    if !copied.is_empty() {
+                        this.announce(copied.into_iter().map(|(_, to)| to).collect(), cx);
                     }
                 }
                 Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => {}
@@ -677,6 +678,46 @@ impl Tree {
             .ok();
         })
         .detach();
+    }
+
+    fn move_into(
+        &mut self,
+        dir: PathBuf,
+        moves: Vec<(PathBuf, PathBuf)>,
+        list: Vec<ide_core::FileMove>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let found = self.backend.call(cx, {
+            let list = list.clone();
+            move |host, w| async move {
+                ops::refactor::refactor_file_move_edits(&host, &w, ide_core::RequestId::next(), list).await
+            }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let found = found.await?;
+            let moving = this.update(cx, |this, cx| this.start_move(list, found.edit, "Move", cx));
+            let (id, edited) = moving.map_err(|_| ide_core::IdeError::cancelled())?.await?;
+            Ok((id, edited, found.errors))
+        });
+        let editors = self.editors.clone();
+        self.after_with(task, dir.clone(), window, cx, move |this, (id, edited, errors), window, cx| {
+            if !errors.is_empty() {
+                let message = format!("Some references may not have been updated\n{}", errors.join("\n"));
+                this.overlay.update(cx, |o, cx| o.notify(Level::Warning, message, cx));
+            }
+            let mut reload = vec![dir];
+            for (from, _) in &moves {
+                editors.update(cx, |a, cx| a.forget_under(from, window, cx));
+                reload.extend(from.parent().map(Path::to_path_buf));
+            }
+            editors.update(cx, |a, cx| a.file_moved(id, &edited, None, cx));
+            for folder in reload.clone() {
+                this.load(folder, window, cx);
+            }
+            let restored = moves[0].0.clone();
+            this.renamed = Some(Renamed { id, moves, reload, restored });
+        });
     }
 }
 
