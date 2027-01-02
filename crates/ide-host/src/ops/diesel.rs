@@ -1,6 +1,8 @@
 //! What Rust files say about rows, by project: Diesel's `table!` macros, which its structs are checked against, and
 //! the structs that sqlx reads rows into.
 
+pub mod migrations;
+
 use crate::Host;
 use ide_command::command;
 use ide_core::{IdeResult, IpcPath};

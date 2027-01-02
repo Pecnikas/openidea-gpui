@@ -814,6 +814,10 @@ impl EditorArea {
                     .line_height(relative(1.8))
                     .text_color(p.fg_muted)
                     .on_drop(cx.listener(|this, paths: &ExternalPaths, window, cx| {
+                        if this.services.backend.is_remote() {
+                            let text = crate::app::locale::text(crate::backend::FILES_HERE).to_string();
+                            return this.overlay.update(cx, |o, cx| o.notify(Level::Info, text, cx));
+                        }
                         for path in paths.paths().iter().filter(|p| p.is_file()) {
                             this.open(path.clone(), None, window, cx);
                         }

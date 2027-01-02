@@ -13,7 +13,7 @@ Open **Settings › Appearance & Behavior › Appearance** and pick a **Theme**.
 | Solarized Light         | Solarized Dark |
 |                         | High Contrast  |
 
-Themes from installed plugins appear in the same list, under the plugin's name.
+Imported themes appear in the same list.
 
 - **Sync with OS** follows the system's light or dark mode. While it is on, the **Theme** list is disabled; pick the theme for each mode with **Preferred theme for light OS mode** and **Preferred theme for dark OS mode** in the options next to it.
 - **View › Appearance › Toggle Light/Dark Theme** switches between Islands Light and Islands Dark.
@@ -30,7 +30,7 @@ The same page also has:
 
 ## Editor color scheme
 
-The editor's syntax colours come from a color scheme. In **Settings › Appearance & Behavior › Appearance**, **Editor color scheme** is **Theme default** unless you change it: the scheme of the current theme. Choose another built-in scheme, one you imported, or a theme plugin's editor colours to keep the same editor colours under any theme.
+The editor's syntax colours come from a color scheme. In **Settings › Appearance & Behavior › Appearance**, **Editor color scheme** is **Theme default** unless you change it: the scheme of the current theme. Choose another built-in scheme or one you imported to keep the same editor colours under any theme.
 
 **Settings › Editor › Color Scheme** edits schemes:
 
@@ -40,18 +40,9 @@ The editor's syntax colours come from a color scheme. In **Settings › Appearan
 
 ## IntelliJ themes
 
-IntelliJ UI themes can be converted into OpenIDEA themes. With a project open, go to **Settings › Plugins**, open the gear menu and choose:
+IntelliJ UI themes can be converted into OpenIDEA themes: choose **Tools › Import IntelliJ Theme…** and pick a theme plugin `.jar`, a Marketplace `.zip`, the folder of a theme plugin or a `.theme.json` file.
 
-- **Import Theme from JetBrains IDE…** to pick a theme plugin installed in your JetBrains IDEs, or
-- **Import IntelliJ Theme from File…** for a theme plugin `.jar`, a Marketplace `.zip`, a plugin folder or a `.theme.json` file.
-
-OpenIDEA converts the theme (and the editor scheme it bundles, if any) into a theme plugin and installs it. The theme in use doesn't change; select the new one under **Theme**.
-
-## Theme and icon plugins
-
-**Settings › Plugins** also offers theme and file icon theme plugins from the marketplace. Once a file icon theme is installed, **File icon theme** appears on the Appearance page. Icon themes with options get a settings page of their own.
-
-To create a theme or icon theme, see [Themes](/en/plugins/guides/themes) and [Icon themes](/en/plugins/guides/icon-themes) in the plugin guide.
+OpenIDEA converts the theme, keeps it in its data folder and uses it at once. Later it is in the **Theme** list with the built-in ones. Importing it again replaces it.
 
 ## Fonts
 

@@ -3,6 +3,10 @@ title: "Plugin host"
 description: "Internals of the plugin system: the extension kernel, the wasmtime component runtime with one actor per plugin, the sandbox and limits, and how plugin contributions reach the UI."
 ---
 
+<Note>
+  Plugins are not part of OpenIDEA 0.5.0. The code is in the repository, switched off by `PLUGINS_ENABLED` in `ide-host`.
+</Note>
+
 This page is about the host side, for contributors changing it. Plugin authors should start with the [plugin docs](/en/plugins/index); the authoritative reference for the API is [`plugins/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/plugins/README.md).
 
 ## Three crates
