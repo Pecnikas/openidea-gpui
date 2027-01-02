@@ -179,6 +179,46 @@ fn what_the_hooks_of_a_commit_print_is_shown_after_it(cx: &mut TestAppContext) {
     });
 }
 
+/// Smart Merge put the change of `a.txt` aside, and it clashes with what the merge brought.
+#[gpui_kit::test]
+fn a_merge_commit_warns_when_local_changes_stay_aside(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let write = |name: &str, text: &str| std::fs::write(dir.join(name), text).unwrap();
+    let commit = |message: &str| {
+        git_cli(&dir, &["add", "-A"]);
+        git_cli(&dir, &["commit", "-m", message]);
+    };
+    write("b.txt", "base\n");
+    commit("base");
+    git_cli(&dir, &["branch", "-M", "main"]);
+    git_cli(&dir, &["checkout", "-q", "-b", "topic"]);
+    write("a.txt", "topic\n");
+    write("b.txt", "topic\n");
+    commit("topic");
+    git_cli(&dir, &["checkout", "-q", "main"]);
+    write("b.txt", "main\n");
+    commit("main");
+    write("a.txt", "local\n");
+    let merged =
+        ide_vcs::Repo::discover(&dir).unwrap().unwrap().merge_attempt(&["topic".into()], &Default::default(), true);
+    assert_eq!(merged.unwrap(), ide_vcs::MergeOutcome::Conflicts);
+    write("b.txt", "solved\n");
+    git_cli(&dir, &["add", "-A"]);
+    refresh(&mut rig, &git);
+    wait(&mut rig, &git, "the merge", |g| g.merging() && g.staged().len() == 2);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.commit("merge".into(), false, cx)));
+    wait(&mut rig, &git, "the warning", |g| !g.output.is_empty());
+    git.read_with(&rig.cx, |g, _| {
+        assert!(g.output.starts_with("Committed, but the local changes"), "{}", g.output);
+    });
+    wait(&mut rig, &git, "the end of the merge", |g| !g.merging());
+    let said = rig
+        .ws
+        .read_with(&rig.cx, |w, cx| w.overlay().read(cx).log().iter().map(|e| e.text.clone()).collect::<Vec<_>>());
+    assert!(said.iter().any(|t| t.starts_with("Committed, but")), "{said:?}");
+}
+
 #[gpui_kit::test]
 fn revert_asks_first_and_cancel_keeps_the_file(cx: &mut TestAppContext) {
     let mut rig = rig(cx);

@@ -89,10 +89,6 @@ crates = ["ide-language", "ide-gpui"]
 
 # Against the direction of the dependencies: ide-host reads these of the crate above it.
 [[input]]
-paths = ["crates/ide-gpui/Cargo.toml"]
-crates = ["ide-host"]
-
-[[input]]
 paths = ["crates/ide-gpui/src/**/keymap.rs"]
 tests = ["ide-host"]
 
@@ -100,6 +96,11 @@ tests = ["ide-host"]
 [[input]]
 paths = ["crates/**/*.rs", "testenv/suites/**"]
 tests = ["ide-core:ignored_tests"]
+
+# Looks at the version of every crate.
+[[input]]
+paths = ["Cargo.toml", "crates/*/Cargo.toml"]
+tests = ["ide-core:one_version"]
 
 # Looks for test files that no test binary has.
 [[input]]

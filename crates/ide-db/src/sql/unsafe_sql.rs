@@ -611,4 +611,158 @@ mod tests {
         assert!(!flagged("DELETE FROM t WHERE name = 'x;y' -- WHERE"));
         assert!(!flagged(""));
     }
+
+    /// Whether each statement, in its dialect, changes the whole table.
+    fn check_all(cases: &[(DbDriver, &str, bool)]) {
+        for (driver, sql, whole) in cases {
+            assert_eq!(unsafe_statement(sql, *driver).is_some(), *whole, "{driver:?}: {sql}");
+        }
+    }
+
+    #[test]
+    fn a_where_in_a_comment_does_not_count_and_one_after_it_does() {
+        use DbDriver::*;
+        for driver in [Postgres, Mysql, SqlServer, Sqlite, Clickhouse, Snowflake] {
+            check_all(&[
+                (driver, "DELETE FROM t -- WHERE id = 1", true),
+                (driver, "DELETE FROM t -- all\nWHERE id = 1", false),
+                (driver, "DELETE FROM t --", true),
+                (driver, "DELETE FROM t /* WHERE id = 1 */", true),
+                (driver, "DELETE FROM t /*/ WHERE id = 1 */", true),
+                (driver, "DELETE FROM t /* all */ WHERE id = 1", false),
+                (driver, "DELETE FROM t /* all **/ WHERE id = 1", false),
+                (driver, "DELETE FROM t /* WHERE id = 1", true),
+                (driver, "UPDATE t SET a = b / 2 WHERE id = 1", false),
+                (driver, "UPDATE t SET a = b - 2 WHERE id = 1", false),
+            ]);
+        }
+        let nested = "DELETE FROM t /* /* a */ WHERE id = 1 */";
+        check_all(&[
+            (Postgres, nested, true),
+            (SqlServer, nested, true),
+            (Mysql, nested, false),
+            (Sqlite, nested, false),
+            (Mysql, "DELETE FROM t # WHERE id = 1", true),
+            (Clickhouse, "DELETE FROM t # WHERE id = 1", true),
+            (Mysql, "DELETE FROM t # all\nWHERE id = 1", false),
+            (Mysql, "DELETE FROM t --\tWHERE id = 1", true),
+            (Mysql, "UPDATE t SET a = 1 --1 WHERE id = 1", false),
+            (Snowflake, "DELETE FROM t // WHERE id = 1", true),
+            (Snowflake, "DELETE FROM t // all\nWHERE id = 1", false),
+        ]);
+    }
+
+    #[test]
+    fn a_where_in_quotes_does_not_count_and_one_after_them_does() {
+        use DbDriver::*;
+        for driver in [Postgres, Mysql, SqlServer, Sqlite, Clickhouse, Snowflake] {
+            check_all(&[
+                (driver, "UPDATE t SET a = 'it''s WHERE x'", true),
+                (driver, "UPDATE t SET a = '' WHERE id = 1", false),
+                (driver, "UPDATE t SET a = 'x''' WHERE id = 1", false),
+                (driver, "UPDATE t SET a = 'WHERE id = 1", true),
+                (driver, r#"UPDATE t SET "where" = 1"#, true),
+                (driver, r#"UPDATE t SET "a" = 1 WHERE id = 1"#, false),
+            ]);
+        }
+        for driver in [Mysql, Clickhouse, Snowflake] {
+            check_all(&[
+                (driver, r"UPDATE t SET a = 'it\'s WHERE x'", true),
+                (driver, r"UPDATE t SET a = '\\' WHERE id = 1", false),
+            ]);
+        }
+        for driver in [Postgres, SqlServer, Sqlite] {
+            check_all(&[(driver, r"UPDATE t SET a = '\' WHERE id = 1", false)]);
+        }
+        check_all(&[
+            (Postgres, r"UPDATE t SET a = e'\\' WHERE id = 1", false),
+            (Postgres, "UPDATE t SET e = 1 WHERE id = 1", false),
+            (Postgres, "DELETE FROM t WHERE E'a' = 'a'", true),
+            (Postgres, "UPDATE t SET a[1] = 2 WHERE id = 3", false),
+            (Mysql, r"UPDATE t SET `a\` = 1 WHERE id = 2", false),
+            (Clickhouse, r#"UPDATE t SET "a\" where" = 1"#, true),
+            (SqlServer, "UPDATE t SET [a]]where] = 1", true),
+            (Sqlite, "UPDATE t SET [a] = b[1] WHERE id = 1", false),
+            (Postgres, "UPDATE t SET a = $$ WHERE id = 1 $$", true),
+            (Postgres, "UPDATE t SET a = $x$ $$ WHERE id = 1 $x$", true),
+            (Postgres, "UPDATE t SET a = $$b$$ WHERE id = 1", false),
+            (Postgres, "UPDATE t SET a = $a_1$b$a_1$ WHERE id = 1", false),
+            (Postgres, "UPDATE t SET a = $1 WHERE id = $2", false),
+            (Postgres, "UPDATE t SET a = $$ WHERE id = 1", true),
+            (Snowflake, "UPDATE t SET a = $$ WHERE id = 1 $$", true),
+            (SqlServer, "DELETE FROM #where", true),
+            (SqlServer, "DELETE FROM a#where", true),
+        ]);
+    }
+
+    #[test]
+    fn only_a_condition_that_holds_for_every_row_is_unsafe() {
+        #[rustfmt::skip]
+        let whole = [
+            "1", "(1)", "true", "1.5 = 1.5", ".5 = .5", "1e3 = 1000", "-1 = -1", "+1 = 1", "- 1 < 1", "1 < 2", "2 > 1",
+            "1 <= 1", "1 >= 1", "1 <> 2", "1 != 2", "true = true", "false < true", "'a' = 'a'", "'a' <> 'b'",
+            "'it''s' = 'it''s'", "NOT 1 = 0", "NOT (1 = 0)", "NULL IS NULL", "1 IS NOT NULL", "1 = 1 AND 2 = 2",
+            "id = 1 OR 1 = 1", "(id = 1) OR (1 = 1)", "a BETWEEN 1 AND 2 OR 1 = 1", "t.id = T.ID", "id <= id",
+            "1 = 1 LIMIT 5", "1 = 1 RETURNING id",
+        ];
+        #[rustfmt::skip]
+        let some = [
+            "0", "false", "1 < 1", "1 > 1", "2 <= 1", "1 >= 2", "1 <> 1", "1 != 1", "1 = -1", "true = false", "'a' = 'b'",
+            "'a' < 'b'", "'a' <> 'A'", "NOT 1 = 1", "1 IS NULL", "NULL IS NOT NULL", "NULL", "NULL = NULL", "id IS NOT NULL",
+            "id", "id = 1 OR 1 = 0", "1 = 0 OR 1 = 0", "1 = 1 AND id = 2", "a BETWEEN 1 AND 2",
+            "a BETWEEN 1 AND 2 AND 1 = 1", "id = other", "id <> id", "f(id) = f(id)", "(SELECT 1) = (SELECT 1)",
+            "a.id = b.id", "id = id + 0", "id = 1 ORDER BY 1", "id IN (1, 1)",
+        ];
+        for statement in ["DELETE FROM t WHERE", "UPDATE t SET a = 1 WHERE"] {
+            for (conditions, every_row) in [(&whole[..], true), (&some[..], false)] {
+                for condition in conditions {
+                    assert_eq!(flagged(&format!("{statement} {condition}")), every_row, "{statement} {condition}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_statement_that_runs_is_found_in_what_surrounds_it() {
+        for sql in [
+            "((DELETE FROM t))",
+            "DELETE FROM t;",
+            "DELETE FROM t USING (SELECT id FROM s WHERE id = 1) s",
+            "UPDATE t SET a = (SELECT 1 WHERE 1 = 2)",
+            "WITH x AS (SELECT 1 WHERE 1 = 2) DELETE FROM t",
+            "WITH x AS MATERIALIZED (DELETE FROM t RETURNING *) SELECT 1",
+            "WITH x(a) AS (SELECT 1), y AS (UPDATE t SET a = 1 RETURNING *) SELECT * FROM y",
+            "EXPLAIN (ANALYZE) DELETE FROM t",
+            "EXPLAIN (VERBOSE, ANALYZE on) DELETE FROM t",
+            "EXPLAIN (ANALYSE, COSTS off) DELETE FROM t",
+            "EXPLAIN ANALYZE VERBOSE DELETE FROM t",
+            "DROP DATABASE d",
+            "DROP TEMP TABLE t",
+            "ALTER TABLE t DROP CONSTRAINT c, DROP COLUMN d",
+            "ALTER TABLE t ADD CHECK (a > 0), DROP COLUMN d",
+            "ALTER TABLE t DROP PARTITION p",
+            "ALTER TABLE t DROP SYSTEM VERSIONING",
+            "ALTER TABLE t TRUNCATE SUBPARTITION p",
+        ] {
+            assert!(flagged(sql), "{sql}");
+        }
+        for sql in [
+            "(DELETE FROM t WHERE (id = 1))",
+            "(SELECT 1) UNION (SELECT 2)",
+            "WITH x AS (DELETE FROM t WHERE id = 1 RETURNING *) SELECT * FROM x",
+            "WITH x AS (SELECT 1) SELECT * FROM x",
+            "WITH x AS (SELECT 1)",
+            "EXPLAIN (ANALYZE false) DELETE FROM t",
+            "EXPLAIN (COSTS, VERBOSE) DELETE FROM t",
+            "EXPLAIN VERBOSE DELETE FROM t",
+            "DROP VIEW v",
+            "DROP",
+            "ALTER TABLE t ALTER COLUMN c DROP NOT NULL",
+            "ALTER TABLE t ADD COLUMN truncate int",
+            "ALTER VIEW v DROP COLUMN c",
+            "SELECT 'DELETE FROM t'",
+        ] {
+            assert!(!flagged(sql), "{sql}");
+        }
+    }
 }
