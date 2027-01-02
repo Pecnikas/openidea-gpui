@@ -3202,15 +3202,30 @@ fn a_marked_jvm_object_shows_its_label_wherever_it_appears_until_it_is_unmarked(
     };
     let at_start = seen(&mut rig);
     let (button, modifiers, click_count) = (MouseButton::Left, Modifiers::none(), 1);
-    rig.cx.simulate_event(gpui_kit::MouseDownEvent {
-        position: row,
-        button,
-        modifiers,
-        click_count,
-        first_mouse: false,
+    let mode = std::env::var("MODE").unwrap_or_default();
+    match mode.as_str() {
+        "move" => rig.cx.simulate_mouse_move(row, None, Modifiers::none()),
+        "frame" => {
+            rig.cx.update(|window, _| window.refresh());
+            rig.cx.run_until_parked();
+        }
+        _ => {}
+    }
+    let keyboard = rig.cx.update(|window, _| window.last_input_was_keyboard());
+    let down = gpui_kit::MouseDownEvent { position: row, button, modifiers, click_count, first_mouse: false };
+    let down = rig.cx.update(|window, cx| {
+        let r = window.dispatch_event(gpui_kit::PlatformInput::MouseDown(down), cx);
+        (r.propagate, r.default_prevented)
     });
+    rig.cx.run_until_parked();
     let pressed = seen(&mut rig);
-    rig.cx.simulate_event(gpui_kit::MouseUpEvent { position: row, button, modifiers, click_count });
+    let up = gpui_kit::MouseUpEvent { position: row, button, modifiers, click_count };
+    let up = rig.cx.update(|window, cx| {
+        let r = window.dispatch_event(gpui_kit::PlatformInput::MouseUp(up), cx);
+        (r.propagate, r.default_prevented)
+    });
+    rig.cx.run_until_parked();
+    eprintln!("DBG mode {mode:?} keyboard before {keyboard} press went on/prevented {down:?} release {up:?}");
     let released = seen(&mut rig);
     if !released.contains("Some([") {
         let more = rig.cx.update(|window, cx| {
