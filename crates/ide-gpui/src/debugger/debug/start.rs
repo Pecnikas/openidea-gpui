@@ -533,6 +533,7 @@ impl Debugger {
             let script = match crate::lang::jvm::jvmagent::needs_script(&prepared) {
                 true => Some(
                     ops::run::run_gradle_init_script(
+                        &host,
                         crate::lang::jvm::jvmagent::GRADLE_SCRIPT_NAME.into(),
                         crate::lang::jvm::jvmagent::gradle_script(),
                     )

@@ -177,7 +177,7 @@ impl Tree {
                     ops::fs::fs_create_file(&host, &w, path.clone())?;
                     return Ok(vec![path]);
                 }
-                ops::fs::fs_create_dir(path.clone()).await?;
+                ops::fs::fs_create_dir(&host, path.clone()).await?;
                 let mut made = Vec::new();
                 if package == Some(PackageKind::Python) {
                     for level in path.ancestors().take_while(|p| *p != dir) {

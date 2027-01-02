@@ -175,7 +175,7 @@ pub async fn with_run_token(host: &ide_host::Host, window: &str, config: RunConf
     }
     let Ok(root) = host.project_root(window) else { return config };
     let text = format!("{}{TOKEN_SCRIPT}", ide_run::gradle_jvm::PROJECTS);
-    match ide_host::ops::run::run_gradle_init_script("openidea-gradle-run".into(), text).await {
+    match ide_host::ops::run::run_gradle_init_script(host, "openidea-gradle-run".into(), text).await {
         Ok(script) => with_token(&config, &script, &run_token(&config.id, &root)),
         Err(e) => {
             tracing::warn!("the application of a Gradle run is not marked: {}", e.message);
