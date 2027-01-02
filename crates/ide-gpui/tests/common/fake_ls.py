@@ -12,6 +12,7 @@ import pathlib
 import re
 import sys
 import time
+from urllib.parse import unquote
 
 docs = {}
 asked = {}
@@ -19,6 +20,11 @@ published = set()
 loaded = set()
 held_ontype = {}
 log = open(os.environ["FAKE_LS_LOG"], "a", buffering=1) if os.environ.get("FAKE_LS_LOG") else None
+
+
+def file_of(uri):
+    # On Windows `file:///C:/a.rs`, or `file:///c%3A/a.rs`, is C:/a.rs.
+    return pathlib.Path(unquote(uri[len("file:///" if os.name == "nt" else "file://"):]))
 
 
 def read():
@@ -326,7 +332,7 @@ def handle(req):
         uri, pos = asked_at["textDocument"]["uri"], asked_at["range"]["start"]
         if "callers" in params["data"]["id"]:
             changes = {}
-            for path in pathlib.Path(uri[len("file://"):]).parent.glob("*.rs"):
+            for path in file_of(uri).parent.glob("*.rs"):
                 text = docs.get(path.as_uri()) or path.read_text()
                 new = re.sub(r"next\((\w)\)", r"\1 + 1", re.sub(r"fn next.*", "", text))
                 whole = {"start": {"line": 0, "character": 0}, "end": {"line": text.count("\n"), "character": 0}}
