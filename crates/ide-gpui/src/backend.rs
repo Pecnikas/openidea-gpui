@@ -657,6 +657,22 @@ impl Backend {
         });
     }
 
+    /// The setting `key` as the project has it now, for an action that must not go by a value shown before: its machine
+    /// is asked, and what the views show follows the answer.
+    pub fn current_project_value<T: serde::de::DeserializeOwned + Send + 'static>(
+        &self,
+        key: &'static str,
+        cx: &App,
+    ) -> Task<IdeResult<T>> {
+        let (values, tx) = (self.project_values.clone(), self.tx.clone());
+        self.call(cx, move |host, w| async move {
+            let _turn = values.turn.lock().await;
+            let value: serde_json::Value = project_setting(&host, &w, key).await?;
+            values.take(key, value.clone(), w, &tx);
+            serde_json::from_value(value).map_err(|e| IdeError::internal(format!("{key}: {e}")))
+        })
+    }
+
     /// Changes settings of the project: `change` gets the value of `key` on the project's machine and returns what to
     /// store, by key. One change at a time, so that none starts from a value that another is about to replace.
     pub fn change_project<T: serde::de::DeserializeOwned>(
