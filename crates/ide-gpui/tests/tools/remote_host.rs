@@ -171,10 +171,12 @@ fn groups_and_the_default_are_edited_and_head_the_servers(cx: &mut TestAppContex
             c.add_group(window, cx);
         })
     });
-    rig.cx.run_until_parked();
+    let c = config.clone();
+    rig.until("the group", |cx| c.read_with(cx, |c, _| c.groups.len() == 1));
     click(&mut rig, "deploy-member-db-group-production");
     // The default server's button clears it.
     click(&mut rig, "deploy-default-web");
+    rig.until("the cleared default", |cx| config.read_with(cx, |c, _| c.default_server.is_empty()));
     let settings = ws.read_with(&rig.cx, |w, _| w.deployment_settings());
     let group =
         DeploymentGroup { id: "group-production".into(), name: "Production".into(), servers: vec!["db".into()] };

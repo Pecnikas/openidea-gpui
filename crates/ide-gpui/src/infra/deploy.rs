@@ -321,6 +321,7 @@ impl Render for PasswordPrompt {
     }
 }
 
+#[derive(Clone)]
 pub enum ConfigEvent {
     Add(ServerForm),
     Remove(String),
