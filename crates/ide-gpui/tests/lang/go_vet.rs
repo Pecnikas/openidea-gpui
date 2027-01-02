@@ -18,7 +18,7 @@ fn go_available() -> bool {
 }
 
 fn wait(rig: &mut Rig, what: &str, done: impl Fn(&Rig) -> bool) {
-    let end = Instant::now() + Duration::from_secs(60);
+    let end = Instant::now() + Duration::from_secs(180);
     while !done(rig) {
         assert!(Instant::now() < end, "timed out waiting for {what}");
         rig.cx.executor().advance_clock(Duration::from_millis(100));

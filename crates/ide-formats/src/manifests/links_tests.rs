@@ -2,6 +2,11 @@ use crate::{Context, File, Format, check, definition, names, references};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// The name of a file of the project, with `/` on Windows too.
+fn in_project(path: &Path) -> Option<String> {
+    Some(path.strip_prefix("/p").ok()?.to_str()?.replace('\\', "/"))
+}
+
 /// The files of a project at `/p`.
 struct Project(BTreeMap<&'static str, String>);
 
@@ -11,7 +16,7 @@ impl Project {
     }
 
     fn read(&self, path: &Path) -> Option<String> {
-        self.0.get(path.to_str()?.strip_prefix("/p/")?).cloned()
+        self.0.get(in_project(path)?.as_str()).cloned()
     }
 
     fn with<T>(&self, name: &str, ask: impl FnOnce(File<'_>, &Context<'_>) -> T) -> T {
@@ -37,7 +42,7 @@ impl Project {
             found
                 .map(|target| match target.file {
                     Some((path, text)) => {
-                        format!("{}: {}", path.strip_prefix("/p").unwrap().display(), &text[target.span])
+                        format!("{}: {}", in_project(&path).unwrap(), &text[target.span])
                     }
                     None => format!("{}", target.span.start),
                 })
