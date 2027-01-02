@@ -295,6 +295,18 @@ def _select(plan, files, rules, before, after):
             plan.select_everything(path)
 
 
+def outside(path, rules):
+    """The single test targets that a file outside the crates reaches, none for documentation. None when it belongs to a
+    crate, reaches more, or nobody knows."""
+    found = [rule for rule in rules["input"] if matches(path, rule["paths"])]
+    if path.startswith("crates/") or matches(path, rules["everything"]["paths"]) or any("crates" in rule for rule in found):
+        return None
+    tests = sorted({name for rule in found for name in rule["tests"]})
+    if not all(":" in name for name in tests) or not (found or matches(path, rules["nothing"]["paths"])):
+        return None
+    return tests
+
+
 def _crate_file(plan, crate, inside, path):
     workspace = plan.workspace
     folders = inside.split("/")
@@ -365,8 +377,19 @@ def main():
     parser.add_argument("--base", default="origin/main", help="commit to compare with (origin/main)")
     parser.add_argument("--files", type=argparse.FileType(encoding="utf-8"), help="changed files, one a line; - reads them from stdin")
     parser.add_argument("--json", action="store_true", help="print the plan as JSON")
+    parser.add_argument(
+        "--outside", action="store_true",
+        help="for what-to-test.sh: reads `<status> TAB <path>` lines and adds a column: the test targets that a file outside"
+        " the crates reaches, - for none, ? for anything else",
+    )
     args = parser.parse_args()
     rules = load_rules()
+    if args.outside:
+        for line in sys.stdin.read().split("\n"):
+            if path := line.partition("\t")[2]:
+                tests = outside(path, rules)
+                print(line, "?" if tests is None else " ".join(tests) or "-", sep="\t")
+        return
     if args.files:
         plan = make_plan([line.rstrip("\n") for line in args.files if line.strip()], Workspace.read(), rules)
     else:
