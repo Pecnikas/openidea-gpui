@@ -26,6 +26,11 @@ NEXTEST = f"""{AT}  TRY 1 ABRT [   0.006s] (───) ide-host::vcs svn::aborts
 {AT}   DELAY 2/2 by   1.000s (───) ide-host::vcs svn::aborts
 {AT}        PASS [   0.010s] (1/6) ide-host good
 {AT}\x1b[35;1m  TRY 1 FAIL\x1b[0m [   0.010s] (───) \x1b[35;1mide-host\x1b[0m \x1b[36mops::\x1b[0m\x1b[34;1mbad\x1b[0m
+{AT}  TRY 2 FAIL [   0.010s] (3/6) ide-host ops::bad
+{AT}  TRY 2 SEGV [   0.005s] (3/6) ide-host::lang crashes
+{AT}     SIGSEGV [   0.100s] (1/9) ide-dap one_try
+{AT} TRY 2 FL+LK [   1.005s] (2/4) ide-host::vcs svn::leaves_a_process
+{AT}        FAIL [   0.1s] ide-vfs::bin/tool tests::of_a_program
 {AT}  TRY 1 FAIL [   0.008s] (───) ide-host::vcs svn::flaky
 {AT}  TRY 2 ABRT [   0.007s] (2/6) ide-host::vcs svn::aborts
 {AT}  TRY 2 PASS [   0.010s] (4/6) ide-host::vcs svn::flaky
@@ -50,7 +55,15 @@ class FailuresTest(unittest.TestCase):
 
     def test_nextest(self):
         failed, flaky = observe.failures(NEXTEST)
-        self.assertEqual(failed, {("ide-host", "vcs", "svn::aborts"), ("ide-host", "vcs", "svn::hangs"), ("ide-host", "lib", "ops::bad")})
+        self.assertEqual(failed, {
+            ("ide-host", "vcs", "svn::aborts"),
+            ("ide-host", "vcs", "svn::hangs"),
+            ("ide-host", "vcs", "svn::leaves_a_process"),
+            ("ide-host", "lib", "ops::bad"),
+            ("ide-host", "lang", "crashes"),
+            ("ide-dap", "lib", "one_try"),
+            ("ide-vfs", "bin:tool", "tests::of_a_program"),
+        })
         self.assertEqual(flaky, {("ide-host", "vcs", "svn::flaky")})
 
 
