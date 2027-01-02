@@ -110,6 +110,10 @@ def check(plan):
               if not (REPO / "crates" / name).is_dir()]
     if stale:
         sys.exit("scripts/mutants/plan.toml names what is not there any more:\n  " + "\n  ".join(stale))
+    workspace = {p.name for p in (REPO / "crates").iterdir() if (p / "Cargo.toml").is_file()}
+    if forgotten := sorted(workspace - plan["crate"].keys() - plan["left_out"].keys()):
+        sys.exit("In no list of scripts/mutants/plan.toml: " + ", ".join(forgotten)
+                 + "\nGive each a [crate.…] with a tier, or a line with the reason in [left_out].")
 
 
 def silent_targets(crate, name):
@@ -124,10 +128,6 @@ def command_plan(args):
     plan, out = load("plan.toml"), Path(args.out)
     check(plan)
     crates = plan["crate"]
-    workspace = {p.name for p in (REPO / "crates").iterdir() if (p / "Cargo.toml").is_file()}
-    forgotten = sorted(workspace - crates.keys() - plan["left_out"].keys())
-    if forgotten:
-        print("In no list of scripts/mutants/plan.toml: " + ", ".join(forgotten))
 
     diff = out / "changes.diff"
     if args.select == "diff":
