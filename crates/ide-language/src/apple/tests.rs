@@ -198,8 +198,10 @@ const PROJECT: &str = r#"// !$*UTF8*$!
 		B2 = { isa = PBXBuildFile; fileRef = F2; };
 		H = { isa = PBXSourcesBuildPhase; files = (B1, B2); };
 		A = { isa = PBXNativeTarget; name = App; buildPhases = (); fileSystemSynchronizedGroups = (T); productType = "com.apple.product-type.application"; };
-		U = { isa = PBXNativeTarget; name = "App Tests"; buildPhases = (H); productType = "com.apple.product-type.bundle.unit-test"; };
+		U = { isa = PBXNativeTarget; name = "App Tests"; buildConfigurationList = CL; buildPhases = (H); productType = "com.apple.product-type.bundle.unit-test"; };
 		X = { isa = PBXNativeTarget; name = AppUITests; fileSystemSynchronizedGroups = (S); productType = "com.apple.product-type.bundle.ui-testing"; };
+		CL = { isa = XCConfigurationList; buildConfigurations = (C1); };
+		C1 = { isa = XCBuildConfiguration; buildSettings = { PRODUCT_NAME = "$(TARGET_NAME)"; TEST_HOST = "$(BUILT_PRODUCTS_DIR)/App.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/App"; }; name = Debug; };
 		R = { isa = XCRemoteSwiftPackageReference; repositoryURL = "https://github.com/a/Kit.git"; requirement = { kind = upToNextMajorVersion; minimumVersion = 5.0.0; }; };
 		L = { isa = XCLocalSwiftPackageReference; relativePath = Packages/Core; };
 	};
@@ -219,6 +221,9 @@ fn a_project_says_which_target_compiles_a_file() {
     assert_eq!(owners("UITests/Helper.swift"), ["App Tests", "AppUITests"], "a file shared with another target");
     assert_eq!(owners("App/A.swift"), ["App"]);
     assert_eq!(owners("Apple/A.swift"), [""; 0]);
+    let tests = &project.targets[1];
+    assert_eq!(tests.product.as_deref(), Some("App Tests"));
+    assert!(tests.test_host.as_deref().is_some_and(|h| h.ends_with("/App")), "{tests:?}");
     let kinds: Vec<_> = project.targets.iter().map(|t| t.tests).collect();
     assert_eq!(kinds, [None, Some(TestBundle::Unit), Some(TestBundle::Ui)]);
     let packages: Vec<_> =

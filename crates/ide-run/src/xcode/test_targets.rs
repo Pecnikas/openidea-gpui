@@ -17,6 +17,31 @@ pub struct TestTarget {
     pub project: PathBuf,
     pub name: String,
     pub bundle: TestBundle,
+    /// A pattern for `pgrep -f` that finds the process its tests run in; `None` when the project does not say which app
+    /// that is.
+    pub process: Option<String>,
+}
+
+/// `name` in an extended regular expression, where a backslash before any other character has no meaning.
+fn escaped(name: &str) -> String {
+    let special = |c: char| r"\.^$|()[]{}*+?".contains(c);
+    name.chars().flat_map(|c| special(c).then_some('\\').into_iter().chain([c])).collect()
+}
+
+/// Starts with `[/]`, so that the pattern does not match the command line it is written in.
+fn process_of(target: &pbxproj::Target) -> Option<String> {
+    let product = target.product.as_deref().unwrap_or(&target.name);
+    // The executable of an app has its name, at the top of the bundle on iOS and in `Contents/MacOS` on the Mac.
+    let app = |name: &str| {
+        let name = escaped(name);
+        format!(r"[/]{name}\.app/(Contents/MacOS/)?{name}( |$)")
+    };
+    let known = |name: &str| !name.is_empty() && !name.contains("$(");
+    match (target.tests?, &target.test_host) {
+        (TestBundle::Ui, _) => known(product).then(|| app(&format!("{product}-Runner"))),
+        (TestBundle::Unit, Some(host)) => host.rsplit('/').next().filter(|name| known(name)).map(app),
+        (TestBundle::Unit, None) => known(product).then(|| format!(r"[/]xctest .*[/]{}\.xctest", escaped(product))),
+    }
 }
 
 /// The project files read before, by path, with the time and size they had.
@@ -52,7 +77,13 @@ pub fn test_target_of(file: &Path, root: &Path) -> Option<TestTarget> {
             let Some(found) = read(&project) else { continue };
             let target = found.targets.iter().find_map(|t| Some((t, t.tests.filter(|_| t.has(&rel))?)));
             if let Some((target, bundle)) = target {
-                return Some(TestTarget { dir: dir.to_path_buf(), project, name: target.name.clone(), bundle });
+                return Some(TestTarget {
+                    dir: dir.to_path_buf(),
+                    project,
+                    name: target.name.clone(),
+                    bundle,
+                    process: process_of(target),
+                });
             }
         }
     }
@@ -85,9 +116,9 @@ fn tested(target: &str) -> &str {
     name.strip_suffix("UI").or_else(|| name.strip_suffix("Unit")).unwrap_or(name)
 }
 
-/// Runs the test or suite `path` (`[Cart, testTotal]`; empty for the whole target) of `target`, with the scheme that
-/// tests it. `None` when no scheme does.
-pub fn test_config(target: &TestTarget, path: &[String]) -> Option<RunConfig> {
+/// Runs the tests and suites `paths` (`[Cart, testTotal]`; an empty one is the whole target) of `target`, with the
+/// scheme that tests it, as `name`. `None` when no scheme does. Debug attaches to the process of the tests.
+pub fn test_config(target: &TestTarget, paths: &[Vec<String>], name: &str) -> Option<RunConfig> {
     let all = schemes(&target.dir);
     let listed = all.iter().filter_map(|s| Some((s, tests(s, &target.name)?)));
     let own = tested(&target.name);
@@ -102,16 +133,23 @@ pub fn test_config(target: &TestTarget, path: &[String]) -> Option<RunConfig> {
         None => ("-project", &target.project),
     };
     let container = container.file_name()?.to_string_lossy().into_owned();
-    let only = std::iter::once(&target.name).chain(path).map(String::as_str).collect::<Vec<_>>().join("/");
+    let only = |path: &Vec<String>| {
+        let parts: Vec<&str> = std::iter::once(&target.name).chain(path).map(String::as_str).collect();
+        parts.join("/")
+    };
+    let only: Vec<String> = paths.iter().map(only).collect();
+    let mut extras = crate::RunExtras::default();
+    if let Some(process) = &target.process {
+        extras.params.insert(super::TEST_PROCESS_PARAM.into(), process.clone());
+    }
     let mut args = vec!["test".to_owned(), flag.to_owned(), container, "-scheme".to_owned(), scheme.name.clone()];
     if let Some(plan) = plan {
         args.extend(["-testPlan".to_owned(), plan]);
     }
-    args.push(format!("-only-testing:{only}"));
-    let name = path.last().map_or(target.name.as_str(), |last| last.as_str());
+    args.extend(only.iter().map(|only| format!("-only-testing:{only}")));
     Some(RunConfig {
-        id: format!("xcode:gutter:{only}"),
-        name: format!("Test {name}"),
+        id: format!("xcode:gutter:{}:{name}", only.first()?),
+        name: name.to_owned(),
         kind: "xcode-test".into(),
         command: "xcodebuild".into(),
         args,
@@ -119,9 +157,9 @@ pub fn test_config(target: &TestTarget, path: &[String]) -> Option<RunConfig> {
         env: Default::default(),
         detected: false,
         is_test: true,
-        debug_adapter: None,
+        debug_adapter: target.process.as_ref().map(|_| "lldb-dap".to_owned()),
         allow_parallel: false,
-        extras: Default::default(),
+        extras,
     })
 }
 
@@ -157,7 +195,7 @@ mod tests {
 
     fn args(root: &Path, file: &str, path: &[&str]) -> Option<String> {
         let path: Vec<String> = path.iter().map(|p| (*p).to_owned()).collect();
-        test_config(&test_target_of(&root.join(file), root)?, &path).map(|c| c.args.join(" "))
+        test_config(&test_target_of(&root.join(file), root)?, &[path], "x").map(|c| c.args.join(" "))
     }
 
     #[test]
@@ -167,6 +205,10 @@ mod tests {
         write(root, "ios/Shop.xcodeproj/project.pbxproj", PROJECT);
         let found = test_target_of(&root.join("ios/ShopUITests/Login/LoginTests.swift"), root).unwrap();
         assert_eq!((found.name.as_str(), found.bundle, found.dir), ("ShopUITests", TestBundle::Ui, root.join("ios")));
+        assert_eq!(
+            found.process.as_deref(),
+            Some(r"[/]ShopUITests-Runner\.app/(Contents/MacOS/)?ShopUITests-Runner( |$)")
+        );
         assert_eq!(test_target_of(&root.join("ios/Shop/Cart.swift"), root), None);
         assert_eq!(
             args(root, "ios/ShopTests/CartTests.swift", &["CartTests", "testTotal"]).unwrap(),

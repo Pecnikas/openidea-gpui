@@ -1,5 +1,5 @@
 //! Debug an Xcode scheme: on a simulator by attaching LLDB to the app suspended by simctl, on the Mac by
-//! launching what the run built under LLDB.
+//! launching what the run built under LLDB. Tests are attached to as their process appears.
 use super::*;
 use crate::exec::run::Exit;
 use futures::channel::oneshot;
@@ -26,6 +26,9 @@ fn attach(name: String, root: PathBuf, run: RunId, pid: u32) -> ide_dap::LaunchC
     }
 }
 
+/// No test was selected, or its process was not the one the project names.
+const NO_TESTS: &str = "The tests ended before the debugger could attach. The Run window shows their results.";
+
 const FAILED: &str = "The run ended before the app started. The Run window shows why.";
 
 /// The pid the run announces, or how it ended without one. A closed tab ends it as Stop does.
@@ -46,7 +49,7 @@ async fn announced(mut pid: oneshot::Receiver<u32>, mut ended: oneshot::Receiver
 pub(crate) fn translated(message: &str) -> String {
     let (why, said) =
         message.split_once(ide_run::xcode_mac::DEBUGGER_SAID).map_or((message, None), |(w, s)| (w, Some(s)));
-    let why = ide_run::xcode_mac::TEXTS.iter().copied().chain([FAILED]).find_map(|text| {
+    let why = ide_run::xcode_mac::TEXTS.iter().copied().chain([FAILED, NO_TESTS]).find_map(|text| {
         let values = values_of(text, why)?;
         Some(crate::app::locale::messages(text, &values))
     });
@@ -112,6 +115,9 @@ impl Debugger {
                         }
                         if exit.code != Some(0) {
                             return Err(IdeError::unavailable(FAILED));
+                        }
+                        if config.kind == "xcode-test" {
+                            return Err(IdeError::unavailable(NO_TESTS));
                         }
                         // On the Mac the run is only the build: the debugger launches what it left.
                         let config = pending.config;
