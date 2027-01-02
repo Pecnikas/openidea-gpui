@@ -2,6 +2,9 @@
 
 use super::*;
 
+/// How long changes of the editors and of the problems are collected before the MCP server hears of them.
+const MCP_REPORT_AFTER: Duration = Duration::from_millis(300);
+
 /// Asks before `then` loses review comments that no message has.
 pub(super) fn discard_comments(then: impl FnOnce(&mut Window, &mut App) + 'static) -> Prompt {
     let then = std::cell::RefCell::new(Some(then));
@@ -23,7 +26,7 @@ pub(super) fn discard_comments(then: impl FnOnce(&mut Window, &mut App) + 'stati
 
 impl Workspace {
     /// A request of the MCP server for this window: a confirmation waits in line for its dialog; the rest is carried
-    /// out as the user's own action would be (`mcp/requests.ts`), and answered once it started or failed.
+    /// out as the user's own action would be, and answered once it started or failed.
     pub(super) fn mcp_request(
         &mut self,
         id: u32,
@@ -233,7 +236,7 @@ impl Workspace {
             self.mcp_last_text = Some((view.downgrade(), area.tab_of(view, cx).downgrade()));
         }
         self.mcp_report = Some(cx.spawn_in(window, async move |this, cx| {
-            cx.background_executor().timer(Duration::from_millis(300)).await;
+            cx.background_executor().timer(MCP_REPORT_AFTER).await;
             this.update_in(cx, |this, window, cx| this.report_mcp_editors(window, cx)).ok();
         }));
     }
@@ -302,7 +305,7 @@ impl Workspace {
         }
         self.mcp_problems_report = Some(cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(Duration::from_millis(300)).await;
+                cx.background_executor().timer(MCP_REPORT_AFTER).await;
                 let Ok(Some(report)) = this.update(cx, |this, cx| this.report_mcp_problems(cx)) else { return };
                 if report.await.is_err() {
                     let _ = this.update(cx, |this, _| (this.mcp_problems, this.mcp_problems_report) = (None, None));

@@ -3,13 +3,12 @@ use crate::api::Repo;
 use crate::cli;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{Read, Write};
 use std::path::{Component, Path, PathBuf};
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum IgnoreDestination {
     Gitignore,

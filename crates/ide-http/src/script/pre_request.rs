@@ -6,6 +6,7 @@ use crate::cookies::{CookieJar, HttpCookie, RequestCookies};
 use crate::exec::{preview_header, preview_substituted_body, preview_url};
 use crate::parse::BodyPart;
 use crate::script::budget::Budget;
+#[cfg(test)]
 use ide_core::CancellationToken;
 use rquickjs::{Context, Ctx, Exception, Function, Runtime, Value, promise::PromiseState};
 use std::cell::{OnceCell, RefCell};
@@ -176,7 +177,7 @@ pub(crate) fn run_pre_request(input: &PreRequestInput<'_>) -> Result<PreRequestO
         }
         let deadline = Instant::now() + source.remaining;
         input.budget.deadline.set(Some(deadline));
-        eval_script(&source.text, &snap, &input.budget.cancel, deadline)?;
+        eval_script(&source.text, &snap, &input.budget, deadline)?;
         input.budget.deadline.set(None);
     }
     let mut live = snap.live.borrow_mut();
@@ -213,7 +214,7 @@ pub(crate) fn run_http_pre_request(
         .iter()
         .map(|script| match script {
             crate::parse::Script::Inline(source) => {
-                crate::ScriptSource { text: source.clone(), remaining: super::HANDLER_BUDGET }
+                crate::ScriptSource { text: source.clone(), remaining: super::SCRIPT_TIME }
             }
             crate::parse::Script::File(path) => panic!("inline scripts only, got {path}"),
         })
@@ -236,12 +237,8 @@ pub(crate) fn run_http_pre_request(
     })
 }
 
-fn eval_script(
-    source: &str,
-    snap: &Rc<Snap>,
-    cancel: &CancellationToken,
-    deadline: Instant,
-) -> Result<(), PreRequestError> {
+fn eval_script(source: &str, snap: &Rc<Snap>, budget: &Budget, deadline: Instant) -> Result<(), PreRequestError> {
+    let cancel = &budget.cancel;
     let runtime = Runtime::new().map_err(|e| fail(&e.to_string(), &[]))?;
     runtime.set_memory_limit(HANDLER_MEMORY);
     runtime.set_max_stack_size(HANDLER_STACK);
@@ -288,7 +285,7 @@ fn eval_script(
         }
         let logs = || snap.live.borrow().logs.clone();
         if Instant::now() >= deadline {
-            return Err(fail("timed out after 500 ms", &logs()));
+            return Err(fail(&budget.timed_out(), &logs()));
         }
         if flags.full.load(Ordering::Relaxed) {
             return Err(fail("out of memory (64 MB native work limit)", &logs()));
@@ -811,7 +808,7 @@ fn previews_and_digests_release_temporary_space() {
     let source = crate::ScriptSource {
         text: "for (let i=0; i<10; i++) crypto.sha256().updateWithText(request.body.tryGetSubstituted()).digest();"
             .into(),
-        remaining: super::HANDLER_BUDGET,
+        remaining: super::SCRIPT_TIME,
     };
     run_pre_request(&PreRequestInput {
         scripts: &[source],

@@ -224,13 +224,13 @@ fn installed(draft: &Entity<Draft>, _: PageScope, _: &mut Window, cx: &mut App) 
 }
 
 /// Pins `version` as choosing it in the picker does, for tests.
-#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub fn pin_for_test(draft: &Entity<Draft>, version: &str, cx: &mut App) {
     load(draft, Some(version.to_owned()), cx);
 }
 
 /// The SDK the page shows and what it warns about, for tests.
-#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub fn shown_for_test(cx: &App) -> Option<(Option<String>, Vec<String>)> {
     let status = cx.try_global::<State>()?.answer.as_ref()?.as_ref().ok()?;
     Some((status.effective.clone(), problems(status)))

@@ -5,15 +5,17 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
 use std::sync::Arc;
 
+const LOOPBACK: &str = "127.0.0.1";
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Port(pub String, pub u16);
 
 impl Port {
     pub fn local(number: u16) -> Self {
-        Self("127.0.0.1".into(), number)
+        Self(LOOPBACK.into(), number)
     }
     pub fn label(&self) -> String {
-        if self.0 == "127.0.0.1" { self.1.to_string() } else { format!("{}:{}", self.0, self.1) }
+        if self.0 == LOOPBACK { self.1.to_string() } else { format!("{}:{}", self.0, self.1) }
     }
 }
 
@@ -55,7 +57,7 @@ impl Transport {
     pub async fn forward(&self, port: &Port) -> IdeResult<Tunnel> {
         match self {
             Self::Ssh { session, .. } => {
-                ide_ssh::Tunnel::listen_on(session.clone(), Some(port.1), "127.0.0.1", port.1).await.map(Tunnel::Ssh)
+                ide_ssh::Tunnel::listen_on(session.clone(), Some(port.1), LOOPBACK, port.1).await.map(Tunnel::Ssh)
             }
             Self::Container(c) => c.forward(port).await,
             Self::Wsl(_) => Ok(Tunnel::Shared(port.1)),

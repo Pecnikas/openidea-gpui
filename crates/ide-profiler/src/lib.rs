@@ -40,7 +40,6 @@ pub use plan::{DOTNET_TRACE_MIN, dotnet_trace_supported, prepare};
 use ide_core::{IdeError, IdeResult, IpcPath};
 use ide_run::RunConfig;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashMap};
 use std::io::{BufReader, Read};
 use std::path::{Path, PathBuf};
@@ -48,7 +47,7 @@ use std::process::{Command, Stdio};
 use tree::TreeBuilder;
 
 /// What a profile measures.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProfileMode {
     /// Sampled CPU time.
@@ -60,7 +59,7 @@ pub enum ProfileMode {
     LiveObjects,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProfileFrameKind {
     /// A function; `file` / `line` locate its source.
@@ -70,7 +69,7 @@ pub enum ProfileFrameKind {
     AllocatedType,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileFrame {
     pub name: String,
@@ -81,7 +80,7 @@ pub struct ProfileFrame {
 }
 
 /// A call-tree node; node 0 is the synthetic root (`all`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileNode {
     /// Index into [`Profile::frames`].
@@ -95,7 +94,7 @@ pub struct ProfileNode {
 }
 
 /// Per-function totals (a recursive function's samples count once in `total`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MethodStat {
     pub frame: u32,
@@ -110,7 +109,7 @@ pub struct MethodStat {
 /// What one function spent when called from another, as a call-graph profiler (cProfile)
 /// records it. Sampling profilers leave [`Profile::calls`] empty; their callers and callees
 /// come from the call tree.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CallEdge {
     /// Index into [`Profile::frames`].
@@ -124,7 +123,7 @@ pub struct CallEdge {
     pub primitive_calls: f64,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Profile {
     /// `node --cpu-prof`, `yappi`, `cProfile`, `py-spy`, `async-profiler`, `perf`.
@@ -143,14 +142,13 @@ pub struct Profile {
     pub calls: Vec<CallEdge>,
     /// The program's own binaries (perf) that were built without debug info: their frames have names but no source.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    #[specta(optional)]
     pub without_debug_info: Vec<IpcPath>,
     /// The threads of a yappi run, busiest first; empty when the profiler does not tell them apart.
     pub threads: Vec<ProfileThread>,
 }
 
 /// A thread of a yappi run. Its own profile is `collect`ed with the spec's `thread` set to `id`.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfileThread {
     pub id: u32,
@@ -160,7 +158,7 @@ pub struct ProfileThread {
 }
 
 /// Where a prepared run's profile will be, and how to read it.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ProfileSpec {
     /// Every `*.cpuprofile` in `dir` (one per Node.js process). Processes that
@@ -205,7 +203,7 @@ pub enum ProfileSpec {
 }
 
 /// A command line that installs a missing profiler.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ProfilerInstall {
     pub command: String,
@@ -213,7 +211,7 @@ pub struct ProfilerInstall {
     pub cwd: Option<IpcPath>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum ProfilePrepared {
     Ready { profiler: String, launch: Box<RunConfig>, spec: ProfileSpec },

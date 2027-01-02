@@ -8,11 +8,10 @@ pub use ide_core::FileMove;
 use ide_core::{FileEdit, IdeError, IdeResult, WorkspaceEdit};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
 /// What [`FileMoves::undo`] did.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UndoOutcome {
     /// Moves reverted (each `from` is the original location again).

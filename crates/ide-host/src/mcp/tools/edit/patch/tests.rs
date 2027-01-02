@@ -592,3 +592,28 @@ fn mode_changes_and_copies_do_not_fail_the_patch() {
     }
     assert_eq!(ops[1].path(), "c.txt");
 }
+
+#[test]
+fn lines_added_at_the_end_keep_their_missing_newline() {
+    let patch = "--- a/x\n+++ b/x\n@@ -1,0 +2 @@\n+b\n\\ No newline at end of file\n";
+    assert_eq!(apply_patch("a\n", patch).unwrap(), "a\nb");
+}
+
+#[test]
+fn removed_dashes_before_added_pluses_are_no_file_header() {
+    let hunk = "--- a/x\n+++ b/x\n@@ -1,2 +1,2 @@\n--- old comment\n+++ counter\n end\n";
+    assert_eq!(apply_patch("-- old comment\nend\n", hunk).unwrap(), "++ counter\nend\n");
+    let last = "--- a/x\n+++ b/x\n@@ -1 +1 @@\n--- one\n+++ two\n@@ -3 +3 @@\n-c\n+d\n";
+    assert_eq!(apply_patch("-- one\nb\nc\n", last).unwrap(), "++ two\nb\nd\n");
+    // The next file, after a hunk whose counts are too high.
+    let two = "--- a/x\n+++ b/x\n@@ -1,9 +1,9 @@\n-a\n+b\n--- a/y\n+++ b/y\n@@ -1 +1 @@\n-c\n+d\n";
+    assert_eq!(parse(two).unwrap().iter().map(FileOp::path).collect::<Vec<_>>(), ["x", "y"]);
+}
+
+#[test]
+fn a_line_number_past_the_end_of_numbers_is_only_a_hint() {
+    for start in [isize::MAX as usize, usize::MAX] {
+        let patch = format!("--- a/x\n+++ b/x\n@@ -{start},0 +1 @@\n+b\n");
+        assert_eq!(apply_patch("a\n", &patch).unwrap(), "a\nb\n");
+    }
+}

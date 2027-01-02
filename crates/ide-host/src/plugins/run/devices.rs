@@ -25,7 +25,6 @@ use ide_extension::{
 use ide_language::ProgramPin;
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -80,7 +79,7 @@ impl Decl {
 }
 
 /// A device provider of an enabled plugin, as the UI sees it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DeviceProvider {
     pub plugin_id: String,
@@ -95,7 +94,7 @@ pub struct DeviceProvider {
 }
 
 /// One device a provider listed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
     pub id: String,

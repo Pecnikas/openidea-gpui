@@ -1,7 +1,6 @@
-//! Create Test for Python and Ruby (`pythonCreateTest.ts`, `pythonTests.ts` `pytestStubEdit`, `testNaming.ts`): where
-//! the test of a module goes (`tests/` for Python, `spec/` or `test/` mirroring `lib/` and `app/` for Ruby), the
-//! pytest or unittest stubs of the functions and methods chosen in a small dialog, written to a new test file or added
-//! to the existing one, and the Minitest or RSpec skeleton of a Ruby class.
+//! Create Test for Python and Ruby: where the test of a module goes (`tests/` for Python, `spec/` or `test/` mirroring
+//! `lib/` and `app/` for Ruby), the pytest or unittest stubs of the functions and methods chosen in a small dialog,
+//! written to a new test file or added to the existing one, and the Minitest or RSpec skeleton of a Ruby class.
 
 use crate::ui::dialog;
 use crate::ui::theme::{self, metrics};
@@ -699,8 +698,6 @@ fn push_block(text: &mut String, block: &str) {
     }
     text.push_str(block);
 }
-
-// --- the dialog --------------------------------------------------------------------------------------------------
 
 /// What the dialog collects.
 #[derive(Clone, Debug, PartialEq, Eq)]

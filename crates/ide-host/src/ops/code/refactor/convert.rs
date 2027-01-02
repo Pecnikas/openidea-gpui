@@ -7,11 +7,10 @@ use ide_language::Syntax;
 use ide_workspace::file_moves::read_text;
 use ide_workspace::{Documents, FolderCleanup};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::Path;
 
 /// A line of the converted file, 0-based, as it reads before the conversion.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportLine {
     pub line: u32,
@@ -19,7 +18,7 @@ pub struct ImportLine {
 }
 
 /// What converting one Python file or package would do.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PythonConversion {
     /// The module becomes a package (otherwise the package becomes a module).

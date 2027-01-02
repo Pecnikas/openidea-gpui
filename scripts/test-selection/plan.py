@@ -251,6 +251,9 @@ def _select(plan, files, rules, before, after):
     members = set(workspace.targets)
     locks = before("Cargo.lock"), after("Cargo.lock")
     for path in files:
+        if matches(path, rules["everything"]["paths"]):
+            plan.select_everything(path)
+            continue
         known = False
         for rule in rules["input"]:
             if matches(path, rule["paths"]):

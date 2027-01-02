@@ -2,8 +2,8 @@
 //! `@SerialName` where a property is not named as its key, `null` as the default of what the sample does not always
 //! have, and where in the file they go together with the imports they need.
 
-use crate::lang::json::jsontypes::{self, Choice, Lang, Tree, Ty, order};
 use crate::lang::jvm::jvmtargets::{blank, literals};
+use ide_codegen::jsontypes::{self, Choice, Lang, Tree, Ty, order};
 use regex::Regex;
 use std::collections::HashSet;
 use std::ops::Range;
