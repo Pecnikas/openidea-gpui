@@ -325,6 +325,20 @@ pub fn replace_file_bytes(path: &Path, data: &[u8]) -> IdeResult<()> {
 pub fn create_dir(path: &Path) -> IdeResult<()> {
     ops::create_dir(path)
 }
+/// The permission bits of `path` (Unix), `None` when unknown.
+pub fn file_mode(path: &Path) -> Option<u32> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o7777)
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+        None
+    }
+}
+
 /// Sets or clears the file's writable bit (owner write when making it writable).
 pub fn set_writable(path: &Path, writable: bool) -> IdeResult<()> {
     ops::set_writable(path, writable)
