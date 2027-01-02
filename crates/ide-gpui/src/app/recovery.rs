@@ -36,20 +36,6 @@ pub struct Entry {
     pub mode: Option<u32>,
 }
 
-/// The permission bits of `path` (Unix), `None` when unknown.
-fn file_mode(path: &Path) -> Option<u32> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt as _;
-        std::fs::metadata(path).ok().map(|m| m.permissions().mode() & 0o7777)
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
-        None
-    }
-}
-
 pub struct Found {
     pub file: PathBuf,
     pub entry: Entry,
@@ -102,8 +88,8 @@ impl Store {
         }
     }
 
-    pub fn write(&self, root: &Path, path: &Path, base: Option<u64>, text: String) {
-        let mode = file_mode(path);
+    /// `mode`: the permission bits of the file on its own machine, see [`Entry::mode`].
+    pub fn write(&self, root: &Path, path: &Path, base: Option<u64>, text: String, mode: Option<u32>) {
         let entry =
             Entry { root: root.to_path_buf(), path: path.to_path_buf(), base, text, lock: self.lock.clone(), mode };
         self.send(Cmd::Write(self.dir.join(file_name(root, path)), Box::new(entry)));
@@ -238,9 +224,9 @@ impl Recovery {
         *self.root.borrow_mut() = root;
     }
 
-    pub fn write(&self, path: &Path, base: Option<u64>, text: String) {
+    pub fn write(&self, path: &Path, base: Option<u64>, text: String, mode: Option<u32>) {
         if let Some(root) = self.root.borrow().as_deref() {
-            self.store.write(root, path, base, text);
+            self.store.write(root, path, base, text, mode);
         }
     }
 
