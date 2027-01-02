@@ -1,9 +1,44 @@
 //! JSON files with what the user made by hand (lists, bookmarks, connections): a damaged one is not an empty one.
 
 use crate::{IdeError, IdeResult};
+use parking_lot::Mutex;
 use serde::de::DeserializeOwned;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+
+/// A damaged file that was moved: `file` is free for a new one, `aside` holds what it was.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Kept {
+    pub file: PathBuf,
+    pub aside: PathBuf,
+}
+
+enum Hearing {
+    /// Nobody listens yet: what moved so far, as the stores load before there is a window.
+    Waiting(Vec<Kept>),
+    By(Box<dyn Fn(Kept) + Send>),
+}
+
+static HEARING: Mutex<Hearing> = Mutex::new(Hearing::Waiting(Vec::new()));
+
+/// Tells `listener` of every file that [moved aside](tell_kept), once each, those of before this call first. It runs
+/// on the thread of the store, which may hold its lock: hand the news over and return.
+pub fn on_kept(listener: impl Fn(Kept) + Send + 'static) {
+    let mut hearing = HEARING.lock();
+    if let Hearing::Waiting(before) = &mut *hearing {
+        std::mem::take(before).into_iter().for_each(&listener);
+    }
+    *hearing = Hearing::By(Box::new(listener));
+}
+
+/// Says that a store moved `file` to `aside`; [`keep_unless`] does so itself.
+pub fn tell_kept(file: &Path, aside: &Path) {
+    let kept = Kept { file: file.to_owned(), aside: aside.to_owned() };
+    match &mut *HEARING.lock() {
+        Hearing::Waiting(before) => before.push(kept),
+        Hearing::By(listener) => listener(kept),
+    }
+}
 
 /// The value in `file`, `None` when there is no file. Damaged and unreadable files are errors that name the file.
 pub fn read_json<T: DeserializeOwned>(file: &Path) -> IdeResult<Option<T>> {
@@ -25,8 +60,21 @@ pub fn read(file: &Path) -> IdeResult<Option<Vec<u8>>> {
     }
 }
 
+/// Call before anything else for a file whose number in `field` says its format: a newer version of the app may have
+/// written what this one takes for damage, so a number above `supported` is an error and the file stays as it is.
+pub fn refuse_newer(file: &Path, field: &str, supported: u32) -> IdeResult<()> {
+    let value = read(file)?.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    match value.and_then(|v| v.get(field)?.as_u64()) {
+        Some(found) if found > u64::from(supported) => Err(IdeError::invalid(format!(
+            "{} is from a newer version of OpenIDEA: unsupported schema version {found} (supported <= {supported})",
+            file.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Call before `file` is replaced by a store that starts empty when it cannot load it: a file that is no `T` moves to
-/// a free name beside it, which is returned. One that cannot be read is an error, as nobody has seen what it holds.
+/// a free name beside it, which is returned. Of a link the target moves, so the next write goes there again. One that cannot be read is an error, as nobody has seen what it holds.
 pub fn keep_damaged<T: DeserializeOwned>(file: &Path) -> IdeResult<Option<PathBuf>> {
     keep_unless(file, |bytes| serde_json::from_slice::<T>(bytes).map(drop).map_err(|e| e.to_string()))
 }
@@ -34,12 +82,14 @@ pub fn keep_damaged<T: DeserializeOwned>(file: &Path) -> IdeResult<Option<PathBu
 /// [`keep_damaged`] for another format: `check` says what is wrong with the bytes.
 pub fn keep_unless(file: &Path, check: impl FnOnce(&[u8]) -> Result<(), String>) -> IdeResult<Option<PathBuf>> {
     let Some(Err(damage)) = read(file)?.map(|bytes| check(&bytes)) else { return Ok(None) };
+    let file = &if file.is_symlink() { dunce::canonicalize(file)? } else { file.to_owned() };
     let name = file.file_name().unwrap_or_default().to_string_lossy();
     let free =
         |n: u32| file.with_file_name(if n == 1 { format!("{name}.damaged") } else { format!("{name}.damaged-{n}") });
     let aside = (1..).map(free).find(|p| !p.exists()).unwrap_or_else(|| free(1));
     std::fs::rename(file, &aside)?;
     tracing::warn!("{} is damaged ({damage}): kept as {}", file.display(), aside.display());
+    tell_kept(file, &aside);
     Ok(Some(aside))
 }
 
@@ -74,6 +124,25 @@ mod tests {
     }
 
     #[test]
+    fn only_a_higher_format_is_from_a_newer_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state.json");
+        assert!(refuse_newer(&file, "version", 1).is_ok());
+        for (text, newer) in [
+            (r#"{"version": 2, "items": [{"kind": "unknown"}]}"#, true),
+            (r#"{"version": 1}"#, false),
+            (r#"{"items": []}"#, false),
+            (r#"{"version": "2"}"#, false),
+            (r#"{"version": 2, "#, false),
+            ("[2]", false),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(refuse_newer(&file, "version", 1).is_err(), newer, "{text}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
+    }
+
+    #[test]
     fn a_file_cut_anywhere_is_damaged() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("lists.json");
@@ -93,5 +162,24 @@ mod tests {
         assert!(read_json::<Lists>(&file).is_err());
         assert!(keep_damaged::<Lists>(&file).is_err());
         assert!(file.is_dir());
+    }
+
+    #[test]
+    fn whoever_listens_hears_of_each_moved_file_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let damage = |name: &str| {
+            let file = dir.path().join(name);
+            std::fs::write(&file, "{").unwrap();
+            let aside = keep_damaged::<Lists>(&file).unwrap().unwrap();
+            assert_eq!(keep_damaged::<Lists>(&file).unwrap(), None);
+            Kept { file, aside }
+        };
+        let before = damage("before.json");
+        let (tx, heard) = std::sync::mpsc::channel();
+        on_kept(move |kept| drop(tx.send(kept)));
+        let after = damage("after.json");
+        // Other tests of this process move files too.
+        let heard: Vec<_> = heard.try_iter().filter(|k| k.file.starts_with(dir.path())).collect();
+        assert_eq!(heard, [before, after]);
     }
 }

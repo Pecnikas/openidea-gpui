@@ -14,10 +14,11 @@ paths = [
   ".agents/**", ".claude/**", ".codex/**", ".impeccable/**", ".githooks/**",
   ".github/ISSUE_TEMPLATE/**", ".github/assets/**", ".github/pull_request_template.md", ".github/dependabot.yml",
   ".github/workflows/cancel-on-close.yml", ".github/workflows/e2e.yml", ".github/workflows/platform-tests.yml",
-  ".github/workflows/pr-check.yml", ".github/workflows/windows.yml",
+  ".github/workflows/pr-check.yml", ".github/workflows/windows.yml", ".github/workflows/nightly-suites.yml",
+  ".github/scripts/pack-suite.sh", ".github/scripts/junit-summary.py",
   # Started by hand, by the nightly run or by the hooks, never by ci.yml.
   "deny.toml", "vendor/README.md", "testenv/**", "scripts/mutants/**", "scripts/flaky-hunt.py",
-  "scripts/fuzz.py", "fuzz/Cargo.*", "fuzz/plan.toml", "fuzz/.git*", "fuzz/fuzz_targets/**",
+  "scripts/coverage.py", "scripts/fuzz.py", "fuzz/Cargo.*", "fuzz/plan.toml", "fuzz/.git*", "fuzz/fuzz_targets/**",
   "scripts/check-contribution.pl", "scripts/selfhost-runner/**",
 ]
 
@@ -89,10 +90,6 @@ crates = ["ide-language", "ide-gpui"]
 
 # Against the direction of the dependencies: ide-host reads these of the crate above it.
 [[input]]
-paths = ["crates/ide-gpui/Cargo.toml"]
-crates = ["ide-host"]
-
-[[input]]
 paths = ["crates/ide-gpui/src/**/keymap.rs"]
 tests = ["ide-host"]
 
@@ -100,6 +97,21 @@ tests = ["ide-host"]
 [[input]]
 paths = ["crates/**/*.rs", "testenv/suites/**"]
 tests = ["ide-core:ignored_tests"]
+
+# Looks at the version of every crate.
+[[input]]
+paths = ["Cargo.toml", "crates/*/Cargo.toml"]
+tests = ["ide-core:one_version"]
+
+# Looks for every crate on the page of the crates.
+[[input]]
+paths = ["docs/en/contribute/architecture/crates.mdx", "crates/*/Cargo.toml"]
+tests = ["ide-core:crates_page"]
+
+# Looks for what the base of the app refers to.
+[[input]]
+paths = ["crates/ide-gpui/src/**"]
+tests = ["ide-core:gpui_base_layer"]
 
 # Looks for test files that no test binary has.
 [[input]]
@@ -170,7 +182,7 @@ packages = ["ide-host", "ide-lsp"]
 [jobs.linux-rest]
 except = ["ide-host", "ide-lsp", "ide-gpui"]
 # Selected by nearly every change, and seconds long: not worth a job of half an hour.
-ignore = ["ide-core:ignored_tests", "ide-core:test_modules", "ide-core:nextest_filters"]
+ignore = ["ide-core:ignored_tests", "ide-core:test_modules", "ide-core:nextest_filters", "ide-core:gpui_base_layer"]
 
 [jobs.linux-gpui]
 packages = ["ide-gpui"]

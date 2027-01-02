@@ -584,12 +584,7 @@ const CURL_BAD_ARGUMENT: i32 = 43;
 fn curl_would_retry(status: std::process::ExitStatus, stderr: &str) -> bool {
     match status.code() {
         Some(5 | 6 | 28) => true,
-        Some(22) => stderr.lines().any(|line| {
-            let line = line.trim_end();
-            ["408", "429", "500", "502", "503", "504"]
-                .iter()
-                .any(|code| line.ends_with(&format!("returned error: {code}")))
-        }),
+        Some(22) => matches!(http_status(stderr), Some(408 | 429 | 500 | 502..=504)),
         _ => false,
     }
 }
@@ -613,9 +608,12 @@ fn pause(pause: Duration, cancel: &CancellationToken) {
     }
 }
 
-/// The status curl's `-f` message reports ("The requested URL returned error: 404").
+/// The status curl's `-f` message reports ("The requested URL returned error: 404"). Older ones add the reason an
+/// HTTP/1.1 server gave ("404 Not Found").
 fn http_status(stderr: &str) -> Option<u16> {
-    stderr.lines().find_map(|line| line.trim_end().rsplit_once("returned error: ")?.1.parse().ok())
+    stderr.lines().find_map(|line| {
+        line.rsplit_once("returned error: ")?.1.split(|c: char| !c.is_ascii_digit()).next()?.parse().ok()
+    })
 }
 
 fn is_http_404(stderr: &str) -> bool {

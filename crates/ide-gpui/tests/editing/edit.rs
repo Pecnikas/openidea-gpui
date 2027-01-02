@@ -1,4 +1,4 @@
-//! Editing commands through the real keys of the web keymap.
+//! Editing commands through the real keys of the keymap.
 
 use crate::common;
 

@@ -26,6 +26,7 @@ use agents::discard_comments;
 use gitlab::GitLabDialogs;
 use opening::resolve_start;
 use render::CornerDrag;
+pub use reported::watch_kept_files;
 pub use toolwindows::{ToolId, bottom_max};
 use trust::{answer, granted_consent};
 
@@ -884,7 +885,7 @@ impl Workspace {
                         .map(|view| view.path.clone())
                         .collect();
                     let manifests: Vec<PathBuf> =
-                        back.iter().filter(|p| crate::lang::web::npm::npminstall::watched(p)).cloned().collect();
+                        back.iter().filter(|p| ide_buildfiles::npminstall::watched(p)).cloned().collect();
                     if !manifests.is_empty() {
                         this.check_npm_install(Some(manifests), cx);
                     }
@@ -1349,6 +1350,7 @@ impl Workspace {
         let windows = cx.default_global::<Windows>();
         windows.list.retain(|(_, w)| w.upgrade().is_some());
         windows.list.push(me);
+        cx.defer(reported::show_kept_files);
         cx.on_release(move |this, cx| {
             crate::edit::recorder::release(own, cx);
             if this.presentation_zoom.is_some() {
