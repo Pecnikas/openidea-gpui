@@ -3,12 +3,15 @@
 //! Read from the files themselves, no Gradle run.
 
 use ide_text::{line_end, line_start};
+use parking_lot::Mutex;
 use regex::Regex;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::path::{Path, PathBuf};
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock, OnceLock};
+use std::time::SystemTime;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Section {
     Versions,
     Libraries,
@@ -35,6 +38,50 @@ pub struct Catalog {
     pub entries: Vec<Entry>,
 }
 
+/// A catalog as its file was last read.
+#[derive(Debug)]
+pub struct CatalogFile {
+    pub catalog: Catalog,
+    text: String,
+    /// The file as TOML, for what the entries stand for; `None` inside when it is none.
+    doc: OnceLock<Option<toml::Table>>,
+}
+
+impl CatalogFile {
+    /// What `entry` stands for, as [`resolved_in`] says.
+    pub fn resolved(&self, entry: &Entry) -> Option<Vec<String>> {
+        resolved_in(self.doc.get_or_init(|| toml::from_str(&self.text).ok()).as_ref()?, entry)
+    }
+}
+
+/// When a file was written, and its length: another one has to be read again.
+type Revision = (Option<SystemTime>, u64);
+/// By the file and the catalog's name.
+type Files = HashMap<(PathBuf, String), (Revision, Arc<CatalogFile>)>;
+
+/// More catalogs than the builds somebody works on have; those of closed projects go when it is full.
+const KEPT_FILES: usize = 32;
+
+/// The catalog `name` in the file `path`, read once for each revision of the file.
+fn read(name: &str, path: &Path) -> Option<Arc<CatalogFile>> {
+    static FILES: LazyLock<Mutex<Files>> = LazyLock::new(Default::default);
+    // Before the text: a file written in between is read again the next time.
+    let about = std::fs::metadata(path).ok()?;
+    let revision = (about.modified().ok(), about.len());
+    let key = (path.to_path_buf(), name.to_owned());
+    if let Some((_, file)) = FILES.lock().get(&key).filter(|(of, _)| *of == revision) {
+        return Some(file.clone());
+    }
+    let text = std::fs::read_to_string(path).ok()?;
+    let file = Arc::new(CatalogFile { catalog: parse(name, path, &text), text, doc: OnceLock::new() });
+    let mut files = FILES.lock();
+    if files.len() >= KEPT_FILES {
+        files.clear();
+    }
+    files.insert(key, (revision, file.clone()));
+    Some(file)
+}
+
 fn section_of(name: &str) -> Option<Section> {
     match name {
         "versions" => Some(Section::Versions),
@@ -48,6 +95,7 @@ fn section_of(name: &str) -> Option<Section> {
 /// Top-level keys of the catalog's four tables, with where they are declared.
 pub fn parse(name: &str, path: &Path, text: &str) -> Catalog {
     let mut entries: Vec<Entry> = Vec::new();
+    let mut known: HashSet<(Section, String)> = HashSet::new();
     let mut section: Option<Section> = None;
     let mut depth = 0usize;
     for (line, raw) in text.lines().enumerate() {
@@ -73,7 +121,7 @@ pub fn parse(name: &str, path: &Path, text: &str) -> Catalog {
                 let after = &raw[col + alias.len()..];
                 if let Some((_, value)) = after.split_once('=') {
                     let value = value.split(" #").next().unwrap_or("").trim().to_owned();
-                    if !entries.iter().any(|e| e.section == sec && e.alias == alias) {
+                    if known.insert((sec, alias.clone())) {
                         let col = raw[..col].encode_utf16().count() as u32;
                         entries.push(Entry { section: sec, alias, line: line as u32, col, value });
                     }
@@ -204,9 +252,9 @@ pub fn build_root(script: &Path, root: &Path) -> (PathBuf, Option<String>) {
     (root.to_path_buf(), None)
 }
 
-/// The catalogs a build script sees from files: those declared in its build's settings, and `libs` from
-/// `gradle/libs.versions.toml` unless settings name another `libs`. Published catalogs are left to the caller.
-pub fn file_catalogs(script: &Path, root: &Path) -> (Vec<Catalog>, Vec<Declared>) {
+/// The root of the build of `script` and the catalogs it declares: those of its settings, and `libs` from
+/// `gradle/libs.versions.toml` unless settings name another `libs`.
+fn declared(script: &Path, root: &Path) -> (PathBuf, Vec<Declared>) {
     let (build_root, settings) = build_root(script, root);
     let mut declared = declared_catalogs(settings.as_deref().unwrap_or(""));
     if !declared
@@ -215,20 +263,34 @@ pub fn file_catalogs(script: &Path, root: &Path) -> (Vec<Catalog>, Vec<Declared>
     {
         declared.push(Declared::File { name: "libs".into(), file: "gradle/libs.versions.toml".into() });
     }
+    (build_root, declared)
+}
+
+fn in_build(build_root: &Path, file: &str) -> PathBuf {
+    build_root.join(file.trim_start_matches("./"))
+}
+
+/// The catalogs a build script sees from files. Published catalogs are left to the caller.
+pub fn file_catalogs(script: &Path, root: &Path) -> (Vec<Arc<CatalogFile>>, Vec<Declared>) {
+    let (build_root, declared) = declared(script, root);
     let mut catalogs = Vec::new();
     let mut published = Vec::new();
     for d in declared {
         match d {
-            Declared::File { name, file } => {
-                let path = build_root.join(file.trim_start_matches("./"));
-                if let Ok(text) = std::fs::read_to_string(&path) {
-                    catalogs.push(parse(&name, &path, &text));
-                }
-            }
+            Declared::File { name, file } => catalogs.extend(read(&name, &in_build(&build_root, &file))),
             other => published.push(other),
         }
     }
     (catalogs, published)
+}
+
+/// The one of [`file_catalogs`] that is called `name`; no other is read.
+pub fn file_catalog(script: &Path, root: &Path, name: &str) -> Option<Arc<CatalogFile>> {
+    let (build_root, declared) = declared(script, root);
+    declared.iter().find_map(|d| match d {
+        Declared::File { name: own, file } if own == name => read(name, &in_build(&build_root, file)),
+        _ => None,
+    })
 }
 
 /// Whether `path` is a Gradle build script.
@@ -236,11 +298,10 @@ pub fn is_script(path: &Path) -> bool {
     path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.ends_with(".gradle.kts") || n.ends_with(".gradle"))
 }
 
-/// The catalog entry of the accessor at UTF-16 column `col` of `line` in a script, among `catalogs`.
-pub fn lookup<'a>(catalogs: &'a [Catalog], line: &str, byte: usize) -> Option<(&'a Catalog, &'a Entry)> {
-    let (_, _, segments) = chain_at(line, byte)?;
-    let catalog = catalogs.iter().find(|c| c.name == segments[0])?;
-    Some((catalog, entry(catalog, &segments[1..])?))
+/// The value of `alias` in a table of a catalog. Gradle takes `-`, `_` and `.` in an alias for the same separator.
+fn aliased<'a>(table: &'a toml::Table, alias: &str) -> Option<&'a toml::Value> {
+    let same = |k: &str| accessor_segments(k) == accessor_segments(alias);
+    table.get(alias).or_else(|| table.iter().find(|(k, _)| same(k)).map(|(_, v)| v))
 }
 
 /// A version as Gradle reads it: a string, `{ ref = "alias" }`, or a rich version (`{ strictly = "[1,2[", prefer = "1.5" }`).
@@ -249,10 +310,7 @@ fn version_text(value: &toml::Value, versions: Option<&toml::Value>) -> Option<S
         toml::Value::String(s) => Some(s.clone()),
         toml::Value::Table(t) => {
             if let Some(alias) = t.get("ref").and_then(|r| r.as_str()) {
-                // Gradle takes `-`, `_` and `.` in an alias for the same separator.
-                let same = |k: &str| accessor_segments(k) == accessor_segments(alias);
-                let found = versions?.as_table()?.iter().find(|(k, _)| same(k))?.1;
-                return version_text(found, None);
+                return version_text(aliased(versions?.as_table()?, alias)?, None);
             }
             let rich: Vec<String> = ["strictly", "require", "prefer"]
                 .iter()
@@ -286,7 +344,8 @@ pub fn complete(script: &Path, root: &Path, text: &str, pos: usize) -> Option<(R
     if pos - start < at {
         return None;
     }
-    let catalog = file_catalogs(script, root).0.into_iter().find(|c| c.name == name)?;
+    let file = file_catalog(script, root, name)?;
+    let catalog = &file.catalog;
     let mut section = Section::Libraries;
     for (word, other) in TABLES {
         if line[at..pos - start].strip_prefix(word).is_some_and(|rest| rest.starts_with('.')) {
@@ -294,19 +353,19 @@ pub fn complete(script: &Path, root: &Path, text: &str, pos: usize) -> Option<(R
             at += word.len() + 1;
         }
     }
-    let doc = std::fs::read_to_string(&catalog.path).ok().and_then(|t| toml::from_str::<toml::Table>(&t).ok());
     let mut found: Vec<Accessor> = Vec::new();
+    let mut known = HashSet::new();
     for entry in catalog.entries.iter().filter(|e| e.section == section) {
         let accessor = accessor_segments(&entry.alias).join(".");
-        if !accessor.is_empty() && !found.iter().any(|(known, _)| *known == accessor) {
-            let detail = doc.as_ref().and_then(|d| resolved_in(d, entry)).unwrap_or_default().join(", ");
+        if !accessor.is_empty() && known.insert(accessor.clone()) {
+            let detail = file.resolved(entry).unwrap_or_default().join(", ");
             found.push((accessor, detail));
         }
     }
     if section == Section::Libraries {
-        let file = catalog.path.file_name().unwrap_or_default().to_string_lossy();
+        let origin = catalog.path.file_name().unwrap_or_default().to_string_lossy();
         for (word, _) in TABLES.iter().filter(|(_, other)| catalog.entries.iter().any(|e| e.section == *other)) {
-            found.push(((*word).to_owned(), file.clone().into_owned()));
+            found.push(((*word).to_owned(), origin.clone().into_owned()));
         }
     }
     (!found.is_empty()).then_some((start + at..start + to, found))
@@ -324,12 +383,8 @@ fn has_accessors(script: &Path, root: &Path) -> bool {
     is_script(script) && !source && !["settings.gradle", "init.gradle"].iter().any(|n| name.starts_with(n))
 }
 
-/// What `entry` stands for in the catalog file `text`, one line per dependency: `group:artifact:version` of a library
+/// What `entry` stands for in the catalog file `doc`, one line per dependency: `group:artifact:version` of a library
 /// or of each library of a bundle, `id:version` of a plugin, the version itself.
-pub fn resolved(text: &str, entry: &Entry) -> Option<Vec<String>> {
-    resolved_in(&toml::from_str(text).ok()?, entry)
-}
-
 fn resolved_in(doc: &toml::Table, entry: &Entry) -> Option<Vec<String>> {
     let versions = doc.get("versions");
     let with_version =
@@ -360,10 +415,10 @@ fn resolved_in(doc: &toml::Table, entry: &Entry) -> Option<Vec<String>> {
         Section::Bundles => {
             let libraries = table("libraries")?;
             let names = table("bundles")?.get(&entry.alias)?.as_array()?;
-            let lines = names.iter().filter_map(|n| n.as_str()).map(|name| {
-                let same = |k: &str| accessor_segments(k) == accessor_segments(name);
-                libraries.iter().find(|(k, _)| same(k)).and_then(|(_, v)| library(v)).unwrap_or_else(|| name.to_owned())
-            });
+            let lines = names
+                .iter()
+                .filter_map(|n| n.as_str())
+                .map(|name| aliased(libraries, name).and_then(library).unwrap_or_else(|| name.to_owned()));
             Some(lines.collect())
         }
     }
@@ -413,6 +468,13 @@ mod tests {
         assert_eq!(lookup(std::slice::from_ref(&c), line, 22).unwrap().1.section, Section::Bundles);
         assert_eq!(lookup(std::slice::from_ref(&c), "implementation(other.ktor)", 18), None);
         assert_eq!(chain_at("val x = 1", 4), None);
+    }
+
+    /// The catalog entry of the accessor at byte `byte` of `line` in a script, among `catalogs`.
+    fn lookup<'a>(catalogs: &'a [Catalog], line: &str, byte: usize) -> Option<(&'a Catalog, &'a Entry)> {
+        let (_, _, segments) = chain_at(line, byte)?;
+        let catalog = catalogs.iter().find(|c| c.name == segments[0])?;
+        Some((catalog, entry(catalog, &segments[1..])?))
     }
 
     /// The accessors at `|` in the script `name` of a build with two catalogs, and the text they replace.
@@ -466,7 +528,7 @@ mod tests {
         let c = parse("libs", Path::new("/p/gradle/libs.versions.toml"), toml);
         let of = |chain: &str| {
             let (_, e) = lookup(std::slice::from_ref(&c), chain, 6).unwrap();
-            resolved(toml, e).unwrap().join(" | ")
+            resolved_in(&toml::from_str(toml).unwrap(), e).unwrap().join(" | ")
         };
         assert_eq!(of("libs.ktor.client"), "io.ktor:client:2.3.4");
         assert_eq!(of("libs.guava"), "com.google.guava:guava:strictly [31,33[, prefer 32.1");
@@ -553,6 +615,23 @@ mod tests {
     }
 
     #[test]
+    fn a_catalog_is_read_again_when_its_file_changes() {
+        let dir = tempfile::tempdir().unwrap();
+        let (script, file) = (dir.path().join("build.gradle"), dir.path().join("gradle/libs.versions.toml"));
+        std::fs::create_dir_all(dir.path().join("gradle")).unwrap();
+        std::fs::write(&file, "[libraries]\na = \"g:a:1\"\n").unwrap();
+        let read = || file_catalog(&script, dir.path(), "libs").unwrap();
+        let first = read();
+        assert!(Arc::ptr_eq(&first, &read()), "the same revision is not read twice");
+        assert_eq!(first.resolved(&first.catalog.entries[0]).unwrap(), ["g:a:1"]);
+        std::fs::write(&file, "[libraries]\nlonger = \"g:longer:1\"\n").unwrap();
+        assert_eq!(read().catalog.entries[0].alias, "longer");
+        assert!(file_catalog(&script, dir.path(), "project").is_none());
+        std::fs::remove_file(&file).unwrap();
+        assert!(file_catalog(&script, dir.path(), "libs").is_none());
+    }
+
+    #[test]
     fn a_build_without_settings_reads_the_catalog_of_its_project() {
         let dir = tempfile::tempdir().unwrap();
         let script = dir.path().join("build.gradle");
@@ -564,6 +643,6 @@ mod tests {
         )
         .unwrap();
         let (catalogs, _) = file_catalogs(&script, dir.path());
-        assert_eq!(catalogs.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["libs"]);
+        assert_eq!(catalogs.iter().map(|c| c.catalog.name.as_str()).collect::<Vec<_>>(), ["libs"]);
     }
 }
