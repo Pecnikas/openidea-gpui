@@ -468,11 +468,15 @@ pub async fn settled(view: &WeakEntity<DocView>, cx: &mut AsyncApp) -> bool {
             let has = v.sync_state(v.state.read(cx).text().len())?;
             Some((!has).then(|| v.host_has(HostText::Latest)))
         });
+        let Ok(Some(wait)) = wait else { return false };
+        // Looked at once more after the wait: text may have been typed since.
         match wait {
-            Ok(Some(None)) => return true,
-            // Once more: text may have been typed since it was told.
-            Ok(Some(Some(has))) if has.await == Ok(true) => {}
-            _ => return false,
+            None => return true,
+            Some(has) => {
+                if has.await != Ok(true) {
+                    return false;
+                }
+            }
         }
     }
 }
