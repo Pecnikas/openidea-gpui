@@ -57,13 +57,27 @@ impl Workspace {
 
     /// Reads the project's display name again (Rename Project, or an edit of the settings file).
     pub(super) fn update_project_name(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.backend.is_remote() {
+            let ask = self.backend.call(cx, |host, w| async move { Ok(ops::project::project_current(&host, &w)) });
+            return cx
+                .spawn_in(window, async move |this, cx| {
+                    let Ok(Some(info)) = ask.await else { return };
+                    this.update_in(cx, |this, window, cx| this.project_renamed(info, window, cx)).ok();
+                })
+                .detach();
+        }
         let Ok(open) = self.backend.host.project(&self.backend.window) else { return };
-        let info = ops::project::info(&open);
+        self.project_renamed(ops::project::info(&open), window, cx);
+    }
+
+    fn project_renamed(&mut self, info: ops::project::ProjectInfo, window: &mut Window, cx: &mut Context<Self>) {
         let Some(project) = self.project.as_mut().filter(|p| *p.root == *info.root && p.name != info.name) else {
             return;
         };
         project.name = info.name;
-        if let Err(e) = self.backend.recent.rename(&project.root, Some(&info.display_name)) {
+        if !self.backend.is_remote()
+            && let Err(e) = self.backend.recent.rename(&project.root, Some(&info.display_name))
+        {
             tracing::warn!("recent projects: {e}");
         }
         self.update_title(window, cx);

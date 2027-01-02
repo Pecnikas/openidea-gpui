@@ -923,8 +923,7 @@ impl Workspace {
             cx.subscribe(&view, |this, view, event: &ResponseEvent, cx| match event {
                 ResponseEvent::ClearGlobals => {
                     let task = this.backend().call_trusted(cx, |host, w| async move {
-                        host.project(&w)?.http_globals.lock().clear();
-                        Ok(())
+                        ops::http::http_globals_clear(&host, &w).await
                     });
                     this.backend().report("Cannot clear the global variables: {error}", task, cx);
                 }

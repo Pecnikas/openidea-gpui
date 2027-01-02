@@ -8,7 +8,7 @@ pub mod prompt;
 pub mod settings;
 pub mod tasks;
 
-use crate::backend::{Backend, BackendEvent};
+use crate::backend::{Backend, BackendEvent, OpenProject};
 use crate::ui::theme::{self, metrics};
 use base64::Engine as _;
 use changes::diffcomments;
@@ -1250,8 +1250,8 @@ impl AgentPanel {
         self.after(call, |this, _, cx| this.select(None, cx), cx);
     }
 
-    fn same_project(&self, expected: &std::sync::Weak<ide_host::Project>) -> bool {
-        self.backend.host.project(&self.backend.window).is_ok_and(|p| expected.ptr_eq(&Arc::downgrade(&p)))
+    fn same_project(&self, expected: &OpenProject) -> bool {
+        expected.is_open(&self.backend.host, &self.backend.window)
     }
 }
 

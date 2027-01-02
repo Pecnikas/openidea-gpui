@@ -32,6 +32,8 @@ pub struct Options {
 }
 
 const OPTIONS_KEY: &str = "gradle-options";
+/// Settings › Build Tools › Gradle › Offline work, a setting of the project.
+const OFFLINE: &str = "languages.java.gradle.offline";
 
 /// What a row of the tree stands for; `build` and `project` index the models and their projects.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -823,10 +825,7 @@ impl GradlePanel {
 
     /// Settings › Build Tools › Gradle › Offline work of the project.
     fn offline_setting(&self) -> bool {
-        self.backend
-            .host
-            .project(&self.backend.window)
-            .is_ok_and(|p| p.settings.effective().languages.java.gradle.offline)
+        self.backend.project_switch(OFFLINE, |s| s.languages.java.gradle.offline)
     }
 
     /// Offline mode is the project's Offline work setting; the toggle this panel kept on its own before is folded
@@ -837,7 +836,8 @@ impl GradlePanel {
         if self.offline_setting() == on {
             return;
         }
-        self.backend.save_setting(ide_workspace::SettingsScope::Project, "languages.java.gradle.offline", on, cx);
+        let task = self.backend.set_project_switch(OFFLINE, on, cx);
+        self.backend.report("Cannot save the setting: {error}", task, cx);
     }
 
     pub fn set_skip_tests(&mut self, on: bool, cx: &mut Context<Self>) {

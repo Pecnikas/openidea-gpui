@@ -491,6 +491,23 @@ fn open_at(rig: &mut Rig, folder: &Path, name: &str, at: &str) -> Entity<DocView
 }
 
 #[gpui_kit::test]
+fn save_as_writes_the_text_on_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let view = open(&mut rig, &folder.join("note.txt"));
+    type_at_start(&mut rig, &view, "one ");
+    let target = folder.join("moved/copy.txt");
+    rig.cx.update(|_, cx| view.update(cx, |v, cx| v.write_as(target.clone(), cx)));
+    let ws = rig.ws.clone();
+    rig.until("the new tab", |cx| {
+        ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == target))
+    });
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "one text\n");
+    assert_eq!(std::fs::read_to_string(folder.join("note.txt")).unwrap(), "text\n");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
 fn find_usages_lists_those_on_the_other_machine(cx: &mut TestAppContext) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
     let pom = "<project xmlns=\"http://maven.apache.org/POM/4.0.0\">\n  <modelVersion>4.0.0</modelVersion>\n  \
@@ -505,6 +522,27 @@ fn find_usages_lists_those_on_the_other_machine(cx: &mut TestAppContext) {
     });
     let lines: Vec<u32> = panel.read_with(&rig.cx, |p, _| p.groups()[0].hits.iter().map(|h| h.line).collect());
     assert_eq!(lines, [4, 6]);
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn a_file_type_is_added_to_those_the_other_machine_has(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = "[files.fileTypeOverrides]\n\"kept.txt\" = \"json\"\n";
+    let (machine, folder, mut rig) = remote(cx, &[(".openidea/settings.toml", kept)]);
+    let view = open_at(&mut rig, &folder, "note.txt", "text");
+    rig.cx.dispatch_action(ide_gpui::project::filetypes::OverrideFileType);
+    let chooser = rig.ws.read_with(&rig.cx, |w, _| w.chooser().clone());
+    rig.until("the list of types", |cx| chooser.read_with(cx, |c, _| c.is_open()));
+    rig.cx.update(|window, cx| {
+        chooser.update(cx, |c, cx| {
+            c.set_query("Markdown", window, cx);
+            c.pick(window, cx)
+        })
+    });
+    rig.until("Markdown", |cx| view.read_with(cx, |v, _| v.language == "markdown"));
+    let settings = std::fs::read_to_string(folder.join(".openidea/settings.toml")).unwrap();
+    assert!(settings.contains("note.txt") && settings.contains("kept.txt"), "{settings}");
     machine.runtime.shutdown_background();
 }
 
@@ -539,6 +577,66 @@ fn inspections_report_on_a_file_of_the_other_machine(cx: &mut TestAppContext) {
     rig.until_clocked("the problem", |cx| {
         intel.read_with(cx, |i, _| i.diagnostics_for(&file).iter().any(|d| d.message.contains("alt")))
     });
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn the_open_file_of_the_other_machine_goes_along_with_a_message(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    open_at(&mut rig, &folder, "note.txt", "text");
+    let agent = rig.ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    let context = agent.update(&mut rig.cx, |a, cx| {
+        a.display.attach_open_file = true;
+        a.open_file_context(cx)
+    });
+    assert_eq!(context.map(|c| c.path.to_path_buf()), Some(folder.join("note.txt")));
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn data_sources_of_the_other_machine_are_offered(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let sources = "<project><component name=\"DataSourceManagerImpl\"><data-source name=\"Shop\" uuid=\"u-1\">\
+                   <driver-ref>postgresql</driver-ref><jdbc-url>jdbc:postgresql://db.test:5432/shop</jdbc-url>\
+                   </data-source></component></project>";
+    let (machine, _, mut rig) = remote(cx, &[(".idea/dataSources.xml", sources)]);
+    let ws = rig.ws.clone();
+    let database = ws.read_with(&rig.cx, |w, _| w.database_panel());
+    database.update(&mut rig.cx, |d, cx| d.offer_idea_sources(cx));
+    rig.until("the data sources", |cx| {
+        ws.read_with(cx, |w, cx| w.overlay().read(cx).log().iter().any(|e| e.text.contains("Shop")))
+    });
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn an_unlinked_maven_project_joins_those_the_other_machine_has(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let pom = "<project><modelVersion>4.0.0</modelVersion><groupId>g</groupId><artifactId>a</artifactId>\
+               <version>1</version></project>";
+    let kept = "[languages.java.maven]\nunlinkedProjects = [\"kept/pom.xml\"]\n";
+    let (machine, folder, mut rig) = remote(cx, &[("pom.xml", pom), (".openidea/settings.toml", kept)]);
+    let maven = rig.ws.read_with(&rig.cx, |w, _| w.maven().clone());
+    maven.update(&mut rig.cx, |m, cx| m.set_linked(&folder.join("pom.xml"), false, cx));
+    let settings = folder.join(".openidea/settings.toml");
+    rig.until("the setting", |_| std::fs::read_to_string(&settings).unwrap().contains("\"pom.xml\""));
+    let text = std::fs::read_to_string(&settings).unwrap();
+    assert!(text.contains("kept/pom.xml"), "{text}");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let on = "[languages.typescript]\nwatchProblems = true\n";
+    let (machine, folder, mut rig) = remote(cx, &[(".openidea/settings.toml", on)]);
+    let problems = rig.ws.read_with(&rig.cx, |w, _| w.problems());
+    rig.until("the switch", |cx| problems.read_with(cx, |p, _| p.tsc_watch()));
+    problems.update(&mut rig.cx, |p, cx| p.set_tsc_watch(false, cx));
+    rig.until("the switch to go off", |cx| problems.read_with(cx, |p, _| !p.tsc_watch()));
+    let text = std::fs::read_to_string(folder.join(".openidea/settings.toml")).unwrap();
+    assert!(!text.contains("watchProblems = true"), "{text}");
     machine.runtime.shutdown_background();
 }
 

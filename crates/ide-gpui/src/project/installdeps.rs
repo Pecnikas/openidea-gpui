@@ -154,10 +154,8 @@ fn nearest(path: Option<&Path>, asked: bool, root: &Path) -> Option<(PathBuf, Ma
 
 /// The install ended well: the type checkers and External Libraries read the packages again.
 fn packages_changed(backend: &crate::backend::Backend, cx: &mut App) {
-    let task = backend.call_trusted(cx, |host, w| async move {
-        ide_host::ops::sdk::python_packages_changed(&*host.project(&w)?).await;
-        Ok(())
-    });
+    let task = backend
+        .call_trusted(cx, |host, w| async move { ide_host::ops::sdk::sdk_python_packages_changed(&host, &w).await });
     task.detach();
 }
 

@@ -259,11 +259,11 @@ impl CodeActionProvider for Fixes {
         }
         let path = self.path.clone();
         let task = self.backend.call(cx, move |host, w| async move {
-            let project = host.project(&w)?;
+            let root = host.project_root(&w)?;
             // A run target's interpreter is the image's: the IDE doesn't install into it.
-            let target =
-                project.settings.read_effective(|s| s.languages.python.interpreter.trim().starts_with("target:"));
-            if target || !project.is_trusted() {
+            let key = "languages.python.interpreter";
+            let interpreter: String = crate::backend::project_setting(&host, &w, key).await?;
+            if interpreter.trim().starts_with("target:") || host.require_trust(&w).is_err() {
                 return Ok(Vec::new());
             }
             // Navigation also reaches the content roots and the attached dependency projects.
@@ -276,7 +276,6 @@ impl CodeActionProvider for Fixes {
                 }
             }
             let mut packages = missing;
-            let root = project.root.clone();
             Ok(tokio::task::spawn_blocking(move || {
                 packages.retain(|(module, _)| !is_project_module(module, &path, &root));
                 packages

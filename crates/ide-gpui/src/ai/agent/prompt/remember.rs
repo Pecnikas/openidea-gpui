@@ -46,7 +46,7 @@ fn clone_pair((id, value): (&String, &String)) -> (String, String) {
 
 impl AgentPanel {
     fn project_key(&self) -> Option<String> {
-        self.backend.host.project(&self.backend.window).ok().map(|p| p.root.display().to_string())
+        self.backend.host.project_root(&self.backend.window).ok().map(|root| root.display().to_string())
     }
 
     /// Keeps the new task's settings for the next one in this project.
