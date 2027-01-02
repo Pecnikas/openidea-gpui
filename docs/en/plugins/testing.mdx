@@ -84,7 +84,7 @@ When you change the SDK, the WIT files or a plugin inside this repository, rebui
 ```sh
 plugins/build.sh                         # every plugin and test fixture
 plugins/build.sh official/solidity       # one
-plugins/build.sh --check                 # what CI runs: nothing stale, everything builds
+plugins/build.sh --check                 # nothing stale, everything builds; CI runs --stale, which builds nothing
 cargo nextest run -p ide-host --test plugins
 ```
 
