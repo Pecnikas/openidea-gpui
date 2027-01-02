@@ -29,6 +29,6 @@ Usages on either `route` anchor: three locations should appear. Rename `route`
 to `new.route`: the preview must contain all three anchors. Cancel leaves both
 files unchanged; applying changes both files, and one Undo restores both.
 
-Run `cargo test -p ide-host --test plugins plugin_indexing:: --test plugin_refactoring`
+Run `cargo nextest run -p ide-host --test plugins plugin_indexing:: plugin_refactoring::`
 for the real Wasm graph and preview/apply/undo checks, including UTF-16 names,
 aliases, duplicate anchors and stale files.
