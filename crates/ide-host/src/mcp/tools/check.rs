@@ -1,7 +1,7 @@
 //! `check_files`: fresh diagnostics from the language servers and the IDE's own checks right after an
 //! edit, and why a file could not be checked (no server for it, not installed, crashed, misconfigured…).
 
-use crate::formats::Check;
+use crate::formats::{Check, CheckedText};
 use crate::mcp::editors::problems;
 use crate::mcp::run::timeout;
 use crate::mcp::tool::{Call, Output, Param, ParamType, Tool};
@@ -31,7 +31,8 @@ server: the IDE checks them itself, by the inspection profile.
 Per file, `status` says what the problems are worth:
 - checked: every server answered; `problems` is complete (empty means no problems).
 - checkedByIde: the IDE checked the whole file itself, no server is needed. With `missingSchema`, the JSON Schema at \
-that address could not be loaded, and only the rest was checked. With `checkedLines`, only so many lines of a JSON \
+that address could not be loaded, or is no valid schema when `schemaProblem` says why, and only the rest was \
+checked. With `checkedLines`, only so many lines of a JSON \
 Lines file were, as it is very long or has too many problems. Some inspections run only in the editor (Maven \
 models, EditorConfig values, tables of contents): get_file_problems has those of an open file.
 - tooLarge: the IDE checks files of this kind itself, but not one this long: nothing was checked.
@@ -134,8 +135,11 @@ fn report_own(out: &mut Value, own: Check, servers: &DocumentCheck, errors_only:
     if let Some(lines) = own.checked_lines {
         out["checkedLines"] = lines.into();
     }
-    if let Some(url) = own.missing_schema {
-        out["missingSchema"] = url.into();
+    if let Some(schema) = own.missing_schema {
+        out["missingSchema"] = schema.url.into();
+        if let Some(problem) = schema.problem {
+            out["schemaProblem"] = problem.into();
+        }
     }
     let wanted = own.problems.into_iter().filter(|d| !errors_only || d.severity == Severity::Error);
     let found = problems(wanted, &own.text);
@@ -172,8 +176,13 @@ async fn check(
     call: &Call,
     path: &std::path::Path,
     limit: Duration,
-) -> IdeResult<(DocumentCheck, Option<Check>, bool, String)> {
+) -> IdeResult<(DocumentCheck, Option<Check>, bool, CheckedText)> {
     let project = call.project().clone();
+    let (formats, p) = (project.formats.clone(), path.to_owned());
+    if call.host().blocking(move || Ok(formats.reads_only_beginning(&p))).await? {
+        let own = project.formats.check_file(path, call.host().syntax(), limit, &call.cancel).await;
+        return Ok((DocumentCheck::default(), own, false, CheckedText::Whole(String::new())));
+    }
     let docs = project.documents.clone();
     let p = path.to_owned();
     let at = Instant::now();
@@ -192,7 +201,10 @@ async fn check(
         project.lsp.check_document(doc, changed.then_some(at), limit, &call.cancel),
         project.formats.check_file(path, call.host().syntax(), limit, &call.cancel),
     );
-    let text = project.documents.text_snapshot(doc).map(|t| t.text).unwrap_or_default();
+    // Only the problems of the servers are shown with it.
+    let asked = result.as_ref().is_ok_and(|servers| !servers.diagnostics.is_empty());
+    let text = asked.then(|| project.documents.text_snapshot(doc).map(|t| t.text).unwrap_or_default());
+    let text = CheckedText::Whole(text.unwrap_or_default());
     let docs = project.documents.clone();
     let _ = call
         .host()

@@ -541,6 +541,37 @@ fn save_as_writes_the_text_on_the_other_machine(cx: &mut TestAppContext) {
     machine.runtime.shutdown_background();
 }
 
+/// The prompt found the path free, and another program made the file before Save was clicked.
+#[gpui_kit::test]
+fn save_as_leaves_a_file_alone_that_was_made_after_the_path_was_checked(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let view = open(&mut rig, &folder.join("note.txt"));
+    type_at_start(&mut rig, &view, "one ");
+    let target = folder.join("copy.txt");
+    let (ws, overlay) = rig.ws.read_with(&rig.cx, |w, _| (rig.ws.clone(), w.overlay().clone()));
+    rig.cx.update(|window, cx| view.update(cx, |v, cx| v.save_as(window, cx)));
+    rig.cx.run_until_parked();
+    // The path of the open file is selected and typed over.
+    rig.cx.simulate_input(target.to_str().unwrap());
+    rig.until_clocked("the path to be free", |cx| {
+        overlay.read_with(cx, |o, cx| o.verdict(cx)).is_some_and(|(_, allowed)| allowed)
+    });
+    std::fs::write(&target, "another writer's\n").unwrap();
+    rig.cx.update(|window, cx| overlay.update(cx, |o, cx| o.choose("Save", window, cx)));
+    let said = |cx: &VisualTestContext| -> Vec<String> {
+        overlay.read_with(cx, |o, _| o.log().iter().map(|e| e.text.clone()).collect())
+    };
+    rig.until("an answer", |cx| {
+        let moved = ws.read_with(cx, |w, cx| w.active_editor(cx).is_some_and(|v| v.read(cx).path == target));
+        moved || said(cx).iter().any(|t| t.starts_with("Not saved"))
+    });
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "another writer's\n");
+    assert!(said(&rig.cx).iter().any(|t| t.contains("already exists")), "{:?}", said(&rig.cx));
+    view.read_with(&rig.cx, |v, cx| assert!(v.is_dirty() && v.text(cx) == "one text\n", "the tab keeps its text"));
+    machine.runtime.shutdown_background();
+}
+
 /// The connection is lost after the open file changed and before the server could say that the refactoring is done.
 #[gpui_kit::test]
 fn undo_works_after_the_connection_was_lost_during_a_refactoring(cx: &mut TestAppContext) {
@@ -737,6 +768,55 @@ fn the_open_file_of_the_other_machine_goes_along_with_a_message(cx: &mut TestApp
         a.open_file_context(cx)
     });
     assert_eq!(context.map(|c| c.path.to_path_buf()), Some(folder.join("note.txt")));
+    machine.runtime.shutdown_background();
+}
+
+/// The same folder on two machines: what an agent may do on one says nothing about the other.
+#[gpui_kit::test]
+fn the_settings_of_new_tasks_stay_with_the_machine_of_the_project(cx: &mut TestAppContext) {
+    use ide_agent::Isolation;
+    use ide_gpui::ai::agent::AgentPanel;
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let (machine, folder, mut rig) = remote(cx, &[]);
+    let (first, overlay) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.overlay().clone()));
+    let known = rig.ws.read_with(&rig.cx, |w, _| w.agent_panel());
+    let mut agent = None;
+    rig.until("the agents", |cx| {
+        agent = known.read_with(cx, |p, _| p.providers.iter().find(|a| a.id == "codex").cloned());
+        agent.is_some()
+    });
+    let agent = ide_agent::AgentProvider { installed: true, ..agent.unwrap() };
+    // The panel of a window on the folder of `backend`'s machine, which offers one agent.
+    let panel = |rig: &mut Rig, backend: Backend| {
+        let (overlay, agent) = (overlay.clone(), agent.clone());
+        rig.cx.update(|window, cx| {
+            let panel = gpui_kit::AppContext::new(cx, |cx| AgentPanel::new(backend, overlay, window, cx));
+            panel.update(cx, |p, cx| p.providers_answered(p.providers_asked, vec![agent], cx));
+            panel
+        })
+    };
+    let settings = |rig: &Rig, panel: &Entity<AgentPanel>| {
+        panel.read_with(&rig.cx, |p, _| (p.provider.clone(), p.new_config.get("mode").cloned(), p.isolation))
+    };
+    let location = "ssh://dev@other.test/project";
+    let other = rig.cx.update(|_, cx| Backend::for_remote_window(location, cx)).unwrap().0;
+    other.host.remote_link().unwrap().set_root(folder.clone());
+
+    let allowed = panel(&mut rig, first.clone());
+    allowed.update(&mut rig.cx, |p, cx| {
+        p.provider = Some("codex".into());
+        p.isolation = Isolation::Worktree;
+        p.choose_config("mode", "bypassPermissions".into(), cx);
+    });
+    let next = panel(&mut rig, other.clone());
+    assert_eq!(settings(&rig, &next), (Some("codex".into()), None, Isolation::Local), "only the agent goes along");
+
+    next.update(&mut rig.cx, |p, cx| p.choose_config("mode", "plan".into(), cx));
+    let again = panel(&mut rig, first);
+    let chosen = (Some("codex".into()), Some("bypassPermissions".into()), Isolation::Worktree);
+    assert_eq!(settings(&rig, &again), chosen, "each machine keeps its own");
+    let again = panel(&mut rig, other);
+    assert_eq!(settings(&rig, &again), (Some("codex".into()), Some("plan".into()), Isolation::Local));
     machine.runtime.shutdown_background();
 }
 

@@ -106,6 +106,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - Requests generated from Ktor routes use the port and root path of `application.conf`, not always port 8080. A string in Kotlin or Java that leads somewhere is a link as a whole, not one word of it.
 - Go to Implementation(s) in a `.proto` file leads to the Go method.
 - gopls no longer colours strings in Go. `// language=text` keeps a string plain.
+- Unity: **Add or Update OpenIDEA Package** adds version 1.1.2 of the package instead of its latest release, and offers that version to a project that follows the latest.
 
 ### Fixed
 
