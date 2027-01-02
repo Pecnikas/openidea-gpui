@@ -42,10 +42,12 @@ pub struct CodeActionItem {
 /// OpenIDEA: quick fixes before the other actions and the preferred ones first, whichever provider they come from;
 /// the order of the providers otherwise.
 pub fn order_code_actions(items: &mut [CodeActionItem]) {
-    items.sort_by_key(|item| {
-        let fix = item.action.kind.as_ref().is_some_and(|kind| kind.as_str().starts_with("quickfix"));
-        (!fix, item.action.is_preferred != Some(true))
-    });
+    items.sort_by_key(|item| (!is_quick_fix(item), item.action.is_preferred != Some(true)));
+}
+
+/// OpenIDEA: whether the action repairs a problem, and is not a refactoring or an intention.
+pub fn is_quick_fix(item: &CodeActionItem) -> bool {
+    item.action.kind.as_ref().is_some_and(|kind| kind.as_str().starts_with("quickfix"))
 }
 
 impl InputBaseState<EditorMode> {

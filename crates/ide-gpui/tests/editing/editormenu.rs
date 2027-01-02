@@ -1,4 +1,4 @@
-//! The right-click menu of the editor text is drawn by the app, in the web's order, and runs its items.
+//! The right-click menu of the editor text is drawn by the app and runs its items.
 
 use crate::common;
 
