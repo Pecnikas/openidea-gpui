@@ -346,3 +346,36 @@ fn undo_works_again_after_something_else_changed_the_file_while_the_host_undid_a
         assert_eq!(texts(&rig), ["hello\n"], "by_patch: {by_patch}");
     }
 }
+
+/// The tab of a moved file with references of its own keeps its old path when it was typed in, and is in no list then.
+#[gpui_kit::test]
+fn undo_works_after_a_file_move_in_a_tab_that_kept_its_path(cx: &mut TestAppContext) {
+    let mut rig = rig_with(cx, &files(&[("a.txt", "hello\n")]));
+    rig.cx.update(|_, cx| ide_gpui::shell::keymap::bind(cx));
+    open(&mut rig, "a.txt", 1);
+    let a = views(&rig)[0].clone();
+    focus_editor(&mut rig, &a);
+    rig.cx.simulate_keystrokes("x");
+    rig.cx.run_until_parked();
+
+    let (editors, events) = rig.ws.read_with(&rig.cx, |w, _| (w.editors().clone(), w.backend().events.clone()));
+    let (doc, path) = a.read_with(&rig.cx, |v, _| (v.doc, v.path.clone()));
+    rig.cx.update(|_, cx| editors.update(cx, |e, cx| e.file_move_begins(&[path], cx)));
+    let patch = ide_core::IdeEvent::DocPatched {
+        doc,
+        base_version: 0,
+        version: 0,
+        changes: Vec::new(),
+        workspace_edit: true,
+        from_disk: false,
+        refactoring: None,
+    };
+    rig.cx.update(|_, cx| events.update(cx, |_, cx| cx.emit(ide_gpui::backend::BackendEvent::Ide(patch))));
+    rig.cx.run_until_parked();
+    let moved = rig.project().join("sub/a.txt");
+    rig.cx.update(|_, cx| editors.update(cx, |e, cx| e.file_moved(99, &[moved], None, cx)));
+
+    rig.cx.simulate_keystrokes(common::UNDO);
+    rig.cx.run_until_parked();
+    assert_eq!(texts(&rig), ["hello\n"]);
+}

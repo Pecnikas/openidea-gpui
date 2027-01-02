@@ -1191,9 +1191,9 @@ impl EditorArea {
     /// move left.
     pub fn file_moved(&mut self, id: u32, edited: &[PathBuf], reopened: Option<PathBuf>, cx: &mut Context<Self>) {
         for view in self.tabs.clone() {
-            if edited.contains(&view.read(cx).path) {
-                view.update(cx, |v, cx| v.remember_file_move(id, cx));
-            }
+            // A moved tab that was typed in keeps its old path: for it the move is over as well.
+            let edited = edited.contains(&view.read(cx).path);
+            view.update(cx, |v, cx| if edited { v.remember_file_move(id, cx) } else { v.file_move_runs(false) });
         }
         self.file_move = reopened.map(|path| (id, path));
     }
