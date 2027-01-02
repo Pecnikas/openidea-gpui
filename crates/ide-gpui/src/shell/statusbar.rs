@@ -80,7 +80,7 @@ pub enum Item {
 }
 
 impl Item {
-    /// Web priorities: a lower one sits further left and overflows first.
+    /// An item with a lower one sits further left and overflows first.
     pub fn priority(self) -> u32 {
         match self {
             Item::Tasks => 0,
@@ -1515,11 +1515,9 @@ impl StatusBar {
                 }
                 frame(320., cx)
                     .key_context("QuickOpen")
-                    .on_action(cx.listener(|this, _: &crate::navigate::quick::QuickUp, _, cx| this.step_schema(-1, cx)))
-                    .on_action(
-                        cx.listener(|this, _: &crate::navigate::quick::QuickDown, _, cx| this.step_schema(1, cx)),
-                    )
-                    .on_action(cx.listener(|this, _: &crate::navigate::quick::QuickClose, _, cx| this.close(cx)))
+                    .on_action(cx.listener(|this, _: &crate::ui::chooser::QuickUp, _, cx| this.step_schema(-1, cx)))
+                    .on_action(cx.listener(|this, _: &crate::ui::chooser::QuickDown, _, cx| this.step_schema(1, cx)))
+                    .on_action(cx.listener(|this, _: &crate::ui::chooser::QuickClose, _, cx| this.close(cx)))
                     .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("JSON Schema"))
                     .child(div().px(px(8.)).pb(px(4.)).child(Input::new(&self.search)))
                     .children(list)

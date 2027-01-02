@@ -1363,6 +1363,42 @@ fn a_host_a_setting_names_is_asked_about_when_it_is_applied(cx: &mut TestAppCont
     });
 }
 
+/// The host was changed while the question about it was open: Allow approves nothing, and a notification says why.
+#[gpui_kit::test]
+fn a_host_that_could_not_be_approved_is_told(cx: &mut TestAppContext) {
+    let mut rig = with_plugin(cx, &[("a.txt", b"a\n")], "net-setting");
+    let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();
+    let info = move || plugins.list(None).plugins.into_iter().find(|p| p.id == "netsetting").unwrap();
+    let view = plugin_page(&mut rig, "netsetting");
+    choose(&mut rig, "plugin-permission-net:setting:server");
+    let granted = info.clone();
+    rig.until("the permission", |_| granted().capabilities.iter().any(|c| c.id == "net:setting:server" && c.granted));
+    refresh(&mut rig);
+    let field = rig.cx.debug_bounds("plugin-setting-server").unwrap();
+    rig.cx.simulate_click(gpui_kit::point(field.right() - px(100.), field.center().y), Modifiers::default());
+    rig.cx.simulate_input("https://api.example.com/v1");
+    apply_settings(&mut rig, &view);
+    rig.until("the question", |cx| {
+        cx.update(|window, _| window.refresh());
+        cx.run_until_parked();
+        cx.debug_bounds("plugin-host-allow").is_some()
+    });
+    let (backend, overlay) = rig.ws.read_with(&rig.cx, |w, _| (w.backend().clone(), w.overlay().clone()));
+    ide_host::ops::project::settings_set(
+        &backend.host,
+        &backend.window,
+        ide_workspace::SettingsScope::Global,
+        ide_workspace::settings::plugin_setting("netsetting", "server"),
+        "\"https://other.example.com/v1\"".into(),
+    )
+    .unwrap();
+    choose(&mut rig, "plugin-host-allow");
+    rig.until("the reason", |cx| {
+        overlay.read_with(cx, |o, _| o.log().iter().any(|e| e.text.contains("other.example.com")))
+    });
+    assert!(info().net_settings.iter().all(|n| n.host.is_none()), "nothing is approved");
+}
+
 #[gpui_kit::test]
 fn a_folder_a_setting_names_is_read_only_after_the_user_allows_it(cx: &mut TestAppContext) {
     let package = tempfile::tempdir().unwrap();

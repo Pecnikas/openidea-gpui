@@ -5,11 +5,10 @@
 
 use parking_lot::RwLock;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::ffi::OsString;
 use std::sync::Arc;
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProxyMode {
     /// Every connection goes direct.
@@ -21,7 +20,7 @@ pub enum ProxyMode {
     Manual,
 }
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProxyKind {
     #[default]
@@ -46,7 +45,7 @@ impl ProxyKind {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProxySettings {
     pub mode: ProxyMode,

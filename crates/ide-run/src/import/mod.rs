@@ -9,12 +9,11 @@ mod vscode;
 use crate::RunConfig;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 
 /// Project files run configurations can be imported from.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RunImportSource {
     /// VS Code's `.vscode/launch.json`.
@@ -43,7 +42,7 @@ impl RunImportSource {
 }
 
 /// What an import found: configurations to add and entries left out, with the reason.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunImport {
     pub source: RunImportSource,
@@ -53,7 +52,7 @@ pub struct RunImport {
     pub skipped: Vec<SkippedRunConfig>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportedRunConfig {
     pub config: RunConfig,
@@ -61,14 +60,14 @@ pub struct ImportedRunConfig {
     pub ignored: Vec<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SkippedRunConfig {
     pub name: String,
     pub reason: SkipReason,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SkipReason {
     /// A configuration with this name already exists.

@@ -1,4 +1,4 @@
-//! The in-window menus answer the keyboard as the web's: arrows, Right and Left for submenus, typed text filters, Enter, Escape.
+//! The in-window menus answer the keyboard: arrows, Right and Left for submenus, typed text filters, Enter, Escape.
 
 use gpui_kit::{
     AppContext as _, Entity, Modifiers, MouseButton, ParentElement as _, Styled as _, TestAppContext,

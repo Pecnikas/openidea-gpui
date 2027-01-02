@@ -1,4 +1,4 @@
-//! The TODO tool window (`features/todo`): the TODO, FIXME, HACK and XXX comments of the project or of the current file,
+//! The TODO tool window: the TODO, FIXME, HACK and XXX comments of the project or of the current file,
 //! grouped by file. The list comes from the project search with a keyword regexp; a match counts when it stands in a comment.
 
 use crate::backend::{Backend, BackendEvent};

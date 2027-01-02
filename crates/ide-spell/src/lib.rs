@@ -13,7 +13,6 @@ mod words;
 use ide_core::{Pos, Range};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
@@ -46,7 +45,7 @@ pub struct Region {
 
 /// What a typo is part of: correcting one in `Code` (a declared name) must
 /// rename the symbol; the others may replace the word in place.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TypoContext {
     Code,
@@ -67,7 +66,7 @@ impl From<RegionKind> for TypoContext {
 }
 
 /// A misspelt word.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Typo {
     /// UTF-16 range of the word.
     pub range: Range,
@@ -77,7 +76,7 @@ pub struct Typo {
 
 /// The Typo inspection's options (IDEA's "Process code / literals / comments");
 /// plain text and Markdown are always checked.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SpellScope {
     pub code: bool,

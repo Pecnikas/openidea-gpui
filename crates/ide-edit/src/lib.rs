@@ -16,3 +16,4 @@ pub mod marktags;
 pub mod saveclean;
 pub mod shorthand;
 pub mod snippet;
+pub mod vim;

@@ -7,10 +7,9 @@ use crate::{OpRole, SourceFamily};
 use ide_core::{CancellationToken, Range};
 use ide_syntax::{Snapshot, StructureResult, StructureService};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// Where the debuggee stopped.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StopContext<'a> {
     pub line: u32,
@@ -21,14 +20,14 @@ pub struct StopContext<'a> {
 }
 
 /// Chains around the stopped line; both lists in source order.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChainSearch {
     pub chains: Vec<StreamChain>,
     pub rejected: Vec<RejectedChain>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RejectedChain {
     pub range: Range,
@@ -36,7 +35,7 @@ pub struct RejectedChain {
     pub reason: Rejection,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StreamChain {
     pub range: Range,
@@ -53,7 +52,7 @@ pub struct StreamChain {
 }
 
 /// What the chain's first expression is.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum RootKind {
     /// A call that creates a new stream ([`ChainRoot::call`] is set).
@@ -65,7 +64,7 @@ pub enum RootKind {
 }
 
 /// The expression the chain's operations are applied to.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChainRoot {
     pub text: String,
@@ -76,7 +75,7 @@ pub struct ChainRoot {
 }
 
 /// The call that creates the stream.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RootCall {
     pub name: String,
@@ -89,7 +88,7 @@ pub struct RootCall {
     pub family: SourceFamily,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChainOp {
     pub name: String,
@@ -100,7 +99,7 @@ pub struct ChainOp {
 }
 
 /// The class context the chain's frame runs in.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FrameShape {
     /// Set when the frame is of a kind a lambda cannot be compiled into; the chain is still reported.
@@ -118,7 +117,7 @@ pub struct FrameShape {
 }
 
 /// Frames whose class cannot host a compiled lambda.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum FrameKind {
     Anonymous,
@@ -128,14 +127,14 @@ pub enum FrameKind {
 }
 
 /// Tracing still works, but its result may differ from the program's own run.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum ChainWarning {
     /// The chain is parallel; the trace adds `.sequential()`.
     Sequentialized,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum Rejection {
     LazyTerminal {

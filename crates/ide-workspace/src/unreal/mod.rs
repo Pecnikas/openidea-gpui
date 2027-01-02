@@ -6,7 +6,6 @@
 pub mod engine;
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
 /// Generated folders beside the project file, which hold no code of the project.
@@ -28,7 +27,7 @@ pub const EXCLUDED_DIRS: &[&str] = &[
 /// What the engine's build writes into the folder of a plugin.
 pub const PLUGIN_EXCLUDED_DIRS: &[&str] = &["Binaries", "Intermediate"];
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnrealProjectInfo {
     /// The engine the project builds against. `None` means none could be located, which is the
@@ -37,7 +36,7 @@ pub struct UnrealProjectInfo {
 }
 
 /// A located engine, shown so a project without run configurations says why.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnrealEngine {
     /// `5.8` for a launcher install or an engine the project lies in, or the registry key a source
