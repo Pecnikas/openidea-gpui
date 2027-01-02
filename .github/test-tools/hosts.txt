@@ -1,0 +1,12 @@
+# What the tests of ci.yml, and the cargo that builds them, may reach by name (.github/scripts/limited-network.sh).
+# A test that needs another host is better off with a server of its own or a file in fixtures/.
+
+# Crates
+index.crates.io
+static.crates.io
+
+# Maven and Gradle: .github/actions/maven-mirror points both at Google's mirror of Maven Central.
+maven-central.storage-download.googleapis.com
+plugins.gradle.org
+plugins-artifacts.gradle.org
+services.gradle.org
