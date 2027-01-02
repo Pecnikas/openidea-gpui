@@ -5,12 +5,15 @@
 use crate::backend::BackendEvent;
 use crate::code::analysis::inspections;
 use crate::edit::editor::DocView;
+use crate::plugins::events::syntax_context;
+use gpui_kit::component::input::EditorState;
 use gpui_kit::*;
 use ide_core::{Diagnostic, IdeEvent, LanguageId, Pos, Severity};
 use ide_db::names::{self, Name, NameKind, Unresolved};
-use ide_db::{CompletionModel, DbDriver};
+use ide_db::{CompletionModel, DataSource, DbDriver};
 use ide_host::Host;
 use ide_language::EmbeddedSql;
+use parking_lot::Mutex;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -25,8 +28,19 @@ const MAX_LENGTH: usize = 500_000;
 /// How long a read catalog is used before it is read again; connecting and refreshing the source reads it at once.
 const FRESH: Duration = Duration::from_secs(300);
 
+/// How long a window without a connected data source is taken to have none: what connects one outside the window, an
+/// agent for instance, sends no event.
+const IDLE: Duration = Duration::from_secs(10);
+
 pub fn applies(language: &str) -> bool {
     ide_language::takes_language_comments(language)
+}
+
+/// Whether the caret at `at` may be in a string with SQL, by the syntax tree the editor has.
+pub(crate) fn may_complete(language: &str, state: &EditorState, at: usize) -> bool {
+    use ide_plugin::EditorSyntaxContext::{String, Unknown};
+    // The strings of YAML need no quotes.
+    applies(language) && (language == "yaml" || matches!(syntax_context(state, at), String | Unknown))
 }
 
 /// The tables of a connected data source.
@@ -40,41 +54,85 @@ pub(crate) struct Catalog {
 }
 
 /// By window, as the folders of two machines may have one path, then by the project's folder and the data source.
-type Catalogs = HashMap<(String, PathBuf, String), (Instant, Arc<Catalog>)>;
-/// Held while a catalog is read, so that the check and the completion of one file read it once.
-static CATALOGS: LazyLock<tokio::sync::Mutex<Catalogs>> = LazyLock::new(Default::default);
+type Key = (String, PathBuf, String);
+
+/// What the last read of a data source gave, and when it ended; `None` in it when it failed. Held while it is read, so
+/// that the check and the completion of one file read it once.
+type Source = Arc<tokio::sync::Mutex<Option<(Instant, Option<Arc<Catalog>>)>>>;
+
+/// The catalogs of every window. Its locks are for a look and never held over a call of the host.
+#[derive(Default)]
+struct Catalogs {
+    sources: Mutex<HashMap<Key, Source>>,
+    /// The windows that had no connected data source, and when they were asked.
+    idle: Mutex<HashMap<String, Instant>>,
+}
+
+static CATALOGS: LazyLock<Catalogs> = LazyLock::new(Default::default);
+
+impl Catalogs {
+    /// Notes which data sources `window` has connected, and drops the catalogs of others.
+    fn connected(&self, window: &str, connected: &[String]) {
+        if connected.is_empty() {
+            self.idle.lock().insert(window.to_owned(), Instant::now());
+        } else {
+            self.idle.lock().remove(window);
+        }
+        self.sources.lock().retain(|(of, _, id), source| {
+            // One that is being read is fresh in a moment.
+            let fresh = source.try_lock().map_or(true, |s| s.as_ref().is_some_and(|(read, _)| read.elapsed() < FRESH));
+            fresh && (of != window || connected.contains(id))
+        });
+    }
+
+    /// Whether `window` had no connected data source a moment ago.
+    fn is_idle(&self, window: &str) -> bool {
+        self.idle.lock().get(window).is_some_and(|asked| asked.elapsed() < IDLE)
+    }
+
+    /// The catalog of `key`: the one that was read, or what `read` gives. Who asks meanwhile gets the same answer.
+    async fn get(&self, key: Key, read: impl Future<Output = Option<Catalog>>) -> Option<Arc<Catalog>> {
+        let asked = Instant::now();
+        let source = self.sources.lock().entry(key).or_default().clone();
+        let mut last = source.lock().await;
+        if let Some((ended, found)) = &*last
+            && (*ended >= asked || found.is_some() && ended.elapsed() < FRESH)
+        {
+            return found.clone();
+        }
+        let found = read.await.map(Arc::new);
+        *last = Some((Instant::now(), found.clone()));
+        found
+    }
+
+    /// The next one who asks reads `key` again, also when a read of it has not ended.
+    fn forget(&self, key: &Key) {
+        self.idle.lock().remove(&key.0);
+        self.sources.lock().remove(key);
+    }
+}
 
 /// The catalogs of the connected data sources, in the order of the Database view.
 pub(crate) async fn catalogs(host: &Host, window: &str) -> Vec<Arc<Catalog>> {
     use ide_host::ops::db;
-    let connected = db::db_connected(host, window).unwrap_or_default();
+    let Ok(connected) = db::db_connected(host, window) else { return Vec::new() };
+    CATALOGS.connected(window, &connected);
     if connected.is_empty() {
         return Vec::new();
     }
     let (Ok(sources), Ok(root)) = (db::db_sources(host, window), host.project_root(window)) else { return Vec::new() };
-    let mut known = CATALOGS.lock().await;
-    known.retain(|(of, _, id), (read, _)| read.elapsed() < FRESH && (*of != window || connected.contains(id)));
-    let mut found = Vec::new();
-    for source in sources.into_iter().filter(|s| connected.contains(&s.id)) {
+    let read = async |source: DataSource| {
+        let model = db::db_completion(host, window, source.id.clone()).await;
+        let model = model.inspect_err(|e| tracing::debug!("reading the tables for SQL in strings: {}", e.message));
+        // Of a data source given by its URL, the database is in the URL.
+        let database = source.resolved().map(|s| s.database).unwrap_or_default();
+        Some(Catalog { source: source.id, name: source.name, database, driver: source.driver, model: model.ok()? })
+    };
+    let found = sources.into_iter().filter(|s| connected.contains(&s.id)).map(|source| {
         let key = (window.to_owned(), root.clone(), source.id.clone());
-        if let Some((_, catalog)) = known.get(&key).filter(|(read, _)| read.elapsed() < FRESH) {
-            found.push(catalog.clone());
-            continue;
-        }
-        let id = source.id.clone();
-        match db::db_completion(host, window, source.id.clone()).await {
-            Ok(model) => {
-                // Of a data source given by its URL, the database is in the URL.
-                let database = source.resolved().map(|s| s.database).unwrap_or_default();
-                let catalog =
-                    Arc::new(Catalog { source: id, name: source.name, database, driver: source.driver, model });
-                known.insert(key, (Instant::now(), catalog.clone()));
-                found.push(catalog);
-            }
-            Err(e) => tracing::debug!("reading the tables for SQL in strings: {}", e.message),
-        }
-    }
-    found
+        CATALOGS.get(key, read(source))
+    });
+    futures::future::join_all(found).await.into_iter().flatten().collect()
 }
 
 async fn texts(host: &Host, language: &str, text: &str) -> Vec<EmbeddedSql> {
@@ -83,7 +141,8 @@ async fn texts(host: &Host, language: &str, text: &str) -> Vec<EmbeddedSql> {
 }
 
 /// The names that complete at the byte `at` of a file, and the bytes they replace; `None` outside SQL and without a
-/// connected database.
+/// connected database. The database is only asked about once the caret is known to be in SQL: for a project on another
+/// machine that is a round trip.
 pub async fn complete(
     host: &Host,
     window: &str,
@@ -91,7 +150,7 @@ pub async fn complete(
     text: &str,
     at: usize,
 ) -> Option<(Range<usize>, Vec<Name>)> {
-    if ide_host::ops::db::db_connected(host, window).ok()?.is_empty() || text.len() > MAX_LENGTH {
+    if text.len() > MAX_LENGTH || CATALOGS.is_idle(window) {
         return None;
     }
     let texts = texts(host, language, text).await;
@@ -210,9 +269,9 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
 }
 
 /// The catalog of the data source `id` may differ from what was read.
-pub async fn forget(host: &Host, window: &str, id: &str) {
+pub fn forget(host: &Host, window: &str, id: &str) {
     if let Ok(root) = host.project_root(window) {
-        CATALOGS.lock().await.remove(&(window.to_owned(), root, id.to_owned()));
+        CATALOGS.forget(&(window.to_owned(), root, id.to_owned()));
     }
 }
 
@@ -318,6 +377,76 @@ mod tests {
         let (range, names) = options(&texts[0], own, at, &book).unwrap();
         assert_eq!(&text[range], "t");
         assert!(names.iter().any(|n| n.name == "title"));
+    }
+
+    fn key(project: &str) -> Key {
+        ("main".into(), project.into(), "a".into())
+    }
+
+    fn read(table: &str) -> Option<Catalog> {
+        Arc::into_inner(catalog(table, &["id"]))
+    }
+
+    #[tokio::test]
+    async fn a_slow_source_holds_up_nobody_else() {
+        use futures::FutureExt as _;
+        let all = Catalogs::default();
+        all.get(key("warm"), async { read("book") }).await.unwrap();
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        let slow = all.get(key("slow"), async { answered.await.ok() });
+        // The same source is read once, whoever asks meanwhile.
+        let same = all.get(key("slow"), async { unreachable!("it is being read") });
+        let (mut slow, mut same) = (std::pin::pin!(slow), std::pin::pin!(same));
+        assert!(slow.as_mut().now_or_never().is_none() && same.as_mut().now_or_never().is_none());
+
+        let warm = all.get(key("warm"), async { unreachable!("it was read") }).now_or_never();
+        assert_eq!(warm.flatten().expect("the catalog at hand").model.tables[0].name, "book");
+        let other = all.get(key("other"), async { read("author") }).now_or_never();
+        assert_eq!(other.flatten().expect("a source of its own").model.tables[0].name, "author");
+        all.connected("main", &["a".into()]);
+
+        answer.send(read("late").unwrap()).ok().unwrap();
+        let (slow, same) = futures::join!(slow, same);
+        assert!(Arc::ptr_eq(&slow.unwrap(), &same.unwrap()));
+    }
+
+    #[tokio::test]
+    async fn a_read_that_failed_or_was_forgotten_is_made_again() {
+        use futures::FutureExt as _;
+        let all = Catalogs::default();
+        let (answer, answered) = tokio::sync::oneshot::channel::<()>();
+        let first = all.get(key("p"), async { answered.await.ok().and(None) });
+        let waiting = all.get(key("p"), async { unreachable!("the failure is the answer for both") });
+        let (mut first, mut waiting) = (std::pin::pin!(first), std::pin::pin!(waiting));
+        assert!(first.as_mut().now_or_never().is_none() && waiting.as_mut().now_or_never().is_none());
+        answer.send(()).unwrap();
+        let (first, waiting) = futures::join!(first, waiting);
+        assert!(first.is_none() && waiting.is_none());
+        all.get(key("p"), async { read("book") }).await.expect("a later one reads again");
+
+        all.forget(&key("p"));
+        let (answer, answered) = tokio::sync::oneshot::channel();
+        let mut old = std::pin::pin!(all.get(key("p"), async { answered.await.ok() }));
+        assert!(old.as_mut().now_or_never().is_none());
+        all.forget(&key("p"));
+        let new = all.get(key("p"), async { read("new") }).now_or_never().flatten().unwrap();
+        answer.send(read("old").unwrap()).ok().unwrap();
+        old.await.unwrap();
+        let now = all.get(key("p"), async { unreachable!("it was read") }).await.unwrap();
+        assert!(Arc::ptr_eq(&new, &now), "a read from before does not come back");
+    }
+
+    #[test]
+    fn a_window_without_a_connection_is_known_until_one_opens() {
+        let all = Catalogs::default();
+        assert!(!all.is_idle("main"), "nothing is known yet");
+        all.connected("main", &[]);
+        assert!(all.is_idle("main") && !all.is_idle("other"));
+        all.forget(&key("p"));
+        assert!(!all.is_idle("main"), "a data source was connected");
+        all.connected("main", &[]);
+        all.connected("main", &["a".into()]);
+        assert!(!all.is_idle("main"));
     }
 
     #[test]
