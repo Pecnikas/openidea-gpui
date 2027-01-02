@@ -133,6 +133,10 @@ pub fn targets_in(text: &str, rel: &str, xcode: bool) -> Vec<Target> {
         }
         return out;
     }
+    // Quick finds the tests of a spec through the Objective-C runtime: off macOS there are none.
+    if xcode && crate::lang::native::quick::imports(text) {
+        out = crate::lang::native::quick::targets(text);
+    }
     let imports = text.lines().any(|l| {
         let t = l.trim_start();
         let t = t.strip_prefix("@testable ").unwrap_or(t);
@@ -220,6 +224,9 @@ pub fn result_of_target(result: &[String], module: &str, target: &Target) -> boo
         Some(_) if result.len() == 2 && !result[1].contains('(') => result,
         _ => return false,
     };
+    if crate::lang::native::quick::is_group(target) {
+        return path.len() == 2 && path[0] == target.path[0] && path[1].starts_with(&target.path[1]);
+    }
     if target.kind == Kind::Suite {
         return path.len() > target.path.len() && path.starts_with(&target.path);
     }
@@ -253,7 +260,7 @@ fn inherits_tests(after: &str) -> bool {
     let types = types.split('{').next().unwrap_or(types);
     types
         .split(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .any(|name| ["TestCase", "Tests", "Test", "TestBase"].iter().any(|end| name.ends_with(end)))
+        .any(|name| ["TestCase", "Tests", "Test", "TestBase", "Spec"].iter().any(|end| name.ends_with(end)))
 }
 
 /// Whether the test or suite at `path` is in a class of XCTest, and not one of Swift Testing.
@@ -311,7 +318,14 @@ fn package_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> 
             }
             (
                 format!("Test {}", target.name),
-                vec!["test".to_owned(), "--filter".to_owned(), filter(&module, &target.path)],
+                vec![
+                    "test".to_owned(),
+                    "--filter".to_owned(),
+                    match crate::lang::native::quick::is_group(target) {
+                        true => format!(r"{FILTER_START}{}\.{}", regex::escape(&module), target.path.join("/")),
+                        false => filter(&module, &target.path),
+                    },
+                ],
                 true,
                 format!("swiftpm:gutter:test:{package}:{module}.{}", target.path.join("/")),
             )
@@ -327,7 +341,8 @@ fn package_config(target: &Target, file: &Path, rel: &str) -> Option<RunConfig> 
         env: Default::default(),
         detected: false,
         is_test: test,
-        debug_adapter: Some("lldb-dap".into()),
+        // XCTest takes one test or class to debug, and no part of a name.
+        debug_adapter: (!crate::lang::native::quick::is_group(target)).then(|| "lldb-dap".into()),
         allow_parallel: false,
         extras,
     })

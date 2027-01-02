@@ -848,7 +848,7 @@ impl DocView {
         }
         if provider.is_some() && !info.read_only {
             crate::code::analysis::textinspect::install(&backend, &language, &info.path, &intel, &state, cx);
-            crate::code::analysis::spelling::install(&state, cx);
+            crate::code::analysis::spelling::install(&info.path, &intel, &state, cx);
         }
         let find = crate::edit::find::Find::new(&state, window, cx);
         let rename_marks = crate::code::refactor::rename::new_marks(&state, cx);

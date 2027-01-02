@@ -5,7 +5,7 @@ use crate::backend::BackendEvent;
 use crate::code::analysis::CHECK_DELAY;
 use crate::code::analysis::inspections::{is_on, is_shown, profile_of};
 use crate::code::edits::{Carried, perform, stamp};
-use crate::code::lsp::offset_of;
+use crate::code::lsp::{Intel, offset_of};
 use crate::edit::editor::DocView;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
@@ -13,6 +13,7 @@ use ide_core::{Diagnostic, IdeEvent, IdeResult, RequestId, Severity};
 use ide_host::Host;
 use ide_workspace::settings::SettingsScope;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::Arc;
 
 pub const PRODUCER: &str = "spelling";
@@ -29,7 +30,9 @@ pub struct Check {
     found: (u64, Vec<ide_spell::Typo>),
 }
 
-pub fn install(state: &Entity<EditorState>, cx: &mut Context<DocView>) {
+pub fn install(path: &Path, intel: &Entity<Intel>, state: &Entity<EditorState>, cx: &mut Context<DocView>) {
+    // The typos go with the editor.
+    crate::lang::py::pydantic::track(path.to_path_buf(), PRODUCER, intel.clone(), cx);
     let fixes = Fixes { view: cx.weak_entity() };
     state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(std::rc::Rc::new(fixes)));
 }

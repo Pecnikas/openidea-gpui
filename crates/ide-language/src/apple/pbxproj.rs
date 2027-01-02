@@ -19,6 +19,10 @@ pub struct Target {
     pub files: Vec<String>,
     /// Its synchronized folders.
     pub folders: Vec<Folder>,
+    /// The name of its product, when the project says it itself.
+    pub product: Option<String>,
+    /// The `TEST_HOST` of a unit test target: the app its tests run in.
+    pub test_host: Option<String>,
 }
 
 /// A folder whose files belong to a target because they are in it (Xcode 16).
@@ -130,7 +134,16 @@ pub fn parse(text: &str) -> Project {
         }
         files.sort();
         files.dedup();
-        Target { name: object.string("name").unwrap_or_default().to_owned(), tests, files, folders: folders.collect() }
+        let name = object.string("name").unwrap_or_default().to_owned();
+        let list = object.string("buildConfigurationList").and_then(|id| objects.get(id));
+        let configurations = list.map(|l| l.strings("buildConfigurations")).unwrap_or_default();
+        let setting = |key: &str| {
+            let of = |id: &&str| objects.get(*id)?.get("buildSettings")?.string(key);
+            let value = configurations.iter().find_map(of)?;
+            Some(value.replace("$(TARGET_NAME)", &name)).filter(|v| !v.is_empty())
+        };
+        let (product, test_host) = (setting("PRODUCT_NAME"), setting("TEST_HOST"));
+        Target { name, tests, files, folders: folders.collect(), product, test_host }
     };
     let ids = project.map(|p| p.strings("targets")).unwrap_or_default();
     let targets = ids.into_iter().filter_map(|id| Some(target(id, objects.get(id)?)));
