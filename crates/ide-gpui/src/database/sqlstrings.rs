@@ -10,7 +10,7 @@ use ide_core::{Diagnostic, IdeEvent, LanguageId, Pos, Severity};
 use ide_db::names::{self, Name, NameKind, Unresolved};
 use ide_db::{CompletionModel, DbDriver};
 use ide_host::Host;
-use ide_language::EmbeddedSql;
+use ide_language::{EmbeddedSql, Quote};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::PathBuf;
@@ -107,13 +107,14 @@ fn options(sql: &EmbeddedSql, own: usize, at: usize, catalogs: &[Arc<Catalog>]) 
         Some(((missing, found.is_empty()), word, found))
     });
     let (_, word, mut found) = answers.min_by_key(|(rank, ..)| *rank)?;
-    if let Some((quote, escapes)) = sql.quote {
-        found.retain(|n| escapes || !n.name.contains(quote));
+    let replaced = sql.up_to(word.start, at)?;
+    if let Some(Quote { mark, escapes }) = sql.quote(at) {
+        found.retain(|n| escapes || !n.name.contains(mark));
         for name in &mut found {
-            name.name = name.name.replace(quote, &format!("\\{quote}"));
+            name.name = name.name.replace(mark, &format!("\\{mark}"));
         }
     }
-    Some((at - (own - word.start)..at, found))
+    Some((replaced, found))
 }
 
 pub fn kind(kind: NameKind) -> ide_lsp::types::CompletionKind {
