@@ -2,7 +2,7 @@
 
 use super::*;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct LanguagesSettings {
     /// Explicit plugin formatter, by language id. Empty entries use the normal formatter policy.
@@ -77,7 +77,7 @@ impl Default for LanguagesSettings {
 }
 
 /// Arduino tool discovery paths and default board FQBN, configured in `settings.toml`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ArduinoSettings {
     pub cli: String,
@@ -88,7 +88,7 @@ pub struct ArduinoSettings {
 }
 
 /// Languages & Frameworks › Markdown. Like IDEA's, it is application-level only.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct MarkdownSettings {
     pub preview_layout: MarkdownPreviewLayout,
@@ -116,7 +116,7 @@ impl Default for MarkdownSettings {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MdxExecutionPolicy {
     #[default]
@@ -125,7 +125,7 @@ pub enum MdxExecutionPolicy {
     Off,
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum MarkdownPreviewLayout {
     #[default]
@@ -133,7 +133,7 @@ pub enum MarkdownPreviewLayout {
     Stacked,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum MarkdownCommandDirectory {
     /// The project's root folder.
@@ -156,7 +156,7 @@ impl LanguagesSettings {
 }
 
 /// A formatter that runs outside the language servers, with its own settings group.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExternalFormatter {
     Prettier,
@@ -186,7 +186,7 @@ pub const BIOME_LANGUAGES: [&str; 8] =
     ["css", "graphql", "javascript", "javascriptreact", "typescript", "typescriptreact", "json", "jsonc"];
 
 /// An external formatter (Prettier, oxfmt, Biome, dprint, Ruff, Black) and the languages it formats.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ExternalFormatterSettings {
     /// Empty path: project node_modules (Prettier/oxfmt/Biome/dprint), managed installation, then PATH.
@@ -232,7 +232,7 @@ impl Default for ExternalFormatterSettings {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PythonSettings {
     /// Project interpreter executable; empty = auto-detect (project venv, else `python3`);
@@ -299,7 +299,7 @@ impl PythonSettings {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PhpSettings {
     /// `php` CLI executable; empty = the one on `PATH`.
@@ -328,13 +328,12 @@ pub struct PhpSettings {
     pub pint_config: String,
     /// What Reformat Code formats PHP files with.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = PhpFormatterChoice)]
     pub formatter: PhpFormatterChoice,
 }
 
 /// The formatter of PHP files. `Auto`: PHP-CS-Fixer when the project has its configuration, else
 /// Laravel Pint when it has `pint.json`, else the language server.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PhpFormatterChoice {
     #[default]
@@ -344,14 +343,14 @@ pub enum PhpFormatterChoice {
     LanguageServer,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RubySettings {
     /// Project interpreter executable; empty = auto-detect (`.ruby-version`, mise / asdf, else `ruby` on PATH).
     pub interpreter: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct NodeSettings {
     /// `node` executable; empty = the one on `PATH`.
@@ -365,7 +364,7 @@ pub struct NodeSettings {
     pub runtime: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RustSettings {
     /// Directory holding `cargo` / `rustc`; empty = `PATH` / rustup default.
@@ -417,7 +416,7 @@ impl Default for RustSettings {
 
 /// The inlay hints of rust-analyzer that Settings › Editor › Inlay Hints does not tell apart (`inlayHints`). The
 /// defaults are the server's.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RustInlayHints {
     /// The type after each line of a method chain.
@@ -453,14 +452,14 @@ impl Default for RustInlayHints {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ZigSettings {
     /// Directory holding the `zig` executable; empty = the one on `PATH`.
     pub zig: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SwiftSettings {
     /// The Xcode (`Xcode.app` or its `Contents/Developer`) whose tools the project's sourcekit-lsp,
@@ -481,7 +480,7 @@ impl SwiftSettings {
 }
 
 /// Android Studio's "Android SDK Location", build variants, and layout preview defaults.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AndroidSettings {
     /// Android SDK folder given to the project's children as `ANDROID_HOME`. Empty = `sdk.dir`
@@ -498,7 +497,7 @@ pub struct AndroidSettings {
 }
 
 /// The Flutter plugin's "Flutter SDK path".
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct FlutterSettings {
     /// Flutter SDK root (holding `bin/flutter`); its `flutter` and Dart replace the ones on
@@ -506,7 +505,7 @@ pub struct FlutterSettings {
     pub sdk: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct UnitySettings {
     /// The running Unity Editor imports changes after a file of the project is saved, as its own
@@ -520,7 +519,7 @@ impl Default for UnitySettings {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GoSettings {
     /// Empty = the `go` on `PATH`.
@@ -539,7 +538,7 @@ pub struct GoSettings {
 }
 
 /// The inlay hint categories gopls produces, named as gopls names them (`hints` setting).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GoInlayHints {
     pub assign_variable_types: bool,
@@ -582,7 +581,7 @@ impl GoInlayHints {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GoModules {
     pub env: BTreeMap<String, String>,
@@ -595,7 +594,7 @@ impl Default for GoModules {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GoBuildTags {
     /// Empty values inherit the selected toolchain's defaults.
@@ -609,7 +608,7 @@ pub struct GoBuildTags {
     pub experiments: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct JavaSettings {
     /// Project JDK home; empty = per module, the installed JDK matching the
@@ -635,7 +634,7 @@ pub struct JavaSettings {
     pub gradle: GradleSettings,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct TypeScriptSettings {
     /// `auto` (`node_modules/typescript` in trusted projects, else bundled),
@@ -648,7 +647,6 @@ pub struct TypeScriptSettings {
     pub tsserver_max_memory: u32,
     /// tsserver's log (`typescript.tsserver.log`). TypeScript: Open TS Server Log opens it.
     #[serde(deserialize_with = "or_default")]
-    #[specta(type = TsServerLog)]
     pub tsserver_log: TsServerLog,
     /// Problems › TypeScript project errors: the project's own `tsc --watch` per root
     /// `tsconfig.json` reports the errors of files that are not open.
@@ -670,7 +668,7 @@ impl Default for TypeScriptSettings {
 }
 
 /// tsserver's log verbosity, as vtsls' `typescript.tsserver.log` spells it.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum TsServerLog {
     #[default]

@@ -198,7 +198,7 @@ fn split_top_level(params: &str, angles: bool) -> Vec<&str> {
 /// is a constructor / destructor. A type, a call or a statement gets none.
 pub fn c_doc_tags(text: &str) -> Vec<String> {
     // Brackets and commas in a default value's string or in a comment are no part of the signature.
-    let masked = crate::lang::native::cppgen::mask_code(text);
+    let masked = ide_codegen::cppgen::mask_code(text);
     let plain = C_COMMENT_OR_ATTRIBUTE.replace_all(&masked, " ");
     let mut s = plain.trim_start();
     if s.starts_with("template") && s["template".len()..].trim_start().starts_with('<') {
@@ -539,8 +539,7 @@ pub(crate) fn enter(view: &mut DocView, window: &mut Window, cx: &mut Context<Do
         crate::lang::web::jschain::enter(&view.language, &text, caret, &view.indent.unit())
     } else {
         stubs_on(view).then(|| after_opener(&text, caret, c_doc_tags)).flatten().or_else(|| {
-            let is_code =
-                |open: usize| crate::lang::native::cppgen::mask_code(&format!("{}x", &text[..open])).ends_with('x');
+            let is_code = |open: usize| ide_codegen::cppgen::mask_code(&format!("{}x", &text[..open])).ends_with('x');
             in_block_comment(&text, caret, opener(&text, caret, is_code)?)
         })
     };
@@ -606,8 +605,7 @@ mod tests {
     fn block(text: &str) -> Option<String> {
         let at = text.find('|').unwrap();
         let text = text.replacen('|', "", 1);
-        let is_code =
-            |open: usize| crate::lang::native::cppgen::mask_code(&format!("{}x", &text[..open])).ends_with('x');
+        let is_code = |open: usize| ide_codegen::cppgen::mask_code(&format!("{}x", &text[..open])).ends_with('x');
         let e = in_block_comment(&text, at, opener(&text, at, is_code)?)?;
         let mut out = text.clone();
         out.replace_range(e.range.clone(), &e.insert);

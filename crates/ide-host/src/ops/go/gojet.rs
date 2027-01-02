@@ -192,7 +192,7 @@ fn find(project: &Project, file: &Path) -> IdeResult<Found> {
 }
 
 /// A file of go-jet's `table` or `view` packages.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "GoJetFile")]
 pub struct GoJetFile {
@@ -222,7 +222,7 @@ pub async fn go_jet_files(host: &Host, window: &str) -> IdeResult<Vec<GoJetFile>
 }
 
 /// The name of a column that the struct it is read into has no field for; `from..to` are bytes of the file.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[serde(rename = "GoJetAlias")]
 pub struct GoJetAlias {

@@ -3,10 +3,9 @@
 use ide_core::IpcPath;
 use ide_core::settings::McpTransport;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// Where an MCP server configuration is stored (`settings.toml` vs `.openidea/settings.toml`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum McpScope {
     User,
@@ -14,7 +13,7 @@ pub enum McpScope {
 }
 
 /// A named environment variable or HTTP header for an MCP server.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpKeyValue {
     pub name: String,
@@ -22,7 +21,7 @@ pub struct McpKeyValue {
 }
 
 /// One configured Model Context Protocol (MCP) server.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServer {
     pub id: String,
@@ -43,16 +42,14 @@ pub struct McpServer {
     pub unapproved: bool,
     /// Parent agent plugin ID when this server is live-projected from an enabled agent plugin bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub plugin_id: Option<String>,
     /// Display name of the parent agent plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub plugin_name: Option<String>,
 }
 
 /// Payload for creating or updating a user or workspace MCP server.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpServerInput {
     #[serde(default)]
@@ -82,7 +79,7 @@ pub(super) fn default_true() -> bool {
 }
 
 /// An external MCP configuration file discovered on disk (user CLI config or workspace file).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpExternalSource {
     /// Stable source identifier (e.g. `"copilot-cli"`, `"jetbrains-air"`, `"claude-code"`, `"cursor"`, `"workspace-mcp"`, `"vscode-mcp"`).
@@ -100,7 +97,7 @@ pub struct McpExternalSource {
 }
 
 /// Summary of one server discovered inside an external MCP configuration file.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpDiscoveredServer {
     pub name: String,
@@ -116,7 +113,7 @@ pub struct McpDiscoveredServer {
 }
 
 /// Selection of one server from an external MCP configuration source to import.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpImportSelection {
     pub source_id: String,
@@ -124,7 +121,7 @@ pub struct McpImportSelection {
 }
 
 /// One tool advertised by an MCP server during `tools/list`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpToolSummary {
     pub name: String,
@@ -132,7 +129,7 @@ pub struct McpToolSummary {
 }
 
 /// Result of testing/probing an MCP server (`initialize` + `tools/list`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct McpProbeResult {
     pub ok: bool,

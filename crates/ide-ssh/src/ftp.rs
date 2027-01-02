@@ -1,5 +1,6 @@
 //! Remote files over FTP, or FTPS with `AUTH TLS`. Remote paths are POSIX strings.
 
+use crate::session::credential;
 use crate::sftp::{RemoteEntry, join, parent};
 use ide_core::remote_settings::FtpConnection;
 use ide_core::{CancellationToken, IdeError, IdeResult, error::ErrorKind};
@@ -119,9 +120,7 @@ impl FtpFs {
         let (user, password) = if user.is_empty() {
             ("anonymous", "anonymous@".to_owned())
         } else {
-            let password = password.ok_or_else(|| {
-                IdeError::new(ErrorKind::PermissionDenied, format!("FTP password required for {label}"))
-            })?;
+            let password = password.ok_or_else(|| credential(format!("FTP password required for {label}"), false))?;
             (user, password)
         };
         let connect = async {
@@ -138,10 +137,7 @@ impl FtpFs {
             return Err(match e {
                 FtpError::UnexpectedResponse(r) if r.status == Status::NotLoggedIn => {
                     let reply = describe(&FtpError::UnexpectedResponse(r));
-                    IdeError::new(
-                        ErrorKind::PermissionDenied,
-                        format!("FTP authentication failed for {label}: {reply}"),
-                    )
+                    credential(format!("FTP authentication failed for {label}: {reply}"), true)
                 }
                 e => err(&label, e),
             });

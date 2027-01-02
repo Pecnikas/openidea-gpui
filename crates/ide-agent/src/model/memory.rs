@@ -4,11 +4,10 @@ use crate::model::mcp::McpScope;
 use ide_core::IpcPath;
 use ide_core::settings::{AgentMemoryMode, AutoMemoryMode};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
 /// Kind of discovered agent memory entry.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentMemoryKind {
     /// Always-loaded instruction document (`AGENTS.md`, `CLAUDE.md`, `copilot-instructions.md`, `GEMINI.md`).
@@ -21,7 +20,7 @@ pub enum AgentMemoryKind {
 }
 
 /// Which workspace, user, or CLI store a memory entry was discovered in.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentMemorySource {
     /// Portable workspace instructions: `AGENTS.md`, `AGENTS.override.md`.
@@ -71,7 +70,7 @@ impl AgentMemorySource {
 }
 
 /// Which layer decided an [`AgentMemoryState::mode`] or [`AutoMemoryMode`].
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentMemoryOrigin {
     #[default]
@@ -84,7 +83,7 @@ pub enum AgentMemoryOrigin {
 }
 
 /// One discovered instruction file, rule file, or learned auto-memory note.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentMemoryEntry {
     /// Stable identifier (`"<source>::<rel_key>"`).
@@ -103,14 +102,12 @@ pub struct AgentMemoryEntry {
     pub paths: Vec<String>,
     /// Optional memory category (`user`, `feedback`, `project`, `reference`, `profile`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub category: Option<String>,
     /// Approximate prompt token cost (~4 chars/token).
     pub approx_tokens: u32,
     pub line_count: u32,
     pub byte_len: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub modified_ms: Option<f64>,
     /// True when OpenIDEA allows deleting or promoting-and-removing this file (auto-memory notes).
     pub writable: bool,
@@ -119,16 +116,14 @@ pub struct AgentMemoryEntry {
     pub warnings: Vec<String>,
     /// Parent agent plugin ID when this rule/instruction is live-projected from an enabled agent plugin bundle.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub plugin_id: Option<String>,
     /// Display name of the parent agent plugin.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub plugin_name: Option<String>,
 }
 
 /// A discovered memory entry paired with its resolved [`AgentMemoryMode`] and origin.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentMemoryState {
     pub entry: AgentMemoryEntry,
@@ -140,7 +135,7 @@ pub struct AgentMemoryState {
 }
 
 /// Live auto-memory status and capability summary for one agent family.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentAutoMemoryStatus {
     pub provider: String,
@@ -151,7 +146,6 @@ pub struct AgentAutoMemoryStatus {
     pub rollout_count: u32,
     pub approx_tokens: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub storage_path: Option<IpcPath>,
     pub supports_auto_control: bool,
     pub supports_file_exclusion: bool,
@@ -159,7 +153,7 @@ pub struct AgentAutoMemoryStatus {
 }
 
 /// Full catalog returned to Settings › Agents › Memory and the Composer `MemoryPicker`.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentMemoryCatalog {
     pub entries: Vec<AgentMemoryState>,
@@ -169,11 +163,10 @@ pub struct AgentMemoryCatalog {
 }
 
 /// Per-session memory overrides stored on an [`AgentTask`].
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AgentMemoryOverrides {
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub auto_memory: Option<AutoMemoryMode>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub entries: BTreeMap<String, AgentMemoryMode>,
@@ -186,7 +179,7 @@ impl AgentMemoryOverrides {
 }
 
 /// Target format when creating a new memory or instruction file from Settings › Agents › Memory.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AgentMemoryCreateTarget {
     /// `<workspace>/AGENTS.md` (or `~/.codex/AGENTS.md` in User scope).
@@ -201,7 +194,7 @@ pub enum AgentMemoryCreateTarget {
 }
 
 /// Payload for creating a new instruction or rule file.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateAgentMemoryInput {
     pub scope: McpScope,
@@ -209,7 +202,6 @@ pub struct CreateAgentMemoryInput {
     #[serde(default)]
     pub name: String,
     #[serde(default)]
-    #[specta(optional)]
     pub description: Option<String>,
     #[serde(default)]
     pub paths: Vec<String>,
@@ -217,12 +209,11 @@ pub struct CreateAgentMemoryInput {
 }
 
 /// Payload for promoting an auto-memory note into `AGENTS.md`.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PromoteAgentMemoryInput {
     pub source_id: String,
     #[serde(default)]
-    #[specta(optional)]
     pub heading: Option<String>,
     #[serde(default)]
     pub remove_source: bool,
