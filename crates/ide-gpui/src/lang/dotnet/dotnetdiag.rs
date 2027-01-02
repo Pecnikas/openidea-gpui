@@ -72,7 +72,7 @@ async fn attach<T: Send + 'static>(
     let root = root(&host, target)?;
     // A debugger launched the program itself; a run may still be building it.
     let wait = matches!(target, DotnetTarget::Run { .. });
-    let out = host.project(&window)?.cache_dir.join(kind);
+    let out = crate::backend::project_here(&host, &window)?.cache_dir.join(kind);
     host.blocking(move || {
         // The process first: a failed lookup leaves no empty folder behind.
         let pid = dotnet_diag::find_process(&exe, root, wait, &cancel)?;

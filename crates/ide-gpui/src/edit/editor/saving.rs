@@ -55,9 +55,8 @@ impl DocView {
     }
 
     fn idle_save_wanted(&self) -> bool {
-        self.backend.host.project(&self.backend.window).is_ok_and(|p| {
-            p.settings.read_effective(|s| s.languages.rust.check_on_save && s.languages.rust.check_on_the_fly)
-        })
+        let on = |s: &ide_core::settings::Settings| s.languages.rust.check_on_save && s.languages.rust.check_on_the_fly;
+        self.backend.host.project_root(&self.backend.window).is_ok() && self.backend.read_effective(on)
     }
 
     /// Saves this document alone, as an automatic save without the actions on save, when nothing else has
@@ -102,7 +101,10 @@ impl DocView {
     }
 
     /// Asks for a file and writes the text there; the tab then moves to that file.
-    pub fn save_as(&mut self, cx: &mut Context<Self>) {
+    pub fn save_as(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.backend.is_remote() {
+            return self.save_as_there(window, cx);
+        }
         let dir = self.path.ancestors().skip(1).find(|d| d.is_dir()).map(Path::to_path_buf);
         let dir = dir.or_else(|| self.root.clone()).unwrap_or_else(std::env::temp_dir);
         let asked = cx.prompt_for_new_path(&dir, Some(&self.name()));
@@ -113,16 +115,47 @@ impl DocView {
         .detach();
     }
 
+    /// [`save_as`](Self::save_as) for a project on another machine, whose folders the system's dialog does not show:
+    /// the file is typed, and one that exists is refused.
+    fn save_as_there(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let (this, backend) = (cx.weak_entity(), self.backend.clone());
+        let check: crate::ui::prompt::Validate = Rc::new(move |typed, cx| {
+            let path = PathBuf::from(&typed);
+            if !ide_core::host_path::is_absolute_anywhere(&path) {
+                return Task::ready(Some(crate::app::locale::text("Enter the full path of the file.").to_string()));
+            }
+            let found = backend.call(cx, move |host, _| async move { ops::fs::fs_entry_kind(&host, path).await });
+            cx.background_spawn(async move {
+                match found.await {
+                    Ok(_) => Some(crate::app::locale::message("File '{name}' already exists.", "name", &typed)),
+                    Err(e) if e.kind == ide_core::error::ErrorKind::NotFound => None,
+                    Err(e) => Some(e.message),
+                }
+            })
+        });
+        let prompt = Prompt {
+            title: "Save As".into(),
+            body: "The file is written on the project's machine.".into(),
+            input: Some(self.path.to_string_lossy().into_owned()),
+            choices: vec![
+                Choice::new("Save", move |path, _, cx| {
+                    let Some(path) = path.map(|p| PathBuf::from(p.trim())) else { return };
+                    this.update(cx, |this, cx| this.write_as(path, cx)).ok();
+                })
+                .primary(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask_validated(prompt, check, window, cx));
+    }
+
     /// Writes the text, as saving this document would, to `path`.
     pub fn write_as(&mut self, path: PathBuf, cx: &mut Context<Self>) {
         self.save_started(cx);
         let (text, doc) = (self.text(cx), self.doc);
         let task = self.backend.call(cx, {
             let (path, text) = (path.clone(), text.clone());
-            move |host, w| async move {
-                let project = host.project(&w)?;
-                host.blocking(move || project.documents.save_copy(doc, &path, &text)).await
-            }
+            move |host, w| async move { ops::doc::doc_save_copy(&host, &w, doc, path, text).await }
         });
         cx.spawn(async move |this, cx| {
             let result = task.await;

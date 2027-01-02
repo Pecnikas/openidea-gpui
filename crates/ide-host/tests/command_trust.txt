@@ -43,6 +43,7 @@ agent_grouped_changes trusted
 agent_handoff trusted
 agent_hermes_profiles trusted
 agent_import_listed_session trusted
+agent_import_replayed trusted
 agent_import_session trusted
 agent_listed_sessions trusted
 agent_login_spawn outside_restricted
@@ -168,6 +169,7 @@ db_approve_ducklake_source trusted
 db_approve_jdbc_source trusted
 db_catalog_table_details trusted
 db_catalog_table_page trusted
+db_check_source trusted
 db_completion trusted
 db_connect trusted
 db_connected trusted
@@ -192,6 +194,7 @@ db_history trusted
 db_jdbc_driver_classes trusted
 db_jdbc_drivers trusted
 db_object_ddl trusted
+db_related_page trusted
 db_release_console trusted
 db_release_cursor trusted
 db_release_result trusted
@@ -314,6 +317,7 @@ doc_folding always
 doc_highlights always
 doc_language always
 doc_open always
+doc_open_missing always
 doc_open_untitled always
 doc_open_virtual always
 doc_outline always
@@ -325,6 +329,7 @@ doc_remember_encoding always
 doc_save always
 doc_save_all always
 doc_save_as always
+doc_save_copy always
 doc_selection_ranges always
 doc_set_bom always
 doc_set_encoding always
@@ -440,6 +445,7 @@ http_environments trusted
 http_execute trusted
 http_execute_stream trusted
 http_from_curl trusted
+http_globals_clear trusted
 http_history trusted
 http_history_clear trusted
 http_history_get trusted
@@ -825,6 +831,7 @@ sdk_python_hatch_envs outside_restricted
 sdk_python_interpreter outside_restricted
 sdk_python_package_index outside_restricted
 sdk_python_packages outside_restricted
+sdk_python_packages_changed trusted
 sdk_python_pip outside_restricted
 sdk_python_project_interpreters outside_restricted
 sdk_python_sys_path outside_restricted
@@ -838,6 +845,7 @@ settings_project_blocked_commands always
 settings_removed_theme always
 settings_set always
 settings_take_warnings always
+settings_value always
 spell_check always
 spell_save_to_dictionary always
 spell_suggest always

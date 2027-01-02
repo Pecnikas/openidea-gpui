@@ -61,7 +61,7 @@ impl AgentPanel {
         if self.removed_file.as_ref().is_some_and(|r| r.path == path) {
             return None;
         }
-        let root = self.backend.host.project(&self.backend.window).ok()?.root.clone();
+        let root = self.backend.host.project_root(&self.backend.window).ok()?;
         let inside = path.starts_with(&root) || self.cwd().is_some_and(|cwd| path.starts_with(cwd));
         inside.then_some(EditorContext { path: IpcPath(path), visible, dirty })
     }

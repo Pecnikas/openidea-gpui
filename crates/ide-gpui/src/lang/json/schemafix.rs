@@ -2,9 +2,9 @@
 //! YAML servers report them but offer no fix. A property is added the way the server completes its name in that object:
 //! with quotes, the brackets of its type, its default, the properties it requires.
 
+use crate::code::edits::stamp;
 use crate::code::lsp::{Intel, Provider, offset_of, pos_at};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::stamp;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_edit::literals::SYNTAX;

@@ -172,7 +172,7 @@ async fn forward(
     };
     let (_, diagnostics) = tokio::join!(exchange, diagnostics);
     if !diagnostics.is_empty() {
-        tracing::warn!("forwarding {host}:{port}: {}", String::from_utf8_lossy(&diagnostics).trim());
+        ide_core::warn_with_output!(String::from_utf8_lossy(&diagnostics).trim(), "forwarding {host}:{port} failed");
     }
 }
 

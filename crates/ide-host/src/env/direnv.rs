@@ -136,6 +136,7 @@ pub(crate) fn export(
         return Err(Failure::Blocked);
     }
     if !status.success() {
+        tracing::warn!("direnv exited with {status} in {}", root.display());
         let tail = tail.join("\n");
         return Err(Failure::Failed(if tail.is_empty() { format!("direnv exited with {status}") } else { tail }));
     }
@@ -217,7 +218,7 @@ pub(crate) fn load(
             report(DirenvStatus::Blocked);
         }
         Err(Failure::Failed(message)) => {
-            tracing::warn!("direnv in {}: {message}", root.display());
+            ide_core::warn_with_output!(message, "direnv failed in {}", root.display());
             current(&|| ide_core::project_env::settle(root));
             report(DirenvStatus::Failed { message });
         }
@@ -319,6 +320,41 @@ exit "$(cat code 2>/dev/null || echo 0)"
         let (_tmp, root, program) = project();
         std::fs::write(root.join("blocked"), "").unwrap();
         assert_eq!(run(&program, &root).0, Err(Failure::Blocked));
+    }
+
+    /// What the log file leaves out is told by the target (`app/log.rs`).
+    #[test]
+    fn the_log_says_that_direnv_failed_and_keeps_its_output_apart() {
+        let (_tmp, root, program) = project();
+        std::fs::write(root.join("stderr"), "+ export DB=hunter2\n").unwrap();
+        std::fs::write(root.join("code"), "1").unwrap();
+        let log = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let writer = log.clone();
+        let subscriber =
+            tracing_subscriber::fmt().with_ansi(false).with_writer(move || Writer(writer.clone())).finish();
+        let sink: SharedSink = Arc::new(Events::default());
+        tracing::subscriber::with_default(subscriber, || {
+            let limit = Duration::from_secs(20);
+            load(&root, Some(&program), &sink, &CancellationToken::new(), limit, false, &|apply| apply());
+        });
+        let log = String::from_utf8(log.lock().unwrap().clone()).unwrap();
+        let (output, own): (Vec<_>, Vec<_>) =
+            log.split_inclusive("Z ").partition(|record| record.contains(ide_core::redact::PROGRAM_OUTPUT));
+        assert!(own.concat().contains("direnv failed in "), "{log}");
+        assert!(output.concat().contains("hunter2") && !own.concat().contains("hunter2"), "{log}");
+    }
+
+    struct Writer(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl std::io::Write for Writer {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().unwrap().extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
     }
 
     #[test]

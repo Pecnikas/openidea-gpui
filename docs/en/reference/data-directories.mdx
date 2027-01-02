@@ -68,7 +68,7 @@ OpenIDEA writes its log to `logs/openidea.log` in the data folder. **Help › Sh
 - If OpenIDEA crashed on an internal error, the file has a line with `ERROR panic` and the backtrace below it.
 - The logs of language servers are files in `logs/lsp/`.
 
-The file holds what OpenIDEA did, with warnings and errors. Passwords in URLs, access tokens, the output of other programs and their arguments are left out, but names of files and projects are not, and an error can quote more. Read the lines before you post them in public.
+The file holds what OpenIDEA did, with warnings and errors. When another program fails, it says what was run for which folder or container, not what the program printed. Passwords in URLs, access tokens, the output of other programs and their arguments are left out, but names of files and projects are not, and an error can quote more. Read the lines before you post them in public.
 
 For more detail, start the app [from a terminal](/en/reference/cli) with `RUST_LOG`:
 
