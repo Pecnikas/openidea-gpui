@@ -774,16 +774,13 @@ fn the_settings_of_new_tasks_stay_with_the_machine_of_the_project(cx: &mut TestA
     let allowed = panel(&mut rig, first.clone());
     allowed.update(&mut rig.cx, |p, cx| {
         p.provider = Some("codex".into());
-        p.new_config.insert("mode".into(), "bypassPermissions".into());
-        p.set_isolation(Isolation::Worktree, cx);
+        p.isolation = Isolation::Worktree;
+        p.choose_config("mode", "bypassPermissions".into(), cx);
     });
     let next = panel(&mut rig, other.clone());
     assert_eq!(settings(&rig, &next), (Some("codex".into()), None, Isolation::Local), "only the agent goes along");
 
-    next.update(&mut rig.cx, |p, cx| {
-        p.new_config.insert("mode".into(), "plan".into());
-        p.set_isolation(Isolation::Local, cx);
-    });
+    next.update(&mut rig.cx, |p, cx| p.choose_config("mode", "plan".into(), cx));
     let again = panel(&mut rig, first);
     let chosen = (Some("codex".into()), Some("bypassPermissions".into()), Isolation::Worktree);
     assert_eq!(settings(&rig, &again), chosen, "each machine keeps its own");
