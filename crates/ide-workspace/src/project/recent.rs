@@ -1,8 +1,9 @@
-use ide_core::{IdeError, IdeResult, user_file};
+use ide_core::user_file::{self, Unseen};
+use ide_core::{IdeError, IdeResult};
 use parking_lot::{Mutex, MutexGuard};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -42,22 +43,11 @@ pub struct RecentProjects {
     items: Mutex<Vec<RecentProject>>,
     groups_file: PathBuf,
     groups: Mutex<Vec<RecentProjectGroup>>,
-    /// The file of the projects, and of the groups, was there at the start and could not be read.
-    unread: [AtomicBool; 2],
+    /// Of the file of the projects and that of the groups; locked after both lists.
+    unseen: Mutex<[Unseen; 2]>,
     /// How many ungrouped projects the list keeps; 1 at least, [`MAX_RECENT_PROJECTS`] by default
     /// (Settings › General › Project › recent projects limit).
     max: AtomicUsize,
-}
-
-/// The list in `file`; `unread` says whether there is one that could not be read.
-fn read_json<T: serde::de::DeserializeOwned>(file: &Path, unread: &AtomicBool) -> Vec<T> {
-    let read = user_file::read_json(file);
-    unread.store(read.is_err(), Ordering::Relaxed);
-    read.unwrap_or_else(|e| {
-        tracing::warn!("{}", e.message);
-        None
-    })
-    .unwrap_or_default()
 }
 
 fn write_json<T: Serialize + serde::de::DeserializeOwned>(file: &Path, value: &[T]) -> IdeResult<()> {
@@ -100,14 +90,14 @@ fn cap(items: &mut Vec<RecentProject>, groups: &[RecentProjectGroup], max: usize
 }
 
 /// Newest first, each project once and the older ones beyond `max` dropped. A group lists only projects that are still
-/// recent, unless `unread`: then the projects are not known.
-fn tidy(items: &mut Vec<RecentProject>, groups: &mut Vec<RecentProjectGroup>, max: usize, unread: bool) {
+/// recent, unless `unseen`: then the projects are not known.
+fn tidy(items: &mut Vec<RecentProject>, groups: &mut Vec<RecentProjectGroup>, max: usize, unseen: bool) {
     *groups = normalize(std::mem::take(groups));
     items.sort_by(|a, b| b.opened_at_ms.total_cmp(&a.opened_at_ms));
     let mut seen = std::collections::HashSet::new();
     items.retain(|p| seen.insert(p.path.clone()));
     cap(items, groups, max);
-    if !unread {
+    if !unseen {
         for g in groups {
             g.paths.retain(|p| items.iter().any(|i| i.path == *p));
         }
@@ -306,15 +296,16 @@ impl RecentProjects {
     pub fn load(config_dir: &Path) -> Self {
         let file = config_dir.join("recent.json");
         let groups_file = config_dir.join("recent-groups.json");
-        let unread = [AtomicBool::new(false), AtomicBool::new(false)];
-        let (mut items, mut groups) = (read_json(&file, &unread[0]), read_json(&groups_file, &unread[1]));
-        tidy(&mut items, &mut groups, MAX_RECENT_PROJECTS, unread[0].load(Ordering::Relaxed));
+        let mut unseen = [Unseen::default(), Unseen::default()];
+        let mut items = unseen[0].load(&file).unwrap_or_default();
+        let mut groups = unseen[1].load(&groups_file).unwrap_or_default();
+        tidy(&mut items, &mut groups, MAX_RECENT_PROJECTS, unseen[0].is_unseen());
         Self {
             file,
             items: Mutex::new(items),
             groups_file,
             groups: Mutex::new(groups),
-            unread,
+            unseen: Mutex::new(unseen),
             max: AtomicUsize::new(MAX_RECENT_PROJECTS),
         }
     }
@@ -323,16 +314,13 @@ impl RecentProjects {
     /// change would otherwise replace them.
     fn edit(&self) -> (MutexGuard<'_, Vec<RecentProject>>, MutexGuard<'_, Vec<RecentProjectGroup>>) {
         let (mut items, mut groups) = (self.items.lock(), self.groups.lock());
-        let was = self.unread.each_ref().map(|u| u.load(Ordering::Relaxed));
-        if was[0] {
-            items.extend(read_json(&self.file, &self.unread[0]));
+        let mut unseen = self.unseen.lock();
+        if unseen.iter().any(Unseen::is_unseen) {
+            items.extend(unseen[0].take::<Vec<_>>(&self.file).unwrap_or_default());
+            groups.extend(unseen[1].take::<Vec<_>>(&self.groups_file).unwrap_or_default());
+            tidy(&mut items, &mut groups, self.max(), unseen[0].is_unseen());
         }
-        if was[1] {
-            groups.extend(read_json(&self.groups_file, &self.unread[1]));
-        }
-        if was[0] || was[1] {
-            tidy(&mut items, &mut groups, self.max(), self.unread[0].load(Ordering::Relaxed));
-        }
+        drop(unseen);
         (items, groups)
     }
 
