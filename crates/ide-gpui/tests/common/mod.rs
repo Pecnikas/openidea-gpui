@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 pub mod dap;
 pub mod gh;
+pub mod with_plugins;
 
 pub const UNDO: &str = if cfg!(target_os = "macos") { "cmd-z" } else { "ctrl-z" };
 pub const SELECT_ALL: &str = if cfg!(target_os = "macos") { "cmd-a" } else { "ctrl-a" };
