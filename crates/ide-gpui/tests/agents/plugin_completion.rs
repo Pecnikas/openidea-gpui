@@ -8,7 +8,7 @@ use std::path::Path;
 
 #[gpui_kit::test]
 fn plugin_items_show_first_and_the_servers_join_the_open_list(cx: &mut TestAppContext) {
-    let (mut rig, log) = common::rig_fake_with(cx, &[("a.txt", b"Book.findByTitleAn")], |project| {
+    let (mut rig, log) = common::with_plugins::rig_fake_with(cx, &[("a.txt", b"Book.findByTitleAn")], |project| {
         let languages = project.parent().unwrap().join("config/languages");
         let fake = std::fs::read_to_string(languages.join("fake.toml")).unwrap();
         let text = fake.replace("id = \"fake\"", "id = \"plaintext\"").replace("[\"fk\"]", "[\"txt\"]");

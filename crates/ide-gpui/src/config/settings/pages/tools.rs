@@ -141,7 +141,11 @@ pub(super) fn pages(cx: &App) -> Vec<PageSpec> {
             .keywords(&["network", "privacy", "offline", "background", "updates"])
             .section(Section::plain(vec![
                 Opt::toggle("general.blockBackgroundRequests", "Block background network requests").hint(
-                    "OpenIDEA stops looking on its own for new versions of dependencies, language servers, plugins and agents. What you open or start still connects, and completion of versions does when you ask for it with its shortcut.",
+                    if ide_host::plugins::enabled() {
+                        "OpenIDEA stops looking on its own for new versions of dependencies, language servers, plugins and agents. What you open or start still connects, and completion of versions does when you ask for it with its shortcut."
+                    } else {
+                        "OpenIDEA stops looking on its own for new versions of dependencies, language servers and agents. What you open or start still connects, and completion of versions does when you ask for it with its shortcut."
+                    },
                 ),
             ])),
         PageSpec::new("general.proxy", groups::APPEARANCE, "System Settings › HTTP Proxy")
