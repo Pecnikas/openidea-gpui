@@ -626,13 +626,16 @@ pub async fn jooq_names(host: &Host, window: &str, path: IpcPath, text: String, 
     Ok(queries.filter_map(|q| Some(JooqDbName { schema: q.schema, table: q.table?, column: q.column })).collect())
 }
 
-/// Where the generated classes of the file `path`, a migration or one of the classes, are behind the migrations of
-/// their module. Nothing when either is not known completely.
+/// Where the generated classes are behind the migrations of their module, for each of the files `paths`, migrations or
+/// such classes. Nothing when either is not known completely. However many files a module has here, it is compared once.
 #[command(trust = trusted)]
-pub async fn jooq_stale(host: &Host, window: &str, path: IpcPath) -> IdeResult<Vec<JooqDifference>> {
-    let name = path.0.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-    if order_of(name).is_none() && !stale::is_class(&path.0) {
-        return Ok(Vec::new());
+pub async fn jooq_stale(host: &Host, window: &str, paths: Vec<IpcPath>) -> IdeResult<Vec<Vec<JooqDifference>>> {
+    let concerned = |path: &IpcPath| {
+        let name = path.0.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        order_of(name).is_some() || stale::is_class(&path.0)
+    };
+    if !paths.iter().any(concerned) {
+        return Ok(vec![Vec::new(); paths.len()]);
     }
     let project = host.project(window)?;
     let reported = reported(host, &project).await?;
@@ -640,18 +643,33 @@ pub async fn jooq_stale(host: &Host, window: &str, path: IpcPath) -> IdeResult<V
     let index = index(host, project.clone(), modules.clone()).await?;
     host.blocking(move || {
         let roots: Vec<PathBuf> = std::iter::once(project.root.clone()).chain(project.content_roots()).collect();
-        let Some(root) = roots.iter().filter(|r| path.0.starts_with(r)).max_by_key(|r| r.components().count()) else {
-            return Ok(Vec::new());
+        let module = |path: &IpcPath| {
+            let root = roots.iter().filter(|r| path.0.starts_with(r)).max_by_key(|r| r.components().count())?;
+            concerned(path).then(|| (module_of(&path.0, root, &modules), root.clone()))
         };
-        let module = module_of(&path.0, root, &modules);
-        let Some(migrations) = index.get(&module) else { return Ok(Vec::new()) };
-        let sets = reported.iter().filter(|p| Path::new(&p.dir) == module).flat_map(|p| &p.source_sets);
-        let sources = sets.filter(|s| !s.test).flat_map(|s| s.src.iter().map(PathBuf::from)).collect();
-        let mut found = stale::check(migrations, &module, root, sources);
-        found.retain(|d| d.migration.path == path || d.class.as_ref() == Some(&path));
-        Ok(found)
+        Ok(by_module(&paths, module, |module, root| {
+            let Some(migrations) = index.get(module) else { return Vec::new() };
+            let sets = reported.iter().filter(|p| Path::new(&p.dir) == module).flat_map(|p| &p.source_sets);
+            let sources = sets.filter(|s| !s.test).flat_map(|s| s.src.iter().map(PathBuf::from)).collect();
+            stale::check(migrations, module, root, sources)
+        }))
     })
     .await
+}
+
+/// The differences that concern each of `paths`, from one comparison of every module they are in.
+fn by_module(
+    paths: &[IpcPath],
+    module: impl Fn(&IpcPath) -> Option<(PathBuf, PathBuf)>,
+    check: impl Fn(&Path, &Path) -> Vec<JooqDifference>,
+) -> Vec<Vec<JooqDifference>> {
+    let mut compared: HashMap<(PathBuf, PathBuf), Vec<JooqDifference>> = HashMap::new();
+    let found = paths.iter().map(|path| {
+        let Some(of) = module(path) else { return Vec::new() };
+        let all = compared.entry(of).or_insert_with_key(|(module, root)| check(module, root));
+        all.iter().filter(|d| d.migration.path == *path || d.class.as_ref() == Some(path)).cloned().collect()
+    });
+    found.collect()
 }
 
 ide_command::domain!(jooq: jooq_migrations, jooq_names, jooq_stale);
