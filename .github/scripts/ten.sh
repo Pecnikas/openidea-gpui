@@ -3,8 +3,13 @@
 set -euo pipefail
 say() { echo "TEN $1: $(($(date +%s) - t)) s"; }
 t=$(date +%s)
+# The runner's shell turns incremental builds on: 40 GB for all tests.
+export CARGO_INCREMENTAL=0
 case $1 in
   build)
+    # Stops before the disk of a machine that somebody else uses is full.
+    (while sleep 5; do [ "$(df -m --output=avail . | tail -1)" -gt 8000 ] || { echo "TEN stopped: disk"; pkill -u "$(id -u)" cargo; }; done) &
+    guard=$!; trap 'kill $guard 2>/dev/null || true' EXIT
     cargo nextest run --locked --workspace --no-run 2>&1 | grep -vE '^ +(Compiling|Downloaded|Downloading) ' | tail -4
     say "build $2"
     df -h . | tail -1; du -sh --dereference-args target | sed 's/^/TEN target /'

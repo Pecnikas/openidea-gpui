@@ -11,63 +11,6 @@ env:
   CARGO_PROFILE_DEV_STRIP: debuginfo
   RUST_BACKTRACE: 1
 jobs:
-  build:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - if: runner.environment == 'github-hosted'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo swapoff -a; sudo rm -f /mnt/swapfile /swapfile; sudo fallocate -l 16G /swapfile; sudo chmod 600 /swapfile; sudo mkswap /swapfile > /dev/null; sudo swapon /swapfile
-          df -h /; free -g; nproc
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: ten-minutes
-          save-cache: "true"
-          nextest: "true"
-          compiler-cache: "true"
-      - run: .github/scripts/ten.sh build cold
-      - run: .github/scripts/ten.sh archive
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tests-github
-          path: tests.tar.zst
-          compression-level: 0
-          retention-days: 1
-      - if: '!cancelled()'
-        run: .github/scripts/ten.sh doctests
-      - if: always() && runner.environment == 'github-hosted'
-        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats | grep -E "hits  |misses  " || true'
-  warm:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 150
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: .github/scripts/ten.sh change ide-gpui
-      - if: runner.environment == 'github-hosted'
-        run: |
-          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
-          sudo swapoff -a; sudo rm -f /mnt/swapfile /swapfile; sudo fallocate -l 16G /swapfile; sudo chmod 600 /swapfile; sudo mkswap /swapfile > /dev/null; sudo swapon /swapfile
-          df -h /; free -g; nproc
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: ten-minutes
-          save-cache: "false"
-          nextest: "true"
-          compiler-cache: "true"
-      - run: .github/scripts/ten.sh build warm-ide-gpui-changed
-      - if: always() && runner.environment == 'github-hosted'
-        run: '"$RUNNER_TEMP/sccache/sccache" --show-stats | grep -E "hits  |misses  " || true'
-      - run: .github/scripts/ten.sh archive
-      - run: |
-          .github/scripts/ten.sh change ide-core
-          .github/scripts/ten.sh build warm-ide-core-changed
   own:
     runs-on: [self-hosted, Linux, X64, home]
     timeout-minutes: 150
@@ -107,36 +50,6 @@ jobs:
       - if: always()
         shell: bash
         run: .github/scripts/selfhosted/cleanup.sh
-  shard:
-    needs: build
-    runs-on: ubuntu-24.04
-    timeout-minutes: 60
-    strategy:
-      fail-fast: false
-      matrix:
-        k: [1, 2, 3, 4, 5]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: tests-github
-      - uses: ./.github/actions/setup-rust
-        with:
-          cache-key: none
-          save-cache: "false"
-          nextest: "true"
-      - uses: ./.github/actions/maven-mirror
-      - uses: ./.github/actions/dotnet-tools
-      - run: .github/scripts/install-test-tools.sh dlv lldb npm-fixtures python rust zsh
-      - run: sudo sysctl -w kernel.yama.ptrace_scope=0
-      - run: .github/scripts/ten.sh run ${{ matrix.k }}/5
-      - if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: junit-${{ matrix.k }}
-          path: target/nextest/ci/junit.xml
   own-shard:
     needs: own
     runs-on: ubuntu-24.04
