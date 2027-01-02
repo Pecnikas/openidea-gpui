@@ -114,7 +114,7 @@ impl Workspace {
         self.editors.update(cx, |a, cx| a.reconnected(restarted, window, cx));
         self.term.update(cx, |t, cx| t.reconnected(restarted, cx));
         self.run_bar.read(cx).run().clone().update(cx, |r, cx| r.reconnected(restarted, cx));
-        self.tree.update(cx, |t, cx| t.reload(window, cx));
+        self.tree.update(cx, |t, cx| t.reconnected(restarted, window, cx));
         self.git_bar.read(cx).git().clone().update(cx, |g, cx| g.refresh(cx));
         self.backend.call(cx, |host, w| async move { ops::lsp::lsp_resend_diagnostics(&host, &w) }).detach();
     }
