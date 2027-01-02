@@ -405,16 +405,23 @@ impl Workspace {
         .detach();
     }
 
-    /// Imports an IntelliJ theme plugin or `.theme.json` as a theme plugin and switches to its first theme.
+    /// Imports an IntelliJ theme plugin or `.theme.json` and switches to its first theme. With plugins it becomes a theme
+    /// plugin, without them it is kept as a file.
     pub fn import_intellij_theme(&mut self, path: PathBuf, cx: &mut Context<Self>) {
-        let Some(plugins) = self.backend.plugins() else { return };
-        let task = cx.background_spawn(async move { crate::plugins::import_intellij_theme(&plugins, &path) });
+        let (plugins, data) = (self.backend.plugins(), Backend::data_dir(cx));
+        let task = cx.background_spawn(async move {
+            match plugins {
+                Some(plugins) => crate::plugins::import_intellij_theme(&plugins, &path),
+                None => crate::plugins::keep_intellij_theme(&data, &path),
+            }
+        });
         cx.spawn(async move |this, cx| {
             let result = task.await;
             this.update(cx, |this, cx| {
                 match result {
                     Ok(imported) => {
                         this.notify(Level::Info, format!("Imported {}", imported.name), cx);
+                        theme::imported::forget(&imported.plugin, &imported.theme, cx);
                         crate::plugins::use_theme(&this.backend, &imported.plugin, &imported.theme, cx);
                     }
                     Err(e) => this.notify(Level::Error, format!("Could not import the theme: {}", e.message), cx),

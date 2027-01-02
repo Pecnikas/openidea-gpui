@@ -142,6 +142,32 @@ pub fn levels(
     found
 }
 
+/// [`levels`] for a menu of `window`, each refused once a file it changes holds something else than it was made for.
+pub async fn guarded_levels(
+    host: &ide_host::Host,
+    window: &str,
+    path: &Path,
+    text: &str,
+    items: &[Diagnostic],
+    range: Range,
+) -> Vec<CodeAction> {
+    let now = || levels(path, text, items, range, &|path| crate::backend::text_of(host, window, path).ok());
+    let edits = now().into_iter().filter_map(|a| a.edit);
+    let guarded = edits.map(|edit| ide_host::ops::lsp::prepare_workspace_edit(host, window, edit));
+    let guarded: Vec<WorkspaceEdit> = futures::future::join_all(guarded).await.into_iter().flatten().collect();
+    if guarded.is_empty() {
+        return Vec::new();
+    }
+    // A file may have changed between its text and its guard. The same edit made of what is there behind the guard fits.
+    let mut found = now();
+    found.retain_mut(|a| {
+        let edit = guarded.iter().find(|g| a.edit.as_ref().is_some_and(|edit| edit.files == g.files));
+        a.edit = edit.cloned();
+        a.edit.is_some()
+    });
+    found
+}
+
 /// The actions for the `items` of the file at `path` that touch the lines of `range`.
 pub fn actions(
     syntax: &Syntax,

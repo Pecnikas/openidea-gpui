@@ -5,8 +5,6 @@ description: "The IDE you know, rebuilt in Rust. Open source, native, and fast o
 mode: "custom"
 ---
 
-import { pluginCatalog } from "/snippets/plugin-catalog.jsx";
-import { FeaturedPlugins } from "/snippets/marketplace.jsx";
 
 export const Kbd = ({ children }) => <span className="oi-kbd">{children}</span>;
 
@@ -154,31 +152,7 @@ export const Kbd = ({ children }) => <span className="oi-kbd">{children}</span>;
         <h3>AI agents</h3>
         <p>Run coding agents in a tool window and give them the IDE's own tools through the built-in MCP server.</p>
       </a>
-      <a className="oi-feature" href="/en/plugins/index">
-        <Icon icon="puzzle-piece" size={18} />
-        <h3>WebAssembly plugins</h3>
-        <p>Sandboxed plugins add actions, completion, tool windows and editors. Themes and languages need no code.</p>
-      </a>
     </div>
-  </div>
-</section>
-
-<section className="oi-section">
-  <div className="oi-wrap">
-    <div className="oi-plug-head">
-      <div>
-        <div className="oi-eyebrow">Plugin Marketplace</div>
-        <h2 className="oi-h2">{pluginCatalog.plugins.length} official plugins.</h2>
-        <p className="oi-sub">
-          Checkstyle, MyBatis, Graphviz, Solidity, AI completion, themes and more. Plugin code runs in a WebAssembly
-          sandbox.
-        </p>
-      </div>
-      <a className="oi-btn oi-btn-ghost" href="/plugins">
-        Browse the marketplace →
-      </a>
-    </div>
-    <FeaturedPlugins catalog={pluginCatalog} href="/plugins" />
   </div>
 </section>
 
