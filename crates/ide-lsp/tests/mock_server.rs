@@ -5681,6 +5681,24 @@ async fn goto_each_asks_the_requested_method_per_position() {
     assert_eq!(err.kind, ide_core::error::ErrorKind::Unavailable);
 }
 
+/// basedpyright answers with what was asked about and then with what extends it.
+#[tokio::test]
+async fn a_class_is_no_implementation_of_itself() {
+    let caps = json!({ "textDocumentSync": 1, "implementationProvider": true });
+    let h = harness(&[("mock", caps)]);
+    let (doc, path) = h.open("a.mk", "class A:\nclass B(A):\n");
+    h.wait_status("mock", ServerStatus::Ready).await;
+    let uri = uri_of(&path);
+    let at = move |line: u64| json!({ "uri": uri, "range": { "start": { "line": line, "character": 6 }, "end": { "line": line, "character": 7 } } });
+    *h.launcher.state("mock").responder.lock() = Some(Arc::new(move |_, requested, params| {
+        let line = params["position"]["line"].as_u64()?;
+        (requested == "textDocument/implementation").then(|| (line..2).map(&at).collect())
+    }));
+    let found = h.mgr.implementations(doc, &[Pos::new(0, 6), Pos::new(1, 6)], Default::default()).await.unwrap();
+    let lines: Vec<Vec<u32>> = found.iter().map(|f| f.iter().map(|l| l.range.start.line).collect()).collect();
+    assert_eq!(lines, [vec![1], vec![]]);
+}
+
 /// basedpyright reports the progress of every search: on the token it is given, else on one of its own. The editor asks
 /// for usages when a server is ready again, so a search must not make it busy.
 #[tokio::test(flavor = "multi_thread")]
@@ -5753,7 +5771,7 @@ async fn implementation_progress_ends_with_request(timeout: bool) {
                 // The mock answers without sending `end`.
                 Some(json!([{
                     "uri": uri,
-                    "range": { "start": { "line": 2, "character": 6 }, "end": { "line": 2, "character": 7 } }
+                    "range": { "start": { "line": 1, "character": 6 }, "end": { "line": 1, "character": 7 } }
                 }]))
             }
         }));
@@ -5798,7 +5816,7 @@ async fn implementation_progress_ends_with_request(timeout: bool) {
     gate.open();
     eventually(|| !server.notified("$/cancelRequest").is_empty()).await;
     assert!(found[0].is_empty());
-    assert_eq!(found[1][0].range.start.line, 2);
+    assert_eq!(found[1][0].range.start.line, 1);
     assert!(!ide_core::task::cancel(task));
     assert_eq!(task_events().iter().filter(|(id, done, _, _)| *id == task && *done).count(), 1);
 

@@ -224,7 +224,14 @@ impl LspManager {
         positions: &[Pos],
         cancel: CancellationToken,
     ) -> IdeResult<Vec<Vec<Location>>> {
-        self.goto_each(GotoKind::Implementation, doc, positions, cancel).await
+        let mut found = self.goto_each(GotoKind::Implementation, doc, positions, cancel).await?;
+        // basedpyright lists the class or method that was asked about as well, which would give each of them an heir.
+        if let Ok(snap) = self.snapshot(doc) {
+            for (pos, found) in positions.iter().zip(&mut found) {
+                found.retain(|l| l.path != snap.path || *pos < l.range.start || *pos > l.range.end);
+            }
+        }
+        Ok(found)
     }
 
     /// [`Self::implementations`] in a library class jdtls opened, in one request.
