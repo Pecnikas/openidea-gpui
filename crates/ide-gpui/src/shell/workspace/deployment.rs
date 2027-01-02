@@ -200,13 +200,43 @@ impl Workspace {
         }
     }
 
-    /// The server Upload and Sync use, or `None` after saying why there is none.
-    pub(crate) fn deploy_server(
+    /// Runs `then` with the server Upload and Sync use, or says why there is none. A project on another machine is
+    /// asked for it each time: files must not go to one that was the default before.
+    pub(crate) fn with_deploy_server(
         &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        then: impl FnOnce(&mut Self, ide_core::remote_settings::DeploymentServer, &mut Window, &mut Context<Self>) + 'static,
+    ) {
+        if !self.backend.is_remote() {
+            let settings = self.deployment_settings();
+            if let Some(server) = self.default_server(&settings, cx) {
+                then(self, server, window, cx);
+            }
+            return;
+        }
+        let settings = self.backend.current_project_value(DEPLOYMENT, cx);
+        cx.spawn_in(window, async move |this, cx| {
+            let settings = settings.await;
+            this.update_in(cx, |this, window, cx| match settings {
+                Ok(settings) => {
+                    if let Some(server) = this.default_server(&settings, cx) {
+                        then(this, server, window, cx);
+                    }
+                }
+                Err(e) => this.notify(Level::Error, e.message, cx),
+            })
+            .ok();
+        })
+        .detach();
+    }
+
+    fn default_server(
+        &mut self,
+        settings: &ide_core::remote_settings::DeploymentSettings,
         cx: &mut Context<Self>,
     ) -> Option<ide_core::remote_settings::DeploymentServer> {
-        let settings = self.deployment_settings();
-        if let Some(server) = crate::infra::deploy::default_server(&settings) {
+        if let Some(server) = crate::infra::deploy::default_server(settings) {
             return Some(server.clone());
         }
         let text = if settings.servers.is_empty() {
@@ -223,8 +253,9 @@ impl Workspace {
         if paths.is_empty() {
             return self.notify(Level::Info, "Select files in the Project view or open a file in the editor", cx);
         }
-        let Some(server) = self.deploy_server(cx) else { return };
-        self.upload_to(server, paths, None, window, cx);
+        self.with_deploy_server(window, cx, move |this, server, window, cx| {
+            this.upload_to(server, paths, None, window, cx)
+        });
     }
 
     /// Uploads `paths` to `server`: as they are on disk, or as they were in the commit `revision`.
@@ -275,8 +306,7 @@ impl Workspace {
 
     pub fn sync_with_deployed(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(root) = self.project.as_ref().map(|p| p.root.clone()) else { return };
-        let Some(server) = self.deploy_server(cx) else { return };
-        self.sync_paths(server, root, window, cx)
+        self.with_deploy_server(window, cx, move |this, server, window, cx| this.sync_paths(server, root, window, cx));
     }
 
     /// Compares `path` of the project with `server` and lists what differs.
