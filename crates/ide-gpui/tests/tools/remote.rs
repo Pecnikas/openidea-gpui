@@ -12,6 +12,7 @@ use ide_gpui::backend::{Backend, Dirs};
 use ide_gpui::edit::editor::DocView;
 use ide_gpui::infra::remote::{Port, State};
 use ide_gpui::shell::workspace::{ToolId, Workspace};
+use ide_gpui::vcs::git::CommitRequest;
 use ide_host::{Host, HostConfig, rpc};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -696,6 +697,52 @@ fn a_switch_of_the_project_is_shown_as_the_other_machine_has_it(cx: &mut TestApp
     rig.until("the switch to go off", |cx| problems.read_with(cx, |p, _| !p.tsc_watch()));
     let text = std::fs::read_to_string(folder.join(".openidea/settings.toml")).unwrap();
     assert!(!text.contains("watchProblems = true"), "{text}");
+    machine.runtime.shutdown_background();
+}
+
+#[gpui_kit::test]
+fn a_cancelled_commit_and_push_stops_on_the_other_machine(cx: &mut TestAppContext) {
+    let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());
+    let dir = temp();
+    let (bare, started) = (dir.path().join("origin.git"), dir.path().join("started"));
+    let folder = project(dir.path());
+    common::git_cli(dir.path(), &["init", "-q", "--bare", bare.to_str().unwrap()]);
+    for args in [
+        &["init", "-q", "-b", "main"][..],
+        &["config", "user.name", "Tester"],
+        &["config", "user.email", "t@example.com"],
+        &["config", "commit.gpgsign", "false"],
+        &["add", "-A"],
+        &["commit", "-q", "-m", "first"],
+        &["remote", "add", "origin", bare.to_str().unwrap()],
+        &["push", "-q", "-u", "origin", "main"],
+    ] {
+        common::git_cli(&folder, args);
+    }
+    // The hook would let the commit through: what stops it is the cancel.
+    let hook = folder.join(".git/hooks/pre-commit");
+    std::fs::write(&hook, format!("#!/bin/sh\necho > '{}'\nsleep 3\n", started.display())).unwrap();
+    common::make_executable(&hook);
+    std::fs::write(folder.join("note.txt"), "changed\n").unwrap();
+    let machine = Machine::start(dir.path());
+    let host = format!("dev@127.0.0.1:{}", machine.port);
+    let mut rig = connect(cx, dir, &host, Some("secret"), &folder);
+
+    let git = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
+    rig.until("the change", |cx| git.read_with(cx, |g, _| !g.changes.is_empty()));
+    let request = CommitRequest {
+        message: "second".into(),
+        include: Some(vec![folder.join("note.txt")]),
+        push: true,
+        ..Default::default()
+    };
+    git.update(&mut rig.cx, |g, cx| g.commit_with(request, cx));
+    rig.until("the hook to start", |_| started.exists());
+    git.update(&mut rig.cx, |g, cx| g.cancel_commit(cx));
+    // Longer than the hook takes: a commit that goes on would be made, and pushed, by then.
+    rig.settle(Duration::from_secs(5));
+    assert_eq!(common::git_cli(&folder, &["log", "--format=%s"]).trim(), "first", "nothing is committed");
+    assert_eq!(common::git_cli(&bare, &["log", "--format=%s", "main"]).trim(), "first", "nor pushed");
     machine.runtime.shutdown_background();
 }
 
