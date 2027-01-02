@@ -6,6 +6,7 @@
 use crate::adapter::find_binary;
 use ide_core::{IdeError, IdeResult};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -61,6 +62,7 @@ pub fn crate_name(program: &Path) -> Option<String> {
 pub async fn build(
     cwd: &Path,
     args: &[String],
+    env: &BTreeMap<String, String>,
     filter: &CargoFilter,
     cancel: &ide_core::CancellationToken,
     on_output: impl Fn(String) + Send + Sync + 'static,
@@ -69,16 +71,8 @@ pub async fn build(
         return Err(IdeError::cancelled());
     }
     let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
-    let mut cmd = tokio::process::Command::new(cargo);
-    cmd.current_dir(cwd);
-    ide_core::process::prepare(cmd.as_std_mut());
-    ide_core::process::own_group(cmd.as_std_mut());
-    cmd.args(args)
-        .arg("--message-format=json-render-diagnostics")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true);
+    let mut cmd = command(&cargo, cwd, args, env);
+    cmd.arg("--message-format=json-render-diagnostics");
     on_output(format!("> cargo {}\n", args.join(" ")));
     let mut child = cmd.spawn().map_err(|e| IdeError::unavailable(format!("failed to run cargo: {e}")))?;
     #[cfg(windows)]
@@ -128,6 +122,16 @@ pub async fn build(
             Err(IdeError::cancelled())
         }
     }
+}
+
+/// `env` is the run configuration's own: cargo builds and selects the same as when it runs the configuration.
+fn command(cargo: &Path, cwd: &Path, args: &[String], env: &BTreeMap<String, String>) -> tokio::process::Command {
+    let mut cmd = tokio::process::Command::new(cargo);
+    cmd.current_dir(cwd).envs(env);
+    ide_core::process::prepare(cmd.as_std_mut());
+    ide_core::process::own_group(cmd.as_std_mut());
+    cmd.args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped()).kill_on_drop(true);
+    cmd
 }
 
 /// Ends cargo with the compilers and test binaries it started: one left behind keeps the lock of the target folder.
@@ -195,25 +199,22 @@ fn selected(list: &Value) -> Option<Selected> {
 pub async fn nextest_selection(
     cwd: &Path,
     args: &[String],
+    env: &BTreeMap<String, String>,
     cancel: &ide_core::CancellationToken,
 ) -> IdeResult<Selected> {
     let cargo = find_binary("cargo", cwd).ok_or_else(|| IdeError::unavailable("`cargo` not found on PATH"))?;
-    nextest_selection_of(&cargo, cwd, args, cancel).await
+    nextest_selection_of(&cargo, cwd, args, env, cancel).await
 }
 
 async fn nextest_selection_of(
     cargo: &Path,
     cwd: &Path,
     args: &[String],
+    env: &BTreeMap<String, String>,
     cancel: &ide_core::CancellationToken,
 ) -> IdeResult<Selected> {
-    let mut cmd = tokio::process::Command::new(cargo);
-    cmd.current_dir(cwd).args(args).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
-    cmd.kill_on_drop(true);
-    ide_core::process::prepare(cmd.as_std_mut());
-    ide_core::process::own_group(cmd.as_std_mut());
     let failed = |e: std::io::Error| IdeError::unavailable(format!("failed to run cargo: {e}"));
-    let child = cmd.spawn().map_err(failed)?;
+    let child = command(cargo, cwd, args, env).spawn().map_err(failed)?;
     let pid = child.id();
     #[cfg(windows)]
     let job = pid.and_then(ide_core::process::Job::for_pid);
@@ -322,6 +323,40 @@ mod tests {
             args(json!({ "fast": yes(false), "other": no(false, "expression"), "slow": no(true, "ignored") }));
         assert_eq!(default, ["fast", "--exact"], "default, with a filter");
     }
+
+    #[tokio::test]
+    async fn the_build_gets_the_environment_of_the_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("src")).unwrap();
+        std::fs::write(dir.path().join("src/main.rs"), "fn main() {}\n").unwrap();
+        let manifest = "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2021\"\n\n[workspace]\n";
+        std::fs::write(dir.path().join("Cargo.toml"), manifest).unwrap();
+        let target = dir.path().join("elsewhere");
+        let env = BTreeMap::from([("CARGO_TARGET_DIR".to_owned(), target.to_string_lossy().into_owned())]);
+        let (args, filter) = (["build".to_owned()], CargoFilter::default());
+        let program = build(dir.path(), &args, &env, &filter, &Default::default(), |_| {}).await.unwrap();
+        assert!(program.starts_with(&target), "{program:?}");
+    }
+
+    /// The default filter of a nextest profile, which `NEXTEST_PROFILE` names.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn nextest_lists_with_the_environment_of_the_configuration() {
+        let dir = tempfile::tempdir().unwrap();
+        let cargo = dir.path().join("cargo");
+        let list = |test: &str| {
+            let tests = json!({ test: { "ignored": false, "filter-match": { "status": "matches" } },
+                "left out": { "ignored": false, "filter-match": { "status": "mismatch", "reason": "default-filter" } } });
+            json!({ "rust-suites": { "app": { "binary-path": "/t/app", "testcases": tests } } })
+        };
+        std::fs::write(dir.path().join("ci"), list("of_ci").to_string()).unwrap();
+        std::fs::write(dir.path().join("default"), list("of_default").to_string()).unwrap();
+        ide_core::script::write_executable_script(&cargo, "#!/bin/sh\ncat \"${NEXTEST_PROFILE:-default}\"\n");
+        let env = BTreeMap::from([("NEXTEST_PROFILE".to_owned(), "ci".to_owned())]);
+        let found = nextest_selection_of(&cargo, dir.path(), &[], &env, &Default::default()).await.unwrap();
+        assert_eq!(found.args, ["of_ci", "--exact"]);
+    }
+
     /// As cargo starts rustc or nextest a test binary that hangs.
     #[cfg(unix)]
     #[tokio::test]
@@ -338,7 +373,8 @@ mod tests {
             }
             cancel.cancel();
         };
-        let (answer, ()) = tokio::join!(nextest_selection_of(&cargo, dir.path(), &[], &cancel), stop);
+        let env = BTreeMap::new();
+        let (answer, ()) = tokio::join!(nextest_selection_of(&cargo, dir.path(), &[], &env, &cancel), stop);
         assert_eq!(answer.unwrap_err().kind, ide_core::error::ErrorKind::Cancelled);
         let pid: libc::pid_t = std::fs::read_to_string(&pid).unwrap().trim().parse().unwrap();
         let end = std::time::Instant::now() + std::time::Duration::from_secs(5);
