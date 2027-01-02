@@ -8,7 +8,6 @@ use ide_core::{IdeResult, IpcPath};
 use ide_language::django::{self, Completion, DjangoProject, Library, Named, Place, Target, Url};
 use ide_language::jinja;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -25,14 +24,14 @@ static CACHE: LazyLock<Cache> = LazyLock::new(Default::default);
 static EPOCH: AtomicUsize = AtomicUsize::new(0);
 
 /// Bytes `from..to` of the asked text.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DjangoCompletions {
     pub from: u32,
     pub options: Vec<Completion>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DjangoDeclaration {
     pub from: u32,
@@ -40,7 +39,7 @@ pub struct DjangoDeclaration {
     pub targets: Vec<Place>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DjangoProblem {
     pub producer: String,

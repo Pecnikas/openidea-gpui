@@ -235,7 +235,8 @@ async fn cancelling_kills_the_running_go_keeps_finished_modules_and_starts_no_fu
     let fields: Vec<_> = lines[1].splitn(3, ' ').collect();
     assert!(std::path::Path::new(fields[2]).ends_with("b"), "it ran in the second module: {}", lines[1]);
     for pid in &fields[..2] {
-        assert!(!ide_core::process::process_alive(pid.parse().unwrap()), "process {pid} is still running");
+        // An orphan exists until its new parent reaps it, which can take a moment.
+        wait_for(|| (!ide_core::process::process_alive(pid.parse().unwrap())).then_some(()));
     }
 }
 

@@ -330,7 +330,7 @@ mod tests {
         assert!(RecordsParser.feed("@@openidea:test@@{not json").is_empty());
     }
 
-    /// Needs `node` 20 or newer, as the tests in `tests/javascript.rs`.
+    /// Needs `node` 20 or newer, as the tests in `tests/lang/javascript.rs`.
     #[test]
     fn a_failing_todo_test_of_node_is_not_a_failure() {
         let dir = tempfile::tempdir().unwrap();

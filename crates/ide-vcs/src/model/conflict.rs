@@ -1,11 +1,10 @@
 //! Merge conflicts.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// Who stands on each side of the conflicts of the operation in progress (merge editor
 /// titles, as IDEA labels them).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeSides {
     /// `merge`, `rebase`, `cherry-pick`, `revert`…; `None` outside an operation.
@@ -24,7 +23,7 @@ pub struct MergeSides {
 }
 
 /// Which version the user accepts, relative to the merge editor's labels.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ConflictSide {
     Ours,
@@ -32,7 +31,7 @@ pub enum ConflictSide {
 }
 
 /// What is in conflict at a path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ConflictKind {
     /// The file's content: the merge editor resolves it.
@@ -45,7 +44,7 @@ pub enum ConflictKind {
 
 /// One conflict at a path, for the conflicts dialog: what a backend knows beyond the
 /// three versions of [`MergeVersions`]. Git reports none (its conflicts are all text).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ConflictDetail {
     pub kind: ConflictKind,
@@ -64,7 +63,7 @@ pub struct ConflictDetail {
 }
 
 /// The versions of a conflicted file as the merge editor shows them.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MergeVersions {
     /// Binary versions are available for whole-file acceptance, without decoding their data.

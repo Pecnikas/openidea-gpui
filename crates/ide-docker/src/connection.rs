@@ -5,13 +5,12 @@
 
 use ide_core::{IdeError, IdeResult, user_file};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 /// Which daemon a docker command talks to.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum DockerEndpoint {
     /// Whatever the CLI is configured for (`DOCKER_HOST`, the current context).
@@ -137,7 +136,7 @@ impl DockerEndpoint {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerConnection {
     pub id: String,
@@ -149,7 +148,7 @@ pub struct DockerConnection {
 }
 
 /// A registry to log in to (Docker Hub, GHCR, a private one). The password is stored separately.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerRegistry {
     pub id: String,
@@ -160,7 +159,7 @@ pub struct DockerRegistry {
     pub username: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DockerSettings {
     #[serde(default)]

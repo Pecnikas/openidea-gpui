@@ -938,7 +938,7 @@ impl Render for UnitTestsPanel {
                 .size_full()
                 .overflow_scroll()
                 .p_2()
-                .font_family(theme::CODE_FONT)
+                .font_family(theme::code_family())
                 .children(lines.into_iter().map(|l| div().whitespace_nowrap().child(l)))
                 .into_any_element()
         };

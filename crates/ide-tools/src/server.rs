@@ -10,7 +10,7 @@ use std::io::Read;
 use std::path::{Path, PathBuf};
 
 /// This repository's releases: a server is never installed from another project's builds.
-const RELEASES: &str = "https://github.com/Pecnikas/openidea-gpui/releases/download";
+const RELEASES: &str = concat!("https://github.com/", ide_core::repository_name!(), "/releases/download");
 
 /// Where [`fetch`] downloads a server from.
 #[derive(Clone, Debug)]

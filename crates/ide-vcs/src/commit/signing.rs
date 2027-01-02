@@ -4,12 +4,11 @@ use crate::cli::execution::execution_allowed;
 use gix::lock::{self, acquire::Fail};
 use ide_core::{CancellationToken, IdeError, IdeResult, error::ErrorKind};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitSigningConfig {
     pub format: String,
@@ -17,14 +16,14 @@ pub struct GitSigningConfig {
     pub key: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GpgSigningKey {
     pub fingerprint: String,
     pub user_id: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GitSigningEdit {
     pub enabled: Option<bool>,
@@ -33,7 +32,7 @@ pub struct GitSigningEdit {
     pub format: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SshSigningKey {
     /// The `user.signingkey` value: a public key file path, or `key::` and the key itself.

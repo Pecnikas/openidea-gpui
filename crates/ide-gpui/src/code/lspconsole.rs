@@ -404,7 +404,7 @@ impl Render for LspConsolePanel {
             .track_scroll(&self.scroll)
             .flex_1()
             .min_h_0()
-            .font_family(theme::CODE_FONT)
+            .font_family(theme::code_family())
             .text_size(metrics::fs_code())
             .into_any_element()
         };

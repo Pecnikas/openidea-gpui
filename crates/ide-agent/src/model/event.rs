@@ -5,10 +5,9 @@ use crate::model::session::{AgentLimit, AgentModelCatalog};
 use crate::model::task::{AgentAttentionReason, AgentTask, is_false};
 use ide_core::IpcPath;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// Streamed to the window that subscribed (`AgentManager::subscribe_as`).
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum AgentEvent {
     Review {
@@ -16,7 +15,6 @@ pub enum AgentEvent {
         /// The queue is full: from here on files the agent changes are left out of it. Said once
         /// until the turns under way end.
         #[serde(default, skip_serializing_if = "is_false")]
-        #[specta(optional)]
         left_out: bool,
     },
     /// A task was created or its metadata changed.
@@ -81,7 +79,7 @@ pub enum AgentEvent {
     },
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentReviewFile {
     pub path: IpcPath,

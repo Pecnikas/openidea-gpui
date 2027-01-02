@@ -2,9 +2,8 @@
 //! the compiler's continuation classes): nothing runs in the VM to list them.
 
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum CoroutineState {
     /// Lazily started and not started yet.
@@ -32,7 +31,7 @@ impl CoroutineState {
 }
 
 /// A frame of a coroutine: a continuation's suspension point, or a frame of its creation stack.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CoroutineFrame {
     /// Binary name of the class holding the code (`com.x.OrdersKt`, `com.x.OrdersKt$main$1$1`).
@@ -66,7 +65,7 @@ impl CoroutineFrame {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Coroutine {
     /// The coroutine object; valid only in the stop it was read in.
@@ -100,7 +99,7 @@ impl Coroutine {
 
 /// The suspended callers of the coroutine a thread runs: the frames the thread's stack does not show
 /// because they are continuations waiting for the one running.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AsyncStack {
     /// The running coroutine's title.

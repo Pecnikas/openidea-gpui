@@ -5,14 +5,13 @@ use crate::manager::AgentManager;
 use ide_core::{CancellationToken, IdeError, IdeResult, error::ErrorKind};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use specta::Type;
 use std::{
     fs, io,
     path::{Path, PathBuf},
     process::Command,
 };
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AgentCliOffer {
     pub current: String,
@@ -22,7 +21,7 @@ pub struct AgentCliOffer {
     pub managed_install: bool,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum AgentCliUpdateResult {
     Available(AgentCliOffer),
@@ -52,7 +51,7 @@ pub enum AgentCliUpdateResult {
     },
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum AgentCliInstallResult {
     Installed,

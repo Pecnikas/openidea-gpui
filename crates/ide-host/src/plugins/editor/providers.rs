@@ -43,7 +43,7 @@ pub const SECRETS_POINT: &str = "secrets";
 pub const SECRET_GROUPS_POINT: &str = "secretGroups";
 
 /// What a plugin can provide in the editor.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum ProviderKind {
     Completion,
@@ -102,7 +102,7 @@ impl ProviderKind {
 }
 
 /// Whether an applicable policy permits the rename. A nonempty reason refuses it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RenamePolicyCheck {
     pub applies: bool,
@@ -458,7 +458,7 @@ pub(in crate::plugins) fn secret(_pkg: &Package, decl: toml::Value) -> Result<Ui
 
 /// One `[[contributes.secretGroups]]` entry: a namespace the plugin fills
 /// at runtime with `host::secret_set("<name>/<id>", …)`.
-#[derive(Clone, Debug, Deserialize, Serialize, specta::Type)]
+#[derive(Clone, Debug, Deserialize, Serialize)]
 pub struct SecretGroupDecl {
     /// Names the group in the manifest and Settings; stable across releases.
     pub name: String,

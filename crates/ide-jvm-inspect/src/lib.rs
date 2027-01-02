@@ -18,7 +18,6 @@ pub use stream::{AbortState, CollectedTerminal, StreamTracer, TraceCollected, Tr
 
 use futures::future::BoxFuture;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// JDWP object id; only valid within the stop (`VmTarget::generation`) it was read in.
 pub type ObjectId = u64;
@@ -33,7 +32,7 @@ pub const STRING_PREVIEW_CHARS: u32 = 1000;
 /// Referrer arrays larger than this are not searched for the index that points at the object.
 pub const REFERRER_ARRAY_SCAN: u32 = 10_000;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", rename_all_fields = "camelCase")]
 pub enum JvmValue {
     Null,
@@ -76,14 +75,14 @@ impl JvmValue {
 }
 
 /// For arrays `name` is `"[i]"`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JvmField {
     pub name: String,
     pub value: JvmValue,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JvmReferrer {
     pub value: JvmValue,
@@ -91,7 +90,7 @@ pub struct JvmReferrer {
     pub via: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClassCount {
     /// Display form, as in the class histogram (`int[]`, `com.x.Foo$Bar`).
