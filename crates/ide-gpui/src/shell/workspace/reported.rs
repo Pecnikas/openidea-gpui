@@ -35,8 +35,6 @@ impl Backend {
         let (key, value) = (key.into(), value.to_string());
         let task =
             self.call(cx, move |host, w| async move { ops::project::settings_set(&host, &w, scope, key, value) });
-        self.report(SETTING_NOT_SAVED, task, cx);
+        self.report(crate::backend::SETTING_NOT_SAVED, task, cx);
     }
 }
-
-pub(crate) const SETTING_NOT_SAVED: &str = "Cannot save the setting: {error}";
