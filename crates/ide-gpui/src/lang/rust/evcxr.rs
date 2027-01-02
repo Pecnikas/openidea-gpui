@@ -6,6 +6,7 @@ use crate::lang::ruby::irb;
 use crate::shell::workspace::Workspace;
 use crate::ui::prompt::Level;
 use gpui_kit::*;
+use ide_core::IdeResult;
 use ide_host::ops::rust_console;
 pub use ide_host::ops::rust_console::{CONFIG_ID, MISSING, NO_CARGO, cargo_root, console_config, find, with_toolchain};
 use ide_run::RunConfig;
@@ -30,22 +31,27 @@ fn prepared(
     then: impl FnOnce(&mut Workspace, RunConfig, &mut Context<Workspace>) + 'static,
 ) {
     let file = ws.active_editor(cx).map(|v| v.read(cx).path.clone());
+    let run = move |ws: &mut Workspace, config: IdeResult<RunConfig>, cx: &mut Context<Workspace>| match config {
+        Ok(config) => then(ws, config, cx),
+        Err(e) => ws.notify(Level::Error, e.message, cx),
+    };
+    if !ws.backend().is_remote() {
+        // At once: the launch takes its place before whatever the user does next.
+        let config = rust_console::config_here(&ws.backend().host, &ws.backend().window, file.as_deref());
+        return run(ws, config, cx);
+    }
     let task =
         ws.backend().call(cx, move |host, w| async move { rust_console::rust_console_config(&host, &w, file).await });
     cx.spawn(async move |this, cx| {
         let config = task.await;
-        this.update(cx, |ws, cx| match config {
-            Ok(config) => then(ws, config, cx),
-            Err(e) => ws.notify(Level::Error, e.message, cx),
-        })
-        .ok();
+        this.update(cx, |ws, cx| run(ws, config, cx)).ok();
     })
     .detach();
 }
 
 /// Shows the running console, or starts one.
 pub fn open(ws: &mut Workspace, cx: &mut Context<Workspace>) {
-    prepared(ws, cx, |ws, config, cx| irb::show_or_start(ws, config, cx));
+    prepared(ws, cx, irb::show_or_start);
 }
 
 /// Starts the console again (no values), built anew from the settings.

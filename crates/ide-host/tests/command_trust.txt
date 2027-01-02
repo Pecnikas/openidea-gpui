@@ -807,6 +807,7 @@ run_tomcat_sync trusted
 run_tomcat_update trusted
 run_without_derived trusted
 run_xcode_test_results trusted
+rust_console_config always
 sbt_link_projects trusted
 sbt_sync trusted
 sbt_unlink_projects trusted

@@ -87,14 +87,16 @@ pub fn with_toolchain(mut config: RunConfig, host: &Host, window: &str) -> RunCo
 /// The console for the workspace of `file`, else of the project; what is missing is the error, nothing is installed.
 #[command(trust = always)]
 pub async fn rust_console_config(host: &Arc<Host>, window: &str, file: Option<PathBuf>) -> IdeResult<RunConfig> {
-    let root = host.project(window)?.root.clone();
     let (host, window) = (host.clone(), window.to_owned());
-    ops::blocking(move || {
-        let dir = cargo_root(file.as_deref(), &root).ok_or_else(|| IdeError::invalid(NO_CARGO))?;
-        let evcxr = locate(&root).ok_or_else(|| IdeError::unavailable(MISSING))?;
-        Ok(with_toolchain(console_config(&dir, &evcxr), &host, &window))
-    })
-    .await
+    ops::blocking(move || config_here(&host, &window, file.as_deref())).await
+}
+
+/// [`rust_console_config`] at once, for a project on this machine.
+pub fn config_here(host: &Host, window: &str, file: Option<&Path>) -> IdeResult<RunConfig> {
+    let root = host.project(window)?.root.clone();
+    let dir = cargo_root(file, &root).ok_or_else(|| IdeError::invalid(NO_CARGO))?;
+    let evcxr = locate(&root).ok_or_else(|| IdeError::unavailable(MISSING))?;
+    Ok(with_toolchain(console_config(&dir, &evcxr), host, window))
 }
 
 #[cfg(test)]

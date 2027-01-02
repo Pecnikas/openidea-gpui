@@ -7,7 +7,7 @@
 
 use crate::common::Rig;
 use crate::remote::{
-    ALONE, Daemon, click, open, open_in_wsl, project, recovered, save, stand_in_for_wsl, temp, type_at_start,
+    ALONE, Daemon, click, open, open_at, open_in_wsl, project, recovered, save, stand_in_for_wsl, temp, type_at_start,
 };
 use gpui_kit::{AppContext as _, Entity, Modifiers, MouseButton, Task, TestAppContext};
 use ide_gpui::config::settings::{Draft, PageScope};
@@ -351,6 +351,35 @@ fn settings_has_the_project_layer_of_the_other_machine(cx: &mut TestAppContext) 
         assert!(!d.modified());
         assert_eq!(d.saved("editor.tabSize", PageScope::Chosen), 3);
     });
+}
+
+/// A word is saved to the project's dictionary, which is over there.
+#[gpui_kit::test]
+fn a_word_goes_to_the_dictionary_of_the_other_machine(cx: &mut TestAppContext) {
+    let Some(mut it) = apart(cx, &[("notes.md", "a wrongg word\n")], &[]) else { return };
+    let view = open_at(&mut it.rig, &it.folder, "notes.md", "ongg");
+    let state = view.read_with(&it.rig.cx, |v, _| v.state.clone());
+    let mut found = None;
+    it.rig.until_clocked("the offer", |cx| {
+        found = state.read_with(cx, |s, _| {
+            let menu = s.code_action_menu_state();
+            menu.items.iter().position(|i| i.action.title == "Typo: Save 'wrongg' to Dictionary")
+        });
+        if found.is_none() {
+            // The check of the text may not be back yet.
+            cx.simulate_keystrokes("escape");
+            cx.simulate_keystrokes("alt-enter");
+        }
+        found.is_some()
+    });
+    for _ in 0..found.unwrap() {
+        it.rig.cx.simulate_keystrokes("down");
+    }
+    it.rig.cx.simulate_keystrokes("enter");
+    let settings = it.here.join(".openidea/settings.toml");
+    it.rig.until("the word", |_| std::fs::read_to_string(&settings).is_ok_and(|text| text.contains("wrongg")));
+    let local = std::fs::read_to_string(it.rig.dir.path().join("local/config/settings.toml")).unwrap_or_default();
+    assert!(!local.contains("wrongg"), "the word is kept on this machine: {local}");
 }
 
 /// Of a file whose permissions changed over there while it was open, the new ones are kept with the unsaved text.
