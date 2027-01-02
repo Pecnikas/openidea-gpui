@@ -52,7 +52,7 @@ crates = ["ide-sdk", "ide-build", "ide-tools"]
 paths = ["fixtures/**"]
 tests = [
   "ide-build", "ide-coverage", "ide-docker", "ide-formats", "ide-gpui", "ide-host", "ide-jdwp", "ide-language",
-  "ide-lsp", "ide-profiler", "ide-run", "ide-sdk",
+  "ide-lsp", "ide-profiler", "ide-routes", "ide-run", "ide-sdk",
 ]
 
 # The saved inputs of the fuzz targets, which the unit tests of the crates with targets run.
@@ -60,8 +60,8 @@ tests = [
 paths = ["fuzz/replay.rs", "fuzz/seeds/**", "fuzz/regressions/**"]
 tests = [
   "ide-build", "ide-core", "ide-coverage", "ide-db", "ide-docker", "ide-extension", "ide-formats", "ide-heap",
-  "ide-http", "ide-jdwp", "ide-jsonrpc", "ide-notebook", "ide-profiler", "ide-ssh", "ide-svn", "ide-terminal",
-  "ide-text", "ide-vcs", "ide-vfs",
+  "ide-http", "ide-jdwp", "ide-jsonrpc", "ide-language", "ide-notebook", "ide-profiler", "ide-ssh", "ide-svn",
+  "ide-terminal", "ide-text", "ide-vcs", "ide-vfs",
 ]
 
 [[input]]

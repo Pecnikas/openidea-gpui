@@ -251,12 +251,12 @@ impl NewPythonProjectDialog {
         self.error = None;
         self.log.clear();
         let (tx, mut rx) = unbounded::<String>();
-        let task = self.backend.call(cx, move |host, _| async move {
+        let task = self.backend.call(cx, move |host, w| async move {
             let channel = Channel::new(move |event: ScaffoldEvent| {
                 let (ScaffoldEvent::Step { text } | ScaffoldEvent::Line { text }) = event;
                 tx.unbounded_send(text).ok();
             });
-            ops::scaffold::scaffold_create(&host, req, request, channel).await
+            ops::scaffold::scaffold_create(&host, &w, req, request, channel).await
         });
         self._events = Some(cx.spawn(async move |this, cx| {
             while let Some(line) = rx.next().await {

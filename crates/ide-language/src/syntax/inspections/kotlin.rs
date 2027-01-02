@@ -4,6 +4,7 @@
 
 use super::{Finding, LanguageId, fixed, parse};
 use crate::syntax::intentions::{Ask, Intention};
+use crate::syntax::kotlin::replace::header_end;
 use crate::syntax::rewrites::{all_children, ancestors, child_of_kind, children, operands};
 use std::collections::HashMap;
 use std::sync::LazyLock;
@@ -42,6 +43,8 @@ pub(in crate::syntax) fn without_contexts(text: &str) -> Option<String> {
 struct Imports<'t> {
     names: Vec<(&'t str, &'t str)>,
     stars: Vec<&'t str>,
+    /// Where the first one goes in a file without a package: below what has to stay on top.
+    header: usize,
 }
 
 fn in_arrow(name: &str) -> bool {
@@ -50,7 +53,7 @@ fn in_arrow(name: &str) -> bool {
 
 impl<'t> Imports<'t> {
     fn of(root: Node, text: &'t str) -> Self {
-        let mut imports = Imports { names: Vec::new(), stars: Vec::new() };
+        let mut imports = Imports { names: Vec::new(), stars: Vec::new(), header: header_end(root, text) };
         for import in all_children(root).into_iter().filter(|n| n.kind() == "import") {
             let line = text[import.byte_range()].lines().next().unwrap_or_default();
             let line =
@@ -79,17 +82,53 @@ impl<'t> Imports<'t> {
     }
 }
 
+/// The type of the errors that a scope raises.
+#[derive(Clone, Copy, PartialEq)]
+enum Errors<'t> {
+    Written(&'t str),
+    /// The compiler takes it from what the block raises.
+    Inferred,
+    /// Something around the block sets it that is not read here.
+    Unknown,
+}
+
+impl Errors<'_> {
+    /// Whether a scope with these errors can raise `others`. What one type is to another is not known here: a subtype
+    /// that is not seen as one costs a fix, a wrong fix breaks the code.
+    fn take(self, others: Errors) -> bool {
+        let plain = |ty: &str| ty.split_whitespace().collect::<String>();
+        match (self, others) {
+            (Errors::Unknown, _) | (_, Errors::Unknown) => false,
+            (Errors::Inferred, _) | (_, Errors::Inferred) => true,
+            (Errors::Written(all), Errors::Written(one)) => {
+                let (all, one) = (plain(all), plain(one));
+                all == one || one == "Nothing" || all == "Any?" || all.strip_suffix('?') == Some(&one)
+            }
+        }
+    }
+}
+
 /// A place an error can be raised from.
 #[derive(Clone, Copy)]
-struct Scope {
-    /// The type of its errors is written out as `String`.
-    string: bool,
+struct Scope<'t> {
+    errors: Errors<'t>,
     /// `raise` is a member there: the scope is the receiver.
     receiver: bool,
 }
 
+/// The first of the type arguments that `list` begins with: `Map<Int, A>` of `<Map<Int, A>, B>`.
 fn first_argument(list: &str) -> &str {
-    list.trim().trim_start_matches('<').split([',', '>']).next().unwrap_or_default().trim()
+    let list = list.trim();
+    let list = list.strip_prefix('<').unwrap_or(list);
+    let mut depth = 0i32;
+    let end = list.char_indices().find(|&(at, c)| {
+        // The arrow of a function type closes nothing.
+        let closes = c == ')' || c == '>' && !list[..at].ends_with('-');
+        let ends = depth == 0 && (c == ',' || closes);
+        depth += i32::from(matches!(c, '<' | '(')) - i32::from(closes);
+        ends
+    });
+    list[..end.map_or(list.len(), |(at, _)| at)].trim()
 }
 
 struct Checked<'t> {
@@ -110,7 +149,7 @@ impl<'t> Checked<'t> {
     }
 
     /// The scope a lambda opens as the block of one of the builders.
-    fn block_scope(&self, lambda: Node) -> Option<Scope> {
+    fn block_scope(&self, lambda: Node) -> Option<Scope<'t>> {
         let holder = lambda.parent()?;
         let (call, trailing) = match holder.kind() {
             "annotated_lambda" => (holder.parent()?, true),
@@ -133,17 +172,60 @@ impl<'t> Checked<'t> {
         if trailing == (name == "recover") {
             return None;
         }
-        let errors = child_of_kind(call, "type_arguments").map(|n| first_argument(&self.text[n.byte_range()]));
-        Some(Scope { string: errors == Some("String"), receiver: true })
+        let written = child_of_kind(call, "type_arguments").map(|n| first_argument(&self.text[n.byte_range()]));
+        let errors = match written.filter(|ty| *ty != "_") {
+            Some(ty) => Errors::Written(ty),
+            // Its result does not name the errors, which its handler takes.
+            None if name == "recover" => Errors::Unknown,
+            None => self.expected(call),
+        };
+        Some(Scope { errors, receiver: true })
+    }
+
+    /// The errors of a builder's `call` without type arguments: those of the type that its result must have.
+    fn expected<'n>(&self, call: Node<'n>) -> Errors<'t> {
+        let Some(around) = call.parent() else { return Errors::Unknown };
+        let is_type = |n: &Node| n.kind().ends_with("_type");
+        let returned = |function: Node<'n>| {
+            let parts = children(function);
+            let list = parts.iter().position(|n| n.kind() == "function_value_parameters")?;
+            Some(parts[list..].iter().copied().find(is_type))
+        };
+        let is_function = |n: &Node| n.kind() == "function_declaration";
+        let declared = match around.kind() {
+            // `val result: Either<Problem, Int> = either { … }`
+            "property_declaration" => {
+                child_of_kind(around, "variable_declaration").map(|n| children(n).into_iter().find(is_type))
+            }
+            // `fun f(): Either<Problem, Int> = either { … }`
+            "function_body" => around.parent().filter(is_function).and_then(returned),
+            // `return either { … }`, of a function and not of a lambda in it.
+            "return_expression" => ancestors(around)
+                .find(|n| is_function(n) || matches!(n.kind(), "lambda_literal" | "anonymous_function" | "getter"))
+                .filter(is_function)
+                .and_then(returned),
+            _ => None,
+        };
+        match declared {
+            None => Errors::Unknown,
+            Some(None) => Errors::Inferred,
+            Some(Some(ty)) => {
+                let (name, errors) = self.text[ty.byte_range()].split_once('<').unwrap_or_default();
+                let name = name.trim();
+                let known = |n: &str| matches!(n, "Either" | "Effect" | "Ior");
+                let known = self.imports.in_arrow(name).or(name.strip_prefix("arrow.core.")).is_some_and(known);
+                if known { Errors::Written(first_argument(errors)) } else { Errors::Unknown }
+            }
+        }
     }
 
     /// The scope a function has from its receiver or its context parameters.
-    fn function_scope(&self, function: Node) -> Option<Scope> {
+    fn function_scope(&self, function: Node) -> Option<Scope<'t>> {
         let is_raise = |ty: &'t str| {
             let (name, errors) = ty.trim().split_once('<')?;
             let name = name.trim();
             let known = name == "arrow.core.raise.Raise" || self.imports.in_arrow(name) == Some("Raise");
-            known.then(|| first_argument(errors) == "String")
+            known.then(|| Errors::Written(first_argument(errors)))
         };
         let name = function.child_by_field_name("name")?;
         let children = all_children(function);
@@ -154,8 +236,8 @@ impl<'t> Checked<'t> {
             Some(n) if n.start_byte() < name.start_byte() => self.text[n.end_byte()..name.start_byte()].trim(),
             _ => head,
         };
-        if let Some(string) = is_raise(head.trim_end_matches('.').trim_start_matches('(')) {
-            return Some(Scope { string, receiver: true });
+        if let Some(errors) = is_raise(head.trim_end_matches('.').trim_start_matches('(')) {
+            return Some(Scope { errors, receiver: true });
         }
         let before = &self.text[..keyword.start_byte()];
         let from = before.len().saturating_sub(1000);
@@ -163,11 +245,11 @@ impl<'t> Checked<'t> {
         let context = CONTEXT.captures(&before[from..])?.get(1)?;
         let context = &self.text[from + context.start()..from + context.end()];
         let raise = split_top(context).find_map(|p| is_raise(p.split_once(':').map_or(p, |(_, ty)| ty)));
-        raise.map(|string| Scope { string, receiver: false })
+        raise.map(|errors| Scope { errors, receiver: false })
     }
 
     /// The scope whose errors `node` could raise instead of throwing.
-    fn scope(&self, node: Node) -> Option<Scope> {
+    fn scope(&self, node: Node) -> Option<Scope<'t>> {
         let mut inner = node;
         while let Some(outer) = inner.parent() {
             match outer.kind() {
@@ -201,7 +283,7 @@ impl<'t> Checked<'t> {
 
     /// `error("…")` and `require(…) { "…" }` where the errors are strings: the message becomes the error.
     fn fix(&self, call: Node, name: &str, scope: Scope) -> Option<Intention> {
-        if !scope.string || !scope.receiver || child_of_kind(call, "ERROR").is_some() {
+        if scope.errors != Errors::Written("String") || !scope.receiver || child_of_kind(call, "ERROR").is_some() {
             return None;
         }
         let callee = call.child(0)?;
@@ -257,13 +339,27 @@ impl<'t> Checked<'t> {
                     let package = PACKAGE.find(self.text);
                     return Some(Some(match package.map(|p| p.end()) {
                         Some(end) => (end..end, format!("\n\nimport {full}")),
-                        None => (0..0, format!("import {full}\n\n")),
+                        None => self.imports.first(full, self.text),
                     }));
                 };
                 let end = self.text[last..].find('\n').map_or(self.text.len(), |i| last + i);
                 (end..end, format!("\nimport {full}"))
             }
         }))
+    }
+}
+
+impl Imports<'_> {
+    /// The edit that imports `full` in a file without a package and other imports.
+    fn first(&self, full: &str, text: &str) -> (std::ops::Range<usize>, String) {
+        let at = self.header;
+        let above = match &text[..at] {
+            "" => "",
+            header if header.ends_with('\n') => "\n",
+            _ => "\n\n",
+        };
+        let below = if text[at..].starts_with(['\n', '\r']) { "\n" } else { "\n\n" };
+        (at..at, format!("{above}import {full}{below}"))
     }
 }
 
@@ -374,19 +470,19 @@ pub(super) fn unused_either(ask: &Ask, out: &mut Vec<Finding>) {
     let Some(root) = plain.as_ref().or(ask.tree).map(|t| t.root_node()) else { return };
     let checked = Checked { text: ask.text, imports: Imports::of(root, ask.text) };
     let (mut stack, mut statements) = (vec![root], Vec::new());
-    // Where each name is declared, and whether as a function that returns an `Either`.
-    let mut declared: HashMap<&str, Vec<(Node, bool)>> = HashMap::new();
+    // Where each name is declared, and the errors of the `Either` when it is a function that returns one.
+    let mut declared: HashMap<&str, Vec<(Node, Option<Errors>)>> = HashMap::new();
     while let Some(node) = stack.pop() {
         match node.kind() {
             "function_declaration" => {
                 let name = node.child_by_field_name("name").map(|n| &ask.text[n.byte_range()]);
                 if let (Some(name), Some(around)) = (name, node.parent()) {
-                    declared.entry(name).or_default().push((around, checked.returns_either(node)));
+                    declared.entry(name).or_default().push((around, checked.returned_errors(node)));
                 }
             }
             "variable_declaration" | "parameter" | "class_parameter" => {
                 let name = child_of_kind(node, "identifier").map(|n| &ask.text[n.byte_range()]);
-                declared.entry(name.unwrap_or_default()).or_default().push((node, false));
+                declared.entry(name.unwrap_or_default()).or_default().push((node, None));
             }
             "call_expression" if is_dropped(node) => statements.push(node),
             _ => {}
@@ -398,7 +494,7 @@ pub(super) fn unused_either(ask: &Ask, out: &mut Vec<Finding>) {
         let Some(of_name) = declared.get(name) else { continue };
         let reached = |around: Node| ancestors(call).any(|n| n == around);
         // Another function of the name may be the one that is called.
-        if !of_name.iter().all(|(around, either)| *either && reached(*around))
+        if !of_name.iter().all(|(around, errors)| errors.is_some() && reached(*around))
             || checked.imports.names.iter().any(|(used, _)| *used == name)
         {
             continue;
@@ -410,7 +506,9 @@ pub(super) fn unused_either(ask: &Ask, out: &mut Vec<Finding>) {
         }
         let end = call.end_byte();
         // With a context parameter `bind` has to be imported.
-        let fix = scope.receiver.then(|| fixed("Add '.bind()'", vec![(end..end, ".bind()".to_owned())], end + 7));
+        let raises = of_name.iter().all(|(_, errors)| errors.is_some_and(|e| scope.errors.take(e)));
+        let fix =
+            (scope.receiver && raises).then(|| fixed("Add '.bind()'", vec![(end..end, ".bind()".to_owned())], end + 7));
         out.push(Finding {
             producer: "kotlin-unused-either",
             range: word.byte_range(),
@@ -434,15 +532,23 @@ fn is_dropped(node: Node) -> bool {
 }
 
 impl<'t> Checked<'t> {
-    /// Whether a function without a receiver has `Either<…>` written out as what it returns.
-    fn returns_either(&self, function: Node) -> bool {
+    /// The errors of the `Either<…>` that a function without a receiver has written out as what it returns.
+    fn returned_errors(&self, function: Node) -> Option<Errors<'t>> {
         let parts = children(function);
-        let Some(list) = parts.iter().position(|n| n.kind() == "function_value_parameters") else { return false };
+        let list = parts.iter().position(|n| n.kind() == "function_value_parameters")?;
         let is_type = |n: &&Node| n.kind().ends_with("_type");
         let returns = parts[list..].iter().find(is_type).filter(|n| n.kind() == "user_type");
-        let name = returns.and_then(|n| self.text[n.byte_range()].split_once('<')).map(|(name, _)| name.trim());
-        !parts[..list].iter().any(|n| is_type(&n))
-            && name.is_some_and(|n| n == "arrow.core.Either" || self.imports.in_arrow(n) == Some("Either"))
+        let (name, arguments) = self.text[returns?.byte_range()].split_once('<')?;
+        let name = name.trim();
+        let either = name == "arrow.core.Either" || self.imports.in_arrow(name) == Some("Either");
+        if !either || parts[..list].iter().any(|n| is_type(&n)) {
+            return None;
+        }
+        let errors = first_argument(arguments);
+        let own = child_of_kind(function, "type_parameters").map_or("", |n| &self.text[n.byte_range()]);
+        // A type parameter of the function is what its caller makes of it, as far as its bound lets it.
+        let own = own.trim_matches(['<', '>']).split(',').any(|parameter| parameter.trim() == errors);
+        Some(if own { Errors::Inferred } else { Errors::Written(errors) })
     }
 
     /// Whether `name` is the one of `package` here.
@@ -1066,6 +1172,27 @@ mod tests {
             fixed("import kotlinx.coroutines.*\n\nsuspend fun f() { Thread.sleep(1) }\n"),
             ["import kotlinx.coroutines.*\n\nsuspend fun f() { delay(1) }\n"]
         );
+        // What has to be the first in a file stays there.
+        let code = "suspend fun f() { Thread.sleep(1) }\n";
+        let done = "import kotlinx.coroutines.delay\n\nsuspend fun f() { delay(1) }\n";
+        for header in [
+            "@file:JvmName(\"Utils\")\n",
+            "// Ours.\n@file:JvmName(\"Utils\") // for Java\n",
+            "@file:JvmName(\"Utils\")\n@file:[JvmMultifileClass Suppress(\"unused\")]\n",
+            "#!/usr/bin/env kotlin\n",
+            "#!/usr/bin/env kotlin\n@file:DependsOn(\"a:b:1\")\n",
+        ] {
+            assert_eq!(fixed(&format!("{header}{code}")), [format!("{header}\n{done}")]);
+            assert_eq!(fixed(&format!("{header}\n{code}")), [format!("{header}\n{done}")]);
+        }
+        assert_eq!(
+            fixed(&format!("@file:JvmName(\"Utils\") {code}")),
+            ["@file:JvmName(\"Utils\")\n\nimport kotlinx.coroutines.delay\n\n suspend fun f() { delay(1) }\n"]
+        );
+        assert_eq!(
+            fixed(&format!("@file:JvmName(\"Utils\")\n\npackage shop\n\n{code}")),
+            [format!("@file:JvmName(\"Utils\")\n\npackage shop\n\n{done}")]
+        );
         for code in [
             "import com.example.delay\n\nsuspend fun f() { Thread.sleep(1) }\n",
             "suspend fun f() { Thread.sleep(1, 5) }\n",
@@ -1101,8 +1228,45 @@ mod tests {
         );
         let text = format!("{EITHER}{save}val e = either {{ save(1); 2 }}\n");
         assert_eq!(fixes("kotlin", "kotlin-unused-either", &text), [text.replace("save(1);", "save(1).bind();")]);
+        for (errors, scope) in [
+            ("Problem", "val e: Either<Problem, Int> = either { save(); 2 }"),
+            ("Problem", "fun f(): Either<Problem, Int> = either { save(); 2 }"),
+            ("Problem", "fun f(): Either<Problem, Int> { return either { save(); 2 } }"),
+            ("Problem", "fun f() = either<Problem, Int> { save(); 2 }"),
+            ("Problem", "fun Raise<Problem?>.f() { save() }"),
+            ("Map<Int, String>", "fun Raise<Map<Int,String>>.f() { save() }"),
+            ("(Int) -> Int", "fun Raise<(Int) -> Int>.f() { save() }"),
+            ("Nothing", "fun Raise<Problem>.f() { save() }"),
+            ("Problem", "fun Raise<Any?>.f() { save() }"),
+        ] {
+            let text = format!("{EITHER}fun save(): Either<{errors}, Unit> = TODO()\n{scope}\n");
+            assert_eq!(fixes("kotlin", "kotlin-unused-either", &text).len(), 1, "{errors} in {scope}");
+        }
+        let own = format!("{EITHER}fun <E> save(): Either<E, Unit> = TODO()\nfun Raise<String>.f() {{ save() }}\n");
+        assert_eq!(fixes("kotlin", "kotlin-unused-either", &own).len(), 1);
         let context = format!("{EITHER}{save}context(raise: Raise<Problem>)\nfun f() {{\n    save(1)\n}}\n");
         assert_eq!(fixes("kotlin", "kotlin-unused-either", &context), [""; 0]);
+    }
+
+    /// `.bind()` would not compile, the result is dropped all the same.
+    #[test]
+    fn errors_that_the_scope_cannot_raise() {
+        for scope in [
+            "fun Raise<String>.write() { save() }",
+            "fun Raise<Map<Int, String>>.write() { save() }",
+            "val e = either<String, Int> { save(); 2 }",
+            "val e: Either<String, Int> = either { save(); 2 }",
+            "fun f(): Either<String, Int> = either { save(); 2 }",
+            "fun f(): Either<String, Int> { return either { save(); 2 } }",
+            "val e = take(either { save(); 2 })",
+            "val e: Result = either { save(); 2 }",
+            "val r = recover({ save(); 2 }) { e: String -> 3 }",
+        ] {
+            let imports = "import arrow.core.raise.recover\n";
+            let text = format!("{imports}{EITHER}fun save(): Either<Int, Unit> = TODO()\n{scope}\n");
+            assert_eq!(words("kotlin-unused-either", &text), ["save"], "{scope}");
+            assert_eq!(fixes("kotlin", "kotlin-unused-either", &text), [""; 0], "{scope}");
+        }
     }
 
     #[test]

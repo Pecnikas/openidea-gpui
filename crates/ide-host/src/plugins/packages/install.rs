@@ -107,10 +107,10 @@ pub(in crate::plugins) fn remember_uninstall(root: &Path, pending: &PendingUnins
         return Err(io::ErrorKind::InvalidData.into());
     }
     let file = uninstall_file(root, &pending.id);
-    check_not_symlink(file.parent().unwrap())?;
-    std::fs::create_dir_all(file.parent().unwrap())?;
+    check_not_symlink(file.parent().expect("joined with a file name"))?;
+    std::fs::create_dir_all(file.parent().expect("joined with a file name"))?;
     check_not_symlink(&file)?;
-    let mut out = tempfile::NamedTempFile::new_in(file.parent().unwrap())?;
+    let mut out = tempfile::NamedTempFile::new_in(file.parent().expect("joined with a file name"))?;
     out.write_all(&serde_json::to_vec(pending)?)?;
     out.as_file().sync_all()?;
     ide_core::replace::persist(out, &file)
