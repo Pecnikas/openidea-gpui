@@ -40,8 +40,10 @@ pub struct CommitOptions {
 pub enum CommitNote {
     /// What its hooks printed.
     Hooks(String),
-    /// Why the local changes put aside for the merge that it concludes are not back, or not as they were.
+    /// Why the local changes put aside for the merge that it concludes are not back.
     ChangesNotBack(String),
+    /// They are back, with conflicts to resolve: where a copy of them stays.
+    ChangesInConflict(String),
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
