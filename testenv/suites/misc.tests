@@ -2,6 +2,7 @@
 ide-build lib compile::tests::dotnet_format_reports_and_rewrites_with_the_real_sdk
 ide-build lib compile::tests::dotnet_publish_publishes_fails_and_cancels_with_the_real_sdk
 ide-build lib compile::tests::t4_renders_and_reports_errors_with_the_real_tool
+ide-coverage ruby_simplecov rake_test_with_coverage_reports_the_library_line_by_line
 ide-dap godot breakpoints_stepping_and_variables_in_a_real_godot
 ide-dap php_debug listens_for_xdebug_until_stopped_with_path_mappings
 ide-gpui lang dotnet::a_breakpoint_stops_a_detected_project

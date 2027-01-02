@@ -1,0 +1,9 @@
+{
+  "name": "programs",
+  "private": true,
+  "dependencies": {
+    "deno": "2.9.10",
+    "prettier": "3.10.3",
+    "typescript": "6.0.3"
+  }
+}

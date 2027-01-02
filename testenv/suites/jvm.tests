@@ -1,5 +1,6 @@
 # <crate> <target> <test> [NAME=value ...] [no-groups]
 ide-build lib compile::linked::tests::delegated_launch_compiles_and_runs_with_a_linked_snapshot
+ide-build lib sync::tests::sbt_builds::sbt_sync_reports_projects_the_root_does_not_aggregate
 ide-dap lib tests::jvm::kotlin::kotlin_official_release_ten_no_delay_runs
 ide-gpui jvm bytecode_e2e::show_bytecode_builds_lists_the_classes_and_decompiles
 ide-gpui navigation chooser_e2e::member_chooser_generates_implements_and_overrides_with_jdtls

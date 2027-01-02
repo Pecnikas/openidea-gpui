@@ -1,5 +1,6 @@
 #!/bin/bash
-# Usage: .github/scripts/install-test-tools.sh [dlv] [lldb] [npm-fixtures] [python] [rust] [zsh]
+# Usage: .github/scripts/install-test-tools.sh [dlv] [docutils] [lldb] [llvm-cov] [npm-fixtures] [npm-programs] [perf]
+#        [python] [rust] [swiftlint] [zsh]
 # Installs what tests otherwise skip for, side by side, and says how long each took. Versions: tool-versions.env and
 # test-tools. In a GitHub job it also promises the tools to the tests (OPENIDEA_TEST_HAS,
 # crates/ide-core/src/needs.rs), with what the Linux images bring: a test that misses one of them fails.
@@ -38,6 +39,45 @@ install_npm_fixtures() {
   return "$status"
 }
 
+# Programs that npm has, each with its hash in the lock file. To raise one, change package.json and run
+# `npm install --package-lock-only` beside it.
+install_npm_programs() {
+  local dir=$bin/../npm program
+  mkdir -p "$dir" && cp .github/test-tools/programs/*.json "$dir" &&
+    npm ci --prefix "$dir" --ignore-scripts --no-audit --no-fund || return
+  for program in deno prettier; do ln -sf "$dir/node_modules/.bin/$program" "$bin/$program" || return; done
+  # Where a test of ide-sdk looks for TypeScript.
+  [ -e node_modules ] || ln -s "$dir/node_modules" node_modules
+}
+
+# unpack <url> <SHA-256> <file in the archive> <program>
+unpack() {
+  local work
+  work=$(mktemp -d) || return
+  curl -fsSL --retry 5 -o "$work/archive" "$1" && echo "$2  $work/archive" | sha256sum -c --quiet &&
+    case $1 in *.zip) unzip -q "$work/archive" "$3" -d "$work" ;; *) tar -xzf "$work/archive" -C "$work" "$3" ;; esac &&
+    install -m 755 "$work/$3" "$bin/$4"
+  local status=$?
+  rm -rf "$work"
+  return "$status"
+}
+
+# The one without SourceKit, which needs no Swift toolchain.
+install_swiftlint() {
+  unpack "https://github.com/realm/SwiftLint/releases/download/$SWIFTLINT/swiftlint_linux_amd64.zip" \
+    "$SWIFTLINT_SHA256" swiftlint-static swiftlint
+}
+
+install_llvm_cov() {
+  unpack "https://github.com/taiki-e/cargo-llvm-cov/releases/download/v$CARGO_LLVM_COV/cargo-llvm-cov-x86_64-unknown-linux-gnu.tar.gz" \
+    "$CARGO_LLVM_COV_SHA256" cargo-llvm-cov cargo-llvm-cov && rustup component add llvm-tools-preview
+}
+
+# For the kernel that runs, which lets a user record only their own programs after the second line.
+install_perf() {
+  apt_install "linux-tools-$(uname -r)" && as_root sysctl -w kernel.perf_event_paranoid=1
+}
+
 # The debugger of Rust, C and Swift programs: Ubuntu's own, 18, often misses a stop. The IDE takes the newest.
 install_lldb() { apt_install lldb-20; }
 
@@ -45,6 +85,15 @@ install_lldb() { apt_install lldb-20; }
 install_python() {
   as_root python3 -m pip install --quiet --break-system-packages --ignore-installed --no-deps --only-binary :all: \
     --require-hashes --root-user-action ignore --disable-pip-version-check -r .github/test-tools/python.txt
+}
+
+# Of the packages above only this one, for the tests of ide-host, which also run without the others.
+install_docutils() {
+  local list
+  list=$(mktemp) || return
+  awk '/^[^ #]/ { wanted = /^docutils==/ } wanted' .github/test-tools/python.txt > "$list"
+  [ -s "$list" ] && as_root python3 -m pip install --quiet --break-system-packages --no-deps --only-binary :all: \
+    --require-hashes --root-user-action ignore --disable-pip-version-check -r "$list"
 }
 
 install_rust() { rustup component add clippy rust-analyzer rust-src; }
@@ -57,10 +106,15 @@ declare -A running
 for tool in "$@"; do
   case $tool in
     dlv) has+=,dlv ;;
+    docutils) has+=,docutils ;;
     lldb) has+=,lldb-dap ;;
+    llvm-cov) has+=,cargo-llvm-cov ;;
     npm-fixtures) has+=,npm-fixtures ;;
+    npm-programs) has+=,deno,prettier,typescript ;;
+    perf) has+=,perf ;;
     python) has+=,coverage.py,docutils,ipykernel,matplotlib,memray,pandas,yappi ;;
     rust) has+=,clippy,rust-analyzer ;;
+    swiftlint) has+=,swiftlint ;;
     zsh) has+=,zsh ;;
     *) echo "::error::no such tool: $tool"; exit 1 ;;
   esac

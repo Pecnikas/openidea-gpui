@@ -26,8 +26,8 @@ GEMS=${GEMS:-"bundler:4.1.4
   language_server-protocol:3.17.0.6 lint_roller:1.1.0 logger:1.7.0 minitest:6.1.0 parallel:1.28.0 parser:3.3.14.0
   pp:0.6.4 prettyprint:0.2.1 prism:1.9.0 racc:1.8.1 rainbow:3.1.1 rake:13.4.2 rbs:4.1.3 rdoc:8.2.0
   regexp_parser:2.14.2 reline:0.8.0 rspec:3.13.2 rspec-core:3.13.8 rspec-expectations:3.13.7 rspec-mocks:3.13.10
-  rspec-support:3.13.9 rubocop:1.93.0 rubocop-ast:1.54.0 ruby-lsp:0.26.11 ruby-progressbar:1.13.0 tsort:0.2.0
-  unicode-display_width:3.3.0 unicode-emoji:4.3.0"}
+  rspec-support:3.13.9 rubocop:1.93.0 rubocop-ast:1.54.0 ruby-lsp:0.26.11 ruby-progressbar:1.13.0 simplecov:1.4.0
+  tsort:0.2.0 unicode-display_width:3.3.0 unicode-emoji:4.3.0"}
 
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT

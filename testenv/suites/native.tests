@@ -1,5 +1,6 @@
 # <crate> <target> <test> [NAME=value ...] [no-groups]
 ide-coverage rust_llvm_cov a_toolchain_without_llvm_tools_asks_for_the_component_and_runs_once_it_is_added
+ide-coverage swift_coverage swift_test_coverage_matches_llvm_cov_report
 ide-dap real_adapters attach_to_processes
 ide-dap real_adapters real_adapters
 ide-dap rust_lldb_dap a_function_breakpoint_on_main_and_a_field_watchpoint_stop_where_they_should

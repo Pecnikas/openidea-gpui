@@ -58,7 +58,7 @@ GOBIN=$work go install "golang.org/x/tools/gopls@$GOPLS"
 go mod download golang.org/x/text@v0.3.0
 rm -rf /opt/goproxy && cp -r "$GOPATH/pkg/mod/cache/download" /opt/goproxy
 rm -rf /opt/goproxy/sumdb
-echo "$GOPLS" > /opt/goproxy/golang.org/x/tools/gopls/@v/list # what @latest finds
+echo "$GOPLS" > /opt/goproxy/golang.org/x/tools/gopls/@v/list # which versions there are
 rm -rf "$GOPATH" "$GOCACHE"
 fetch "https://github.com/golangci/golangci-lint/releases/download/v$GOLANGCI_LINT/golangci-lint-$GOLANGCI_LINT-linux-amd64.tar.gz" lint.tgz
 tar xzf lint.tgz --strip-components=1 -C /usr/local/bin "golangci-lint-$GOLANGCI_LINT-linux-amd64/golangci-lint"

@@ -23,6 +23,8 @@ The scripts need bash 4.4 or later (macOS has 3.2: `brew install bash`), Docker,
 - `suites/<suite>.tests` lists the tests, `suites/<suite>.env` their variables, `suites/<suite>.setup.sh` what starts
   once in the container. A new ignored test belongs in one of the lists, where the name `*` stands for all tests of a
   target, or in `suites/not-run.txt` with the reason why nothing runs it; `crates/ide-core/tests/ignored_tests.rs` checks that.
+- A test that is not ignored and skips itself where a program is missing may stand in a list too, when the suite has that
+  program and the runners of `ci.yml` do not.
 - Results: `target/testenv/results/<suite>/*.xml` (JUnit), and `skips.jsonl` with the tests that passed without testing
   because something is missing in the image; `run.sh` prints them at the end.
 - `.github/workflows/nightly-suites.yml` runs the suites that its `SUITES` names every night, and any suite by hand.
