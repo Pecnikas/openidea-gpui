@@ -100,7 +100,7 @@ struct Detected {
 impl Global for Detected {}
 
 /// Supply an empty JDK scan for this test application, independent of the host's installations.
-#[cfg(feature = "test-support")]
+#[doc(hidden)]
 pub fn no_detected_jdks_for_test(cx: &mut App) {
     let cache = cx.default_global::<Detected>();
     cache.entries.retain(|(kind, _, _)| *kind != SdkKind::Jdk);

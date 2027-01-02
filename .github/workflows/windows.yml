@@ -43,9 +43,9 @@ jobs:
             dist/*.zip.sha256
           if-no-files-found: error
       - name: Verify native shortcuts
-        run: cargo test --locked --release -p ide-gpui --test keymap_contexts --test settings_keymap
+        run: "cargo test --locked --release -p ide-gpui --test window -- keymap_contexts:: settings_keymap::"
       - name: Verify that the release build opens no console window
-        run: cargo test --locked --release -p ide-gpui --test windows_console
+        run: "cargo test --locked --release -p ide-gpui --test window -- windows_console::"
       # Every test target of the app and the host builds here, so none breaks on Windows unseen.
       - name: Build the test targets
         run: cargo test --locked --release --no-run -p ide-gpui -p ide-host

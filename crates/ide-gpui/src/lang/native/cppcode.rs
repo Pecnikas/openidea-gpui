@@ -5,10 +5,10 @@
 use crate::code::lsp::{Slot, pos_at};
 use crate::edit::actions::{Out, Sel};
 use crate::edit::editor::DocView;
-use crate::lang::native::cppgen::{self, Field, Generator, Prototype};
 use crate::ui::prompt::Level;
 use gpui_kit::component::input::Rope;
 use gpui_kit::*;
+use ide_codegen::cppgen::{self, Field, Generator, Prototype};
 use std::ops::Range;
 use std::path::PathBuf;
 use std::time::Duration;

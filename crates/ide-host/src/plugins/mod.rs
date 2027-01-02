@@ -350,7 +350,7 @@ impl LoadedPlugin {
 }
 
 /// The user's answer on an install or consent page.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Consent {
     /// Optional capabilities the user accepted (`net:crates.io`, …). Required
@@ -378,7 +378,7 @@ impl Consent {
 }
 
 /// What the install page shows before anything is copied.
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallPreview {
     pub id: String,

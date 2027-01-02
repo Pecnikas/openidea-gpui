@@ -150,7 +150,7 @@ impl Workspace {
     }
 
     /// What lies over the window and takes its clicks, for the message of a UI test that waits in vain.
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn covered_by(&self, window: &mut Window, cx: &mut App) -> Vec<&'static str> {
         [
             ("loading", self.loading),

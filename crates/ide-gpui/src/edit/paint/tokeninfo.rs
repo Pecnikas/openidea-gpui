@@ -336,7 +336,7 @@ pub fn view(v: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         Outcome::Token(found) => {
             rows.push(row(
                 "Token",
-                div().font_family(theme::CODE_FONT).text_color(fg).child(found.text.clone()).into_any_element(),
+                div().font_family(theme::code_family()).text_color(fg).child(found.text.clone()).into_any_element(),
             ));
             rows.push(row("Range", plain(place(&found))));
             let server = match &found.source {
@@ -397,7 +397,7 @@ pub fn view(v: &DocView, cx: &mut Context<DocView>) -> Option<AnyElement> {
         .border_color(p.border_popup)
         .bg(p.popup)
         .text_color(fg)
-        .text_size(px(13.))
+        .text_size(theme::metrics::fs_ui())
         .occlude()
         .child(
             div()

@@ -6,11 +6,10 @@ use crate::maven::{self, MavenModel};
 use crate::xml::{self, Element};
 use ide_core::{Pos, Range, TextEdit};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 
 /// `groupId:artifactId` of a dependency.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArtifactKey {
     pub group_id: String,

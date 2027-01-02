@@ -11,7 +11,6 @@ use ide_core::{CancellationToken, IdeError, IdeResult};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use specta::Type;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -65,17 +64,16 @@ impl From<&PathBuf> for KernelTarget {
 pub(super) type StatusCallback = Arc<dyn Fn(&Path, KernelState, Option<String>) + Send + Sync>;
 pub(super) type OutputCallback = Arc<dyn Fn(KernelOutput) + Send + Sync>;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KernelOutput {
     pub kind: String,
-    #[specta(type = specta_typescript::Unknown)]
     pub content: Value,
     /// Actual Jupyter parent request ID, not a UI request ID.
     pub msg_id: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum KernelState {
     Starting,
@@ -95,7 +93,7 @@ impl KernelState {
     }
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExecutionResult {
     pub status: String,

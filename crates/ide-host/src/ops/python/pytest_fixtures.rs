@@ -9,14 +9,13 @@ use ide_core::{
 };
 use ide_language::{PytestModule, Syntax, resolve_fixture, visible_fixtures};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PytestFixtureAt {
     /// The fixture name at the position, and the definition pytest uses for it.
@@ -26,7 +25,7 @@ pub struct PytestFixtureAt {
     pub completions: Option<Vec<PytestFixtureItem>>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PytestFixtureReference {
     pub name: String,
@@ -35,7 +34,7 @@ pub struct PytestFixtureReference {
     pub definition: Option<Location>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PytestFixtureItem {
     pub name: String,
@@ -395,7 +394,7 @@ pub(in crate::ops) fn layers_of(project: &Project, syntax: &Syntax, path: &Path,
 
 /// The pytest fixture at a position, found without searching the project (for Rename to
 /// decide what it renames before asking for the new name).
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PytestFixtureTarget {
     pub name: String,
@@ -430,7 +429,7 @@ pub(crate) fn fixture_target(
     })
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PytestFixtureUsages {
     pub name: String,
@@ -472,7 +471,7 @@ pub(crate) fn fixture_usages(
     }))
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PytestFixtureRename {
     pub edit: WorkspaceEdit,
@@ -740,7 +739,7 @@ fn test_file_patterns(root: &Path) -> Vec<String> {
 }
 
 /// A marker the project registers (`slow: needs a minute`), for completion after `pytest.mark.`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PytestMarker {
     pub name: String,

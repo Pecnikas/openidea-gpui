@@ -30,6 +30,8 @@ const DONE_LINGER: Duration = Duration::from_millis(600);
 /// A task that ends sooner (a language server's work per keystroke) never reaches the bar.
 const SHOW_DELAY: Duration = Duration::from_millis(500);
 /// The YAML server may still be starting: the schema widget asks again this often, this many times.
+/// How often the MCP widget looks at the server.
+const MCP_POLL: Duration = Duration::from_secs(2);
 const SCHEMA_RETRY: Duration = Duration::from_secs(2);
 const SCHEMA_TRIES: u32 = 30;
 /// Rows of the schema popup; the filter finds the rest.
@@ -483,7 +485,7 @@ impl StatusBar {
                 {
                     break;
                 }
-                cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                cx.background_executor().timer(MCP_POLL).await;
             }
         }));
     }

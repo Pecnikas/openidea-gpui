@@ -1311,7 +1311,7 @@ impl DebugPanel {
                             .flex_1()
                             .min_w_0()
                             .overflow_scroll()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .children(stack),
                     ),
             )

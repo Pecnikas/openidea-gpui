@@ -334,7 +334,7 @@ impl ProblemsPanel {
         cx.notify();
     }
 
-    #[cfg(feature = "test-support")]
+    #[doc(hidden)]
     pub fn stale_messages(&self, path: &Path, cx: &App) -> Vec<String> {
         stale_rows(self.editors.read(cx), self.intel.read(cx), path, cx)
             .into_iter()
