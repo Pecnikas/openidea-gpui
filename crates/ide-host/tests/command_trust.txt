@@ -435,6 +435,7 @@ history_put_label always
 history_restore always
 host_end_process trusted
 host_metrics always
+http_add_request always
 http_cookie_delete trusted
 http_cookies trusted
 http_cookies_clear trusted

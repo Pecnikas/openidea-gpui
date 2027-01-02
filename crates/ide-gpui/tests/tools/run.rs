@@ -2613,7 +2613,7 @@ fn a_rerun_of_a_run_that_is_shutting_down_does_not_kill_it(cx: &mut TestAppConte
     let run = run(&rig);
     let dir = rig.project();
     let script = format!(
-        "cd '{}'; trap 'sleep 0.6; echo clean >> ends; exit 0' INT; echo up; while :; do sleep 0.05; done",
+        "cd '{0}'; trap 'sleep 0.6; echo clean >> ends; exit 0' INT; echo up; while [ -e '{0}' ]; do sleep 0.05; done",
         dir.display()
     );
     start(&mut rig, sh("srv", &script));
