@@ -8,6 +8,8 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 Configuration files without language servers, and toolkits for the libraries Kotlin, Go and Rust projects are built on.
 
+This version has no plugins: installed ones are not loaded, and the Plugins page and the marketplace are gone for now. Their files stay on disk. Import IntelliJ Theme still works, also for themes you imported before.
+
 ### Configuration files
 
 - JSON, YAML, TOML, XML, Protocol Buffers, Dockerfiles, Makefiles, `.env`, INI and `.properties` files no longer need a language server. The IDE reports their errors, completes keys and values from JSON Schemas, DTDs, XSDs and imports, and formats JSON, TOML and XML. Nothing of this is loaded before the first such file is opened.
@@ -59,7 +61,7 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - Axum: Related Symbol goes from a route to its handler and back. A path with more parameters than the handler's `Path<…>` takes is marked.
 - Tokio: calls that block a thread of the runtime are marked in async code, with quick fixes.
 - Diesel: `table!` macros are compared with the connected database and struct fields with the macro. Run configurations for the CLI, New Diesel Migration.
-- GPUI: a run configuration with hot reload, and the GPUI Actions plugin that links actions, key bindings, handlers and menu items.
+- GPUI: a run configuration with hot reload.
 - SQL in strings of sqlx, Diesel's `sql_query` and the query calls of database clients is highlighted without a comment. With a connected database, tables and columns complete and unknown ones are marked.
 - sqlx: a struct with `FromRow` is marked when the query does not return a column it needs. No database is needed for this.
 - Packages with `console-subscriber` have run configurations for tokio-console.
@@ -70,7 +72,6 @@ Configuration files without language servers, and toolkits for the libraries Kot
 - Alt+Enter on a lint also sets its level in `Cargo.toml` for the package or the workspace, or the limit it checks in `clippy.toml`.
 - Run configurations for examples and benchmarks. Those of cargo-nextest have its profile, retries and filter.
 - Expand Macros in File and Expand Macros in Module show the code that `cargo expand` makes, in a tab of its own.
-- The GPUI Actions plugin marks a key bound to two actions in one context.
 - A test builds and debugs only the target of its file.
 
 ### Python
