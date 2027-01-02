@@ -2522,7 +2522,12 @@ pub async fn lsp_rename(
     let cancel = host.begin_request(request);
     let result = async {
         require_rename_policy(host, window, doc, pos, Some(new_name.clone())).await?;
-        if let Some(edit) = project.formats.renamed(doc, pos, &new_name).await {
+        let own = tokio::select! {
+            biased;
+            _ = cancel.cancelled() => return Err(IdeError::cancelled()),
+            own = project.formats.renamed(doc, pos, version, &new_name) => own?,
+        };
+        if let Some(edit) = own {
             return Ok(Renamed { preview: false, edit, incomplete: None });
         }
         if cancel.is_cancelled() {
