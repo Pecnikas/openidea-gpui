@@ -451,11 +451,12 @@ const MAX_SOURCE: u64 = 1 << 20;
 
 /// The files of the project's source trees: build output and ignored files are skipped.
 fn walk_sources(root: &Path) -> impl Iterator<Item = ignore::DirEntry> {
+    let project = root.to_path_buf();
     ignore::WalkBuilder::new(root)
-        .filter_entry(|e| {
-            let output = matches!(e.file_name().to_str(), Some("target" | "build" | "out" | "node_modules"));
-            // A package may be named `build`: only outside source trees is it output.
-            !output || e.path().components().any(|c| c.as_os_str() == "src")
+        .filter_entry(move |e| {
+            e.file_type().is_none_or(|t| !t.is_dir())
+                || e.depth() == 0
+                || ide_core::folders::is_searched_dir(&project, e.path())
         })
         .build()
         .flatten()
@@ -806,6 +807,17 @@ mod tests {
         // Reload with an explicit encoding re-reads the same source.
         let (_, reloaded) = class_source(&uri("example/encoding/EncodingSample.class"), None, Some("gbk")).unwrap();
         assert_eq!((reloaded.text.as_str(), reloaded.encoding.as_str()), (GBK_SAMPLE, "gbk"));
+    }
+
+    #[test]
+    fn output_of_a_project_below_a_folder_called_src_is_no_source() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path().join("src/app");
+        let output = root.join("target/generated-sources/acme");
+        std::fs::create_dir_all(&output).unwrap();
+        std::fs::write(root.join("pom.xml"), "").unwrap();
+        std::fs::write(output.join("Db.kt"), "package acme\n\nclass Db\n").unwrap();
+        assert_eq!(project_class_source(&root, "acme", "Db"), None);
     }
 
     #[test]
