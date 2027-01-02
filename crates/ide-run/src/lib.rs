@@ -28,7 +28,9 @@ pub mod xcode;
 pub use detect::cmake::NEEDS_CONFIGURE as CMAKE_NEEDS_CONFIGURE;
 pub use detect::cmake::active_build_dir as cmake_active_build_dir;
 pub use detect::cmake::cache as cmake_cache;
-pub use detect::cmake::presets::{listed as cmake_listed_profiles, load as cmake_presets, profiles as cmake_profiles};
+pub use detect::cmake::presets::{
+    Includes as CMakeIncludes, listed as cmake_listed_profiles, load as cmake_presets, profiles as cmake_profiles,
+};
 pub use detect::cmake::toolchain as cmake_toolchain;
 pub use detect::cmake::{build_configs as cmake_build_configs, file_api as cmake_file_api, prepare as prepare_cmake};
 pub use detect::gpui::{arguments as gpui_arguments, dx_version as gpui_dx_version, has_library as gpui_has_library};

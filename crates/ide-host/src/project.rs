@@ -449,7 +449,10 @@ impl Host {
                 }
                 ide_sdk::apply::server_launch_overrides(cfg, &effective);
                 ide_sdk::apply::configure_server_with_trust(cfg, root, server_root, &effective, workspace_trust);
-                configure_clangd_database(cfg, root, &effective);
+                // It reads the project's CMake presets and what they include.
+                if is_trusted {
+                    configure_clangd_database(cfg, root, &effective);
+                }
                 if cfg.name == ide_sdk::json_schemas::YAML_SERVER {
                     crate::ops::yaml::apply_overrides(&mut effective);
                 }
