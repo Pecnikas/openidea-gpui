@@ -263,7 +263,8 @@ fun use() = "a".label("b", 1) { it }
 fn what_is_not_imported_from_the_libraries_stays_plain() {
     let other = "import com.example.web.get\nimport com.example.web.routing\nimport io.ktor.server.routing.*\n\
                  val a = routing { get(\"/{x}\") { } }";
-    assert_eq!(words(other), ["PackageProperty: a"]);
+    // They are functions of a package, but no routes.
+    assert_eq!(words(other), ["PackageProperty: a", "PackageCall: routing", "PackageCall: get"]);
     let koin = "import org.koin.core.component.KoinComponent\nclass A : KoinComponent { fun a() = map.get(1) }";
     assert_eq!(words(koin), [""; 0]);
     let comment = "import io.ktor.server.routing.get\n// get(\"/{id}\") { }\nfun a() = \"get { call.respond(1) }\"";
