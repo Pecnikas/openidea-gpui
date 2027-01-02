@@ -25,6 +25,19 @@ pub fn read(file: &Path) -> IdeResult<Option<Vec<u8>>> {
     }
 }
 
+/// Call before anything else for a file whose number in `field` says its format: a newer version of the app may have
+/// written what this one takes for damage, so a number above `supported` is an error and the file stays as it is.
+pub fn refuse_newer(file: &Path, field: &str, supported: u32) -> IdeResult<()> {
+    let value = read(file)?.and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok());
+    match value.and_then(|v| v.get(field)?.as_u64()) {
+        Some(found) if found > u64::from(supported) => Err(IdeError::invalid(format!(
+            "{} is from a newer version of OpenIDEA (format {found}, this version reads up to {supported})",
+            file.display()
+        ))),
+        _ => Ok(()),
+    }
+}
+
 /// Call before `file` is replaced by a store that starts empty when it cannot load it: a file that is no `T` moves to
 /// a free name beside it, which is returned. One that cannot be read is an error, as nobody has seen what it holds.
 pub fn keep_damaged<T: DeserializeOwned>(file: &Path) -> IdeResult<Option<PathBuf>> {
@@ -71,6 +84,25 @@ mod tests {
         std::fs::write(&file, r#"{"a": [1]}"#).unwrap();
         assert_eq!(keep_damaged::<Lists>(&file).unwrap(), None);
         assert_eq!(read_json::<Lists>(&file).unwrap().unwrap()["a"], [1]);
+    }
+
+    #[test]
+    fn only_a_higher_format_is_from_a_newer_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("state.json");
+        assert!(refuse_newer(&file, "version", 1).is_ok());
+        for (text, newer) in [
+            (r#"{"version": 2, "items": [{"kind": "unknown"}]}"#, true),
+            (r#"{"version": 1}"#, false),
+            (r#"{"items": []}"#, false),
+            (r#"{"version": "2"}"#, false),
+            (r#"{"version": 2, "#, false),
+            ("[2]", false),
+        ] {
+            std::fs::write(&file, text).unwrap();
+            assert_eq!(refuse_newer(&file, "version", 1).is_err(), newer, "{text}");
+            assert_eq!(std::fs::read_to_string(&file).unwrap(), text);
+        }
     }
 
     #[test]
