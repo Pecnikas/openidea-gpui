@@ -14,8 +14,11 @@ const NAME: &str = "com.openidea.ide";
 const REPOSITORY: &str = "l0ng-ai/openidea-unity";
 /// The oldest version the IDE can control the Editor with; an older tag is offered an update.
 const VERSION: Version = Version::new(1, 1, 0);
-/// The branch each release moves, so a new release needs no change here.
-const BRANCH: &str = "stable";
+/// The release the IDE adds. Somebody else publishes the package: a project gets this version and not whatever
+/// comes next, so a new release needs a change here.
+const TAG: &str = "v1.1.2";
+/// The branch that 0.4.0 and earlier added, which each release of the package moves.
+const MOVING: &str = "stable";
 const SIZE_LIMIT: u64 = 4 * 1024 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -24,7 +27,7 @@ pub enum UnityPackage {
     /// Also when the project takes it from a folder, a fork or an untagged revision.
     Installed,
     Missing,
-    /// Added from a tag older than the version the IDE needs.
+    /// Added from a tag older than the version the IDE needs, or from the branch its releases move.
     Outdated,
     /// The manifest is missing or invalid.
     Unreadable,
@@ -77,23 +80,23 @@ pub fn edit(manifest: &str) -> IdeResult<Option<(UnityPackage, TextEdit)>> {
     };
     let Some(tag) = outdated_tag(value.get()) else { return Ok(None) };
     let start = offset(manifest, value.get()) + tag.start;
-    Ok(Some((UnityPackage::Outdated, replace(manifest, start, start + tag.len(), BRANCH.to_owned()))))
+    Ok(Some((UnityPackage::Outdated, replace(manifest, start, start + tag.len(), TAG.to_owned()))))
 }
 
 fn entry() -> String {
-    format!("\"{NAME}\": \"https://github.com/{REPOSITORY}.git#{BRANCH}\"")
+    format!("\"{NAME}\": \"https://github.com/{REPOSITORY}.git#{TAG}\"")
 }
 
-/// The tag in the JSON string `value`, when it is a version of our repository older than [`VERSION`].
+/// The revision in the JSON string `value`, when it is a version of [`REPOSITORY`] older than [`VERSION`] or [`MOVING`].
 fn outdated_tag(value: &str) -> Option<std::ops::Range<usize>> {
     let (url, tag) = value.strip_suffix('"')?.split_once('#')?;
-    let version = Version::parse(tag.strip_prefix('v').unwrap_or(tag)).ok()?;
+    let old = tag == MOVING || Version::parse(tag.strip_prefix('v').unwrap_or(tag)).is_ok_and(|v| v < VERSION);
     let source = url.strip_prefix('"')?;
     let repo = ["https://github.com/", "git+https://github.com/", "ssh://git@github.com/", "git@github.com:"]
         .iter()
         .find_map(|prefix| source.strip_prefix(prefix))?;
     let repo = repo.strip_suffix(".git").unwrap_or(repo);
-    (repo.eq_ignore_ascii_case(REPOSITORY) && version < VERSION).then_some(url.len() + 1..url.len() + 1 + tag.len())
+    (old && repo.eq_ignore_ascii_case(REPOSITORY)).then_some(url.len() + 1..url.len() + 1 + tag.len())
 }
 
 /// Puts a member first in `object`, a part of `text`, laid out like the members that follow.
