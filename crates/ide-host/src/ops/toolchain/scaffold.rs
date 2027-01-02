@@ -94,13 +94,20 @@ pub async fn scaffold_free_name(host: &Host, location: PathBuf, base: String) ->
 
 /// Creates a project, streaming progress through `on_event`, and returns its directory,
 /// trusted. Cancellable with `cancel_request(request)`; rollback preserves new or changed files.
+///
+/// A window in Restricted Mode can create only projects that run no program: the interpreter in `req` may be a file
+/// of the project that is not trusted.
 #[command(trust = always)]
 pub async fn scaffold_create(
     host: &Host,
+    window: &str,
     mut req: CreateRequest,
     request: RequestId,
     on_event: Channel<ScaffoldEvent>,
 ) -> IdeResult<IpcPath> {
+    if ide_scaffold::runs_programs(&req.generator, &req.values) {
+        host.require_trust_if_project(window)?;
+    }
     // Trust is granted only after the generator succeeds.
     let cancel = host.begin_request(request);
     let configured = configured_goroot(host);
