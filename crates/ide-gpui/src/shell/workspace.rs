@@ -2099,6 +2099,9 @@ impl Workspace {
     fn on_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         self.plugin_navigation.update(cx, |n, cx| n.on_backend(event, cx));
         crate::lang::go::gojet::on_event(self, event, cx);
+        if let BackendEvent::Ide(IdeEvent::SettingsChanged { key }) = event {
+            self.backend.refresh_project_values(key);
+        }
         match event {
             BackendEvent::Ide(IdeEvent::WorkspaceEditApplied { .. }) | BackendEvent::Refactored { .. } => {
                 self.editors.update(cx, |a, cx| a.refactoring_event(event, window, cx));
@@ -2108,7 +2111,7 @@ impl Workspace {
                 cx.refresh_windows();
             }
             // Only the hand-edit reload: the app's own `settings_set` calls apply their value themselves.
-            BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if key == "settings.toml" => {
+            BackendEvent::Ide(IdeEvent::SettingsChanged { key }) if key == crate::backend::SETTINGS_FILE => {
                 crate::ui::filecolor::invalidate(&self.backend.window, cx);
                 crate::config::settingsync::changed(&self.backend, cx);
                 cx.refresh_windows();
@@ -2204,8 +2207,12 @@ impl Workspace {
                 self.notify(level, text, cx);
             }
             BackendEvent::Ide(IdeEvent::SettingsChanged { key }) => {
-                if key.starts_with("ssh.") || key.starts_with("deployment.") {
+                if key.starts_with("ssh.") || key.starts_with("deployment") {
                     self.sync_remote_host(cx);
+                }
+                if [crate::ui::filecolor::SCOPES, crate::ui::filecolor::COLORS].contains(&key.as_str()) {
+                    crate::ui::filecolor::invalidate(&self.backend.window, cx);
+                    cx.refresh_windows();
                 }
                 self.post_plugin_event(ide_plugin::WorkbenchEvent::SettingsChanged(Vec::new()), cx)
             }
