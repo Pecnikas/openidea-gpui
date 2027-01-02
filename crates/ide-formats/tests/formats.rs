@@ -724,6 +724,32 @@ fn xml_documents() {
     assert_eq!(laid(tidy), tidy);
 }
 
+/// The text of every element without others in it.
+fn xml_values(text: &str) -> Vec<String> {
+    let parsed = roxmltree::Document::parse(text).unwrap();
+    let leaves = parsed.descendants().filter(|n| n.is_element() && !n.children().any(|c| c.is_element()));
+    leaves.map(|n| n.children().filter_map(|c| c.text()).collect()).collect()
+}
+
+#[test]
+fn laying_out_xml_keeps_its_values() {
+    let laid = |text: &str| format(Format::Xml, text, "  ", None).unwrap();
+    for value in ["\u{a0}", " ", "\t", "\n", "\u{2003}\n", "&#32;", " a ", "", "<![CDATA[ ]]>"] {
+        let text = format!("<root><sep>{value}</sep> <b><c>{value}</c></b>\n</root>");
+        let done = laid(&text);
+        assert_eq!(xml_values(&done), xml_values(&text), "{value:?}");
+        assert_eq!(done, format!("<root>\n  <sep>{value}</sep>\n  <b>\n    <c>{value}</c>\n  </b>\n</root>"));
+        assert_eq!(laid(&done), done);
+    }
+    // Beside other elements such a character is text too.
+    for text in ["<a>\u{a0}<b/></a>", "<a><b/>\u{a0}</a>"] {
+        assert_eq!(laid(text), text);
+    }
+    assert_eq!(laid("<a> <!-- c --> </a>"), "<a>\n  <!-- c -->\n</a>");
+    let outside = check(Format::Xml, "<a/>\n\u{a0}\n", &|_| None);
+    assert_eq!(outside.iter().map(|p| (p.code, p.span.clone())).collect::<Vec<_>>(), [("text", 5..7)]);
+}
+
 #[test]
 fn the_structure_of_a_file_is_its_keys_and_items() {
     fn shown(items: &[ide_formats::Outline]) -> String {
