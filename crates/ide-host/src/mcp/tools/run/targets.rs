@@ -570,7 +570,7 @@ fn php_block_end(lines: &[&str], target: &Target) -> usize {
     lines.len().saturating_sub(1)
 }
 
-/// PHPUnit 13.4 options with required values. Keep in sync with VALUE_OPTIONS in testing/phpunit.ts.
+/// PHPUnit 13.4 options with required values.
 const PHPUNIT_VALUE_OPTIONS: &[&str] = &[
     "-c",
     "-d",
@@ -626,7 +626,7 @@ re!(PHPUNIT_RUNNER, r"(^|[/\\])(phpunit|pest)(\.phar|\.bat)?$");
 re!(PHP_COMMAND, r"(?i)(^|[/\\])php[\d.]*(\.exe)?$");
 
 /// Number of arguments up to and including the runner (`-d memory_limit=1G vendor/bin/phpunit`
-/// under `php`); PHPUnit's own options follow. Keep in sync with runnerLength in testing/phpunit.ts.
+/// under `php`); PHPUnit's own options follow.
 fn phpunit_runner_len(command: &str, args: &[String]) -> usize {
     if PHPUNIT_RUNNER.is_match(command) {
         return 0;

@@ -5,6 +5,7 @@ use crate::common;
 use common::{Rig, git_cli, rig};
 use gpui_kit::{Entity, Modifiers, MouseButton, TestAppContext};
 use ide_gpui::shell::workspace::ToolId;
+use ide_gpui::ui::prompt::Level;
 use ide_gpui::vcs::git::{self, CommitPanel, Git, RepoState};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -655,6 +656,26 @@ fn cmd_alt_k_commits_the_ticked_files_and_pushes(cx: &mut TestAppContext) {
     rig.cx.simulate_keystrokes("cmd-alt-k");
     wait(&mut rig, &git, "the commit and the push", |g| g.info.as_ref().is_some_and(|i| i.upstream.is_some()));
     assert_eq!(git_cli(&dir, &["log", "-1", "--format=%s"]).trim(), "by key");
+}
+
+/// The push can still go to the configured remote; that no other one is offered is explained.
+#[gpui_kit::test]
+fn the_push_dialog_says_when_the_remotes_cannot_be_read(cx: &mut TestAppContext) {
+    let mut rig = rig(cx);
+    let (git, dir) = repo(&mut rig);
+    let bare = rig.dir.path().join("remote.git");
+    git_cli(rig.dir.path(), &["init", "--bare", bare.to_str().unwrap()]);
+    git_cli(&dir, &["remote", "add", "origin", bare.to_str().unwrap()]);
+    rig.cx.update(|_, cx| git.update(cx, |g, cx| g.refresh(cx)));
+    wait(&mut rig, &git, "the branch", |g| g.info.is_some());
+    // `git remote` refuses a remote whose address has no value.
+    let config = dir.join(".git/config");
+    let text = std::fs::read_to_string(&config).unwrap();
+    std::fs::write(&config, format!("{text}[remote \"damaged\"]\n\turl\n")).unwrap();
+    let dialog = rig.ws.read_with(&rig.cx, |w, _| w.sync_dialog().clone());
+    rig.cx.update(|window, cx| dialog.update(cx, |d, cx| d.open_push(window, cx)));
+    rig.until("the reason", |cx| dialog.read_with(cx, |d, _| d.plan().is_some() && d.error().is_some()));
+    assert_eq!(dialog.read_with(&rig.cx, |d, _| d.remote().map(str::to_owned)).as_deref(), Some("origin"));
 }
 
 #[gpui_kit::test]
@@ -1890,6 +1911,26 @@ fn a_plugins_check_holds_a_commit_until_the_user_insists_or_turns_it_off(cx: &mu
     commit(&mut rig, "nobody asks", &["n.txt"]);
     wait(&mut rig, &git, "the last commit", |g| g.changes.len() == 1);
     assert_eq!(subjects(), "nobody asks\nstill no type\nfirst\n");
+}
+
+/// The check stays on when the setting cannot be saved, and a notification says why.
+#[gpui_kit::test]
+fn a_plugins_check_that_cannot_be_turned_off_says_so(cx: &mut TestAppContext) {
+    let (mut rig, ..) = with_commit_plugin(cx);
+    let settings = rig.ws.read_with(&rig.cx, |w, _| w.backend().dirs.config.join("settings.toml"));
+    std::fs::remove_file(&settings).ok();
+    std::fs::create_dir_all(settings.join("in the way")).unwrap();
+    click(&mut rig, "commit-options-button");
+    let at = bounds(&mut rig, "commit-check-test.commit/markers");
+    let overlay = rig.ws.read_with(&rig.cx, |w, _| w.overlay().clone());
+    let errors = |cx: &gpui_kit::VisualTestContext| {
+        overlay.read_with(cx, |o, _| o.log().iter().filter(|e| e.level == Level::Error).count())
+    };
+    let before = errors(&rig.cx);
+    rig.cx.simulate_click(at.origin + gpui_kit::point(gpui_kit::px(8.), gpui_kit::px(8.)), Modifiers::default());
+    rig.until("the reason", |cx| errors(cx) > before);
+    let host = rig.ws.read_with(&rig.cx, |w, _| w.backend().host.clone());
+    assert!(host.global_settings.effective().vcs.commit.disabled_plugin_checks.is_empty());
 }
 
 /// Stashes that cannot be read any more stay listed, with the reason: an empty list would read as lost work.

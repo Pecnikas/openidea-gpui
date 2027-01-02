@@ -600,7 +600,7 @@ print(json.dumps({"name": "probe", "adapter": "kotlin-debug-adapter", "request":
                   "args": [], "cwd": probe, "env": {}, "extraJson": json.dumps(extra)}, indent=2))
 PY
 
-# Maven: the lifecycle of a jar and a war, and the goals of the app (crates/ide-build/src/maven.rs).
+# Maven: the lifecycle of a jar and a war, and the goals of the app (crates/ide-build/src/sync/maven.rs).
 plugin=org.apache.maven.plugins
 write "$work/maven/pom.xml" <<'XML'
 <project>

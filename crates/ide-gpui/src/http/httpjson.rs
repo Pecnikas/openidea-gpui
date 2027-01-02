@@ -1,14 +1,13 @@
 //! Syntax errors in the JSON bodies of `.http` requests: bodies with a JSON `Content-Type`, and bodies without one that
 //! start like an object or an array. `{{variables}}` stand for any value, key or piece of a string.
 
+use crate::code::analysis::CHECK_DELAY;
 use crate::edit::editor::DocView;
 use gpui_kit::Context;
 use ide_core::{Diagnostic, Pos, Range, Severity};
 use std::path::Path;
-use std::time::Duration;
 
 pub const PRODUCER: &str = "http-json-body";
-const DELAY: Duration = Duration::from_millis(300);
 /// Longer bodies are not checked while typing.
 const MAX_BODY: usize = 256_000;
 
@@ -161,7 +160,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.httpjson = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let Ok(text) = this.update(cx, |v, cx| v.text(cx)) else { return };
         let checked = text.clone();

@@ -69,7 +69,7 @@ A workflow (`.github/workflows/pr-check.yml`) reads each PR's description when i
 | You touched             | Run                                                                                                                 |
 | ----------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | Rust                    | `cargo fmt --all --check`; for each crate you touched, `cargo clippy -p <crate> --all-targets -- -D warnings` and its tests. After changing a `pub` item, also the crates that use it. The tests of the whole workspace need 32 GB of memory: leave them to CI. |
-| Plugins, SDK or `wit/`  | `plugins/build.sh`, `.github/scripts/plugin-tests.sh`, `cargo test -p ide-host --test plugins`                      |
+| Plugins, SDK or `wit/`  | `plugins/build.sh`, `.github/scripts/plugin-tests.sh`, `cargo nextest run -p ide-host --test plugins`               |
 | UI or runtime behaviour | Verify in the running app (`cargo run -p ide-gpui`)                                                                 |
 
 ### Tests that need a tool
@@ -79,7 +79,7 @@ A test that needs a program, a server or a file the machine may lack asks for it
 - after `cargo nextest run`, `scripts/skip-report.sh` lists the skipped tests by need;
 - for `cargo test`, name the log: `OPENIDEA_SKIP_LOG=$PWD/skips.jsonl cargo test -p ide-svn; scripts/skip-report.sh skips.jsonl`.
 
-`OPENIDEA_TEST_HAS=svn,jdk` promises needs: a test that misses one of them fails. `*`, or `OPENIDEA_TEST_NO_SKIP=1`, promises all. The jobs of CI promise what they install.
+`OPENIDEA_TEST_HAS=svn,jdk` promises needs: a test that misses one of them fails. `*`, or `OPENIDEA_TEST_NO_SKIP=1`, promises all. The jobs of CI promise what they install: `.github/scripts/install-test-tools.sh` has both the list and the tools.
 
 The integration tests of `ide-host` and `ide-gpui` are a few test binaries each, one for each folder of the crate's `tests/` with a `main.rs`; `crates/ide-gpui/tests/areas.txt` says which source folders they belong to. A new test file goes into the folder of its area, with a `mod` line in that `main.rs`; the test `test_modules` of `ide-core` fails for a file without one. Run them with cargo-nextest, such as `cargo nextest run -p ide-host`: it starts a process for each test, and some of them change environment variables or what a process has one of. For one file: `cargo nextest run -p ide-host --test vcs svn::`.
 
@@ -89,7 +89,7 @@ A test that is too slow or needs too much for a normal run is `#[ignore = "reaso
 
 `.github/workflows/ci.yml` runs on every push and pull request to `main`. While the pull request of a `release/*` branch is a draft, its pushes start nothing: run **CI** by hand on the branch, or mark the pull request as ready for review.
 
-A pull request that changes only documentation runs none of the tests. One that changes only integration test files (`crates/<crate>/tests/<name>.rs`) runs just those, in the job **Linux (the changed tests)**. Anything else runs everything (`.github/scripts/what-to-test.sh`). **CI passed** sums up the run. Which tests a change can reach is worked out and recorded, but leaves nothing out yet: see [Test selection](/en/contribute/testing/selection).
+A pull request that changes only documentation runs none of the tests. One that changes only integration test files (`crates/<crate>/tests/<name>.rs`, or `tests/<folder>/<name>.rs` in `ide-host` and `ide-gpui`) runs just those, in the job **Linux (the changed tests)**. Anything else runs everything (`.github/scripts/what-to-test.sh`). **CI passed** sums up the run. Which tests a change can reach is worked out and recorded, but leaves nothing out yet: see [Test selection](/en/contribute/testing/selection).
 
 - **Linux (ide-host and ide-lsp tests)**
 - **Linux (rest of the workspace)**: the tests of all the other crates except `ide-gpui`, and those of the plugin SDK and the official plugins (`.github/scripts/plugin-tests.sh`).
@@ -102,6 +102,8 @@ The first Linux job can run on the project's own runner; pull requests from fork
 `.github/workflows/platform-tests.yml` (Windows and macOS tests) runs nightly and by hand the whole test suite on Windows and macOS.
 
 `.github/workflows/e2e.yml` (Real-server e2e) runs nightly and by hand the `#[ignore]`d [language smoke tests](/en/contribute/testing/smoke) and other real-server tests.
+
+`.github/workflows/nightly-suites.yml` (Test suites in containers) runs nightly and by hand the `#[ignore]`d tests that need language servers, debuggers, SDKs or databases, each suite in the container that has them. See [`testenv/README.md`](https://github.com/Pecnikas/openidea-gpui/blob/main/testenv/README.md).
 
 ## Product decisions
 

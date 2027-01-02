@@ -382,8 +382,8 @@ fn declared(languages: &[String], language: &str) -> bool {
 /// Providers read other files too: a saved one asks again where a plugin declares this language along with its own.
 fn after_save(view: &DocView, saved: ide_core::DocId, cx: &mut Context<DocView>) {
     let task = view.backend.call_trusted(cx, move |host, w| async move {
-        let path = host.project(&w)?.documents.identity(saved)?.0;
-        ide_host::ops::lsp::plugin_line_marker_languages(&host, &w, path).await
+        let path = ide_host::ops::doc::doc_path(&host, &w, saved).await?;
+        ide_host::ops::lsp::plugin_line_marker_languages(&host, &w, path.0).await
     });
     cx.spawn(async move |this, cx| {
         let Ok(languages) = task.await else { return };
