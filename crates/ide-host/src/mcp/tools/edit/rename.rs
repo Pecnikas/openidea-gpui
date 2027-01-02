@@ -901,6 +901,7 @@ async fn add_text_occurrences(call: &Call, edit: &mut WorkspaceEdit, req: &Reque
                 .filter(|(p, _)| text_file(p) && !edited.iter().any(|e| super::same_file(e, p))),
         );
     }
+    let mut more = WorkspaceEdit::default();
     for (path, range) in found {
         let text_edit = TextEdit { range, new_text: req.new_name.clone() };
         let entry = edit.files.iter_mut().find_map(|f| match f {
@@ -915,8 +916,17 @@ async fn add_text_occurrences(call: &Call, edit: &mut WorkspaceEdit, req: &Reque
                     edits.push(text_edit);
                 }
             }
-            None => edit.files.push(FileEdit::Edit { path: path.into(), edits: vec![text_edit], version: None }),
+            None => {
+                let file = |edits| FileEdit::Edit { path: path.clone().into(), edits, version: None };
+                more.files.push(file(Vec::new()));
+                edit.files.push(file(vec![text_edit]));
+            }
         }
+    }
+    // An edit that names what its files hold is refused when it changes a file it doesn't name.
+    if !edit.preconditions.is_empty() && !more.files.is_empty() {
+        let more = crate::ops::lsp::prepare_workspace_edit(&call.host(), call.window(), more).await?;
+        edit.preconditions.extend(more.preconditions);
     }
     Ok(())
 }

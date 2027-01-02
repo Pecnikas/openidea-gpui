@@ -304,6 +304,19 @@ async fn names_of_a_dockerfile_are_described_found_and_renamed() {
     assert_eq!(std::fs::read_to_string(f.root.join("a.toml")).unwrap(), "a = 1\n");
 }
 
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_stage_is_renamed_in_texts_too() {
+    let text = "FROM alpine AS gobuild\nRUN echo\n";
+    let f = Fixture::new(&[("Dockerfile", text), ("notes.txt", "gobuild is the first stage\n")]);
+    assert!(f.host.project("main").unwrap().index.wait_idle(Duration::from_secs(20)));
+    let args = json!({"pathInProject": "Dockerfile", "symbolName": "gobuild", "newName": "builder", "line": 1,
+        "column": 16, "searchInText": true});
+    let renamed = f.json("rename_refactoring", args).await;
+    assert_eq!(renamed["applied"], true, "{renamed}");
+    assert_eq!(std::fs::read_to_string(f.root.join("Dockerfile")).unwrap(), text.replace("gobuild", "builder"));
+    assert_eq!(std::fs::read_to_string(f.root.join("notes.txt")).unwrap(), "builder is the first stage\n");
+}
+
 const GITLAB: &str = "stages: [build, test]\ncompile:\n  stage: biuld\n  script: make\n";
 const WORKFLOW: &str = "on: push\njobs:\n  a:\n    needs: [b]\n    runs-on: ubuntu-latest\n    steps:\n      \
 - run: echo ${{ github.repositry }}\n";
