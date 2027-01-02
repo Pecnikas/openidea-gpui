@@ -385,7 +385,9 @@ impl SecretFile {
     }
 
     fn write(&self, contents: &impl Serialize) -> IdeResult<()> {
-        let err = |e: std::io::Error| IdeError::unavailable(format!("cannot use the saved passwords ({}): {e}", self.path.display()));
+        let err = |e: std::io::Error| {
+            IdeError::unavailable(format!("cannot use the saved passwords ({}): {e}", self.path.display()))
+        };
         if let Some(dir) = self.path.parent() {
             std::fs::create_dir_all(dir).map_err(err)?;
         }
