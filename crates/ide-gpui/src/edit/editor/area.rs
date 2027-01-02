@@ -393,16 +393,8 @@ impl EditorArea {
                     DocOp::Open(path, missing, reply) => {
                         let uri = path.to_string_lossy().into_owned();
                         let opened = if let Some(mode) = missing {
-                            match host.project(&w) {
-                                Ok(project) => host
-                                    .blocking(move || {
-                                        let path = ide_core::real_path::from_root(&project.root, path);
-                                        project.documents.open_missing(&path, mode)
-                                    })
-                                    .await
-                                    .map(|info| (info, false, Library::default())),
-                                Err(e) => Err(e),
-                            }
+                            let opened = ops::doc::doc_open_missing(&host, &w, path, mode).await;
+                            opened.map(|info| (info, false, Library::default()))
                         } else if ide_core::is_virtual_uri(&uri) {
                             // The host caches the contents, so the second look costs nothing.
                             let document = ops::lsp::lsp_virtual_document(&host, &w, uri.clone()).await;

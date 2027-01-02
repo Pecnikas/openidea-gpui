@@ -836,8 +836,16 @@ pub fn http_from_curl(command: String) -> Option<String> {
     ide_http::curl::from_curl(&command)
 }
 
+/// Forgets the variables the scripts of the project's requests set (`client.global.set`).
+#[command(trust = trusted)]
+pub async fn http_globals_clear(host: &Host, window: &str) -> IdeResult<()> {
+    host.project(window)?.http_globals.lock().clear();
+    Ok(())
+}
+
 ide_command::domain!(
-    http: http_cookie_delete,
+    http: http_globals_clear,
+    http_cookie_delete,
     http_cookies,
     http_cookies_clear,
     http_curl,

@@ -8,7 +8,7 @@ pub struct Review {
     pub text: Entity<TextareaState>,
     model: Option<AgentConfigChoice>,
     original: String,
-    project: std::sync::Weak<ide_host::Project>,
+    project: OpenProject,
     submitting: bool,
     /// The first attempt, kept when the second could not be prepared; a retry reuses it.
     pub first: Option<String>,
@@ -36,7 +36,7 @@ fn context(entries: &[AgentEntry], provider: Option<&AgentProvider>) -> String {
 
 impl AgentPanel {
     pub fn review_attempt(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Ok(project) = self.backend.host.project(&self.backend.window) else { return };
+        let Ok(project) = OpenProject::of(&self.backend.host, &self.backend.window) else { return };
         let source = self.selected.clone();
         let worktree = self.selected_task().filter(|t| t.isolation == Isolation::Worktree).map(|t| {
             t.branch.clone().unwrap_or_else(|| t.cwd.0.file_name().unwrap_or_default().to_string_lossy().into_owned())
@@ -75,7 +75,7 @@ impl AgentPanel {
             original,
             model: None,
             submitting: false,
-            project: Arc::downgrade(&project),
+            project,
             first: None,
             worktree,
         });
@@ -88,8 +88,8 @@ impl AgentPanel {
             return;
         }
         let Some(target) = review.target.clone() else { return };
-        let Ok(project) = self.backend.host.project(&self.backend.window) else { return };
-        if !review.project.ptr_eq(&Arc::downgrade(&project)) {
+        let project = review.project.clone();
+        if !self.same_project(&project) {
             return;
         }
         let text = review.text.read(cx).value().to_string();
@@ -114,14 +114,13 @@ impl AgentPanel {
         }
         let call = self.backend.call_trusted(cx, move |host, w| async move {
             // The window can change projects while the trust prompt or worker is pending.
-            if !Arc::ptr_eq(&project, &host.project(&w)?) {
+            if !project.is_open(&host, &w) {
                 return Err(ide_core::IdeError::invalid("Project changed. Review the message again."));
             }
-            project.require_trust()?;
             if let Some(source) = source {
-                project.agents.handoff(&source, target, text).await.map(|task| vec![task])
+                ops::agent::agent_handoff(&host, &w, source, target, text).await.map(|task| vec![task])
             } else {
-                project.agents.compare(request, target, model, first).await
+                ops::agent::agent_compare(&host, &w, request, target, model, first).await
             }
         });
         cx.spawn_in(window, async move |this, cx| {
