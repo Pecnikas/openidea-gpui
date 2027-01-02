@@ -152,6 +152,11 @@ struct Script {
     failing_frame: Option<u64>,
     /// Report this process id in the adapter's `process` event (the program being debugged).
     debuggee_pid: Option<u32>,
+    /// `disconnect` does not end the program named above.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    program_out_of_reach: bool,
+    /// The `process` event says the program runs on another computer than the adapter.
+    debuggee_elsewhere: bool,
     /// java-debug's spelling of the same event.
     java_process_id: bool,
     /// Send one more output event right after the `terminated` event (a program still logging
@@ -278,6 +283,8 @@ impl Default for Script {
             library_frame: None,
             failing_frame: None,
             debuggee_pid: None,
+            debuggee_elsewhere: false,
+            program_out_of_reach: false,
             java_process_id: false,
             output_after_terminate: false,
             #[cfg(unix)]
@@ -656,7 +663,9 @@ async fn fake_adapter<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream
                     let event = if script.java_process_id {
                         json!({"type": "event", "event": "processid", "body": {"processId": pid, "shellProcessId": pid}})
                     } else {
-                        json!({"type": "event", "event": "process", "body": {"name": "prog", "systemProcessId": pid}})
+                        json!({"type": "event", "event": "process", "body": {
+                            "name": "prog", "systemProcessId": pid, "isLocalProcess": !script.debuggee_elsewhere,
+                        }})
                     };
                     send!(event);
                     #[cfg(unix)]
@@ -949,6 +958,7 @@ async fn fake_adapter<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream
                 // Like Delve: the adapter ends the program it launched.
                 #[cfg(unix)]
                 if msg["arguments"]["terminateDebuggee"] == true
+                    && !script.program_out_of_reach
                     && let Some(pid) = script.debuggee_pid
                 {
                     // SAFETY: plain syscall on the test's own child process.
@@ -979,6 +989,23 @@ async fn fake_adapter<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(stream
             ),
         }
     }
+}
+
+/// A program for an adapter to name: it runs until the adapter ends it or its time is over, and is reaped at once.
+fn running_program() -> u32 {
+    let mut command = if cfg!(windows) {
+        let mut ping = std::process::Command::new("ping");
+        ping.args(["-n", "30", "127.0.0.1"]).stdout(std::process::Stdio::null());
+        ping
+    } else {
+        let mut sleep = std::process::Command::new("sleep");
+        sleep.arg("30");
+        sleep
+    };
+    let mut child = command.spawn().unwrap();
+    let pid = child.id();
+    std::thread::spawn(move || child.wait());
+    pid
 }
 
 struct Harness {

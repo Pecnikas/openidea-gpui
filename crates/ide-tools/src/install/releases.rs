@@ -487,7 +487,7 @@ impl Tools {
                         }
                         Ok(_) => None,
                         Err(e) => {
-                            tracing::info!("update check for {}: {}", spec.name, e.message);
+                            ide_core::warn_with_output!(e.message, "the update check for {} failed", spec.name);
                             None
                         }
                     })

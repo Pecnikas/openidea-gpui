@@ -490,7 +490,7 @@ impl ServiceBuild<'_> {
             }
             Err(e) if e.kind == ErrorKind::Cancelled => Err(e),
             Err(e) => {
-                tracing::warn!(module = %module.display(), "The IDE's Java build failed: {}", e.message);
+                ide_core::warn_with_output!(e.message, "The IDE's Java build of {} failed", module.display());
                 on_event(BuildEvent::Output {
                     text: format!("The IDE's Java build failed, so the build tool builds it: {}\n", e.message),
                     stderr: true,
@@ -1412,14 +1412,17 @@ pub async fn java_javadoc(
                 Some(sets) => sets,
                 None => {
                     let scopes = if options.test { &[false, true][..] } else { &[false] };
-                    let set = |&test| {
-                        compile::gradle_source_set(&scope.root, &model, &module, test, &scope.cache, &cancel)
-                    };
+                    let set =
+                        |&test| compile::gradle_source_set(&scope.root, &model, &module, test, &scope.cache, &cancel);
                     match scopes.iter().map(set).collect() {
                         Ok(sets) => sets,
                         Err(e) if e.kind == ErrorKind::Cancelled => return Err(e),
                         Err(e) => {
-                            tracing::info!(module = %module.display(), "Javadoc takes the marked folders: {}", e.message);
+                            ide_core::warn_with_output!(
+                                e.message,
+                                "Javadoc of {} takes the marked folders",
+                                module.display()
+                            );
                             Vec::new()
                         }
                     }
@@ -1440,8 +1443,7 @@ pub async fn java_javadoc(
             if sources.encoding.is_none() {
                 sources.encoding = sources.files.first().map(|file| source_encoding(&project.documents, file));
             }
-            let options =
-                JavadocRequest { output: output_dir(&project.root, &options.output)?, ..options };
+            let options = JavadocRequest { output: output_dir(&project.root, &options.output)?, ..options };
             Ok(Some(javadoc_launch(&program, options, sources, &ide_run::java_cmdline::default_temp_dir()?)?))
         })
         .await;

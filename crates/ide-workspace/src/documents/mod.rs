@@ -111,6 +111,10 @@ pub struct Documents {
     operations: ReentrantMutex<()>,
     workspace_edits: Arc<Mutex<workspace_edit::History>>,
     workspace_edit_active: std::sync::atomic::AtomicBool,
+    /// The workspace edit that changes the documents right now, by its id in the history; 0 for none.
+    refactoring: std::sync::atomic::AtomicU32,
+    /// Holds the report of the next workspace edit until it gets a message, for tests.
+    report_gate: Mutex<Option<std::sync::mpsc::Receiver<()>>>,
     file_move_active: std::sync::atomic::AtomicBool,
     registry: Mutex<Registry>,
     observers: RwLock<Vec<Arc<dyn DocumentObserver>>>,
@@ -194,6 +198,8 @@ impl Documents {
             operations: ReentrantMutex::new(()),
             workspace_edits: Arc::default(),
             workspace_edit_active: std::sync::atomic::AtomicBool::new(false),
+            refactoring: std::sync::atomic::AtomicU32::new(0),
+            report_gate: Mutex::new(None),
             file_move_active: std::sync::atomic::AtomicBool::new(false),
             registry: Mutex::default(),
             observers: RwLock::default(),

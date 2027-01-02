@@ -247,6 +247,8 @@ pub fn rig_opened(
     }
     let start = project.clone();
     let (handle, ws) = cx.update(|cx| {
+        // A test may open several rigs in its one app: a key bound twice would count twice.
+        cx.clear_key_bindings();
         gpui_kit::init(cx);
         Backend::init(cx, Dirs::under(&base)).unwrap();
         // Never the developer's own ~/.ideavimrc.

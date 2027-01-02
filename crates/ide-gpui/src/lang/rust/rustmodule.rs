@@ -83,10 +83,9 @@ impl Module {
 
     /// Makes the file with `body` and declares it in `parent`, whose unsaved text counts.
     pub async fn create(self, host: &ide_host::Host, window: &str, body: String, parent: PathBuf) -> IdeResult<()> {
-        let project = host.project(window)?;
+        let text = ide_host::ops::fs::fs_read_text(host, window, parent.clone()).await?;
         let syntax = host.syntax();
         let edit = ide_host::ops::blocking(move || {
-            let text = ide_workspace::file_moves::read_text(&project.documents, &parent)?;
             // The outline of a longer file is empty.
             if text.len() > ide_language::MAX_PARSE_BYTES {
                 return Err(IdeError::invalid("File too large"));

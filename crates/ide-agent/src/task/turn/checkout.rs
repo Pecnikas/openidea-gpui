@@ -59,7 +59,7 @@ impl Task {
         {
             Ok(turn) => Some(Arc::new(turn)),
             Err(e) => {
-                tracing::warn!("recording the checkout as a turn of agent task {} starts: {e}", self.id);
+                ide_core::warn_with_output!(e, "cannot record the checkout as a turn of agent task {} starts", self.id);
                 None
             }
         };

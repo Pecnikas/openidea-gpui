@@ -159,7 +159,7 @@ impl Bundle {
     pub fn recheck(&mut self, cx: &mut Context<Self>) {
         let gemfile = self.gemfile.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let root = host.project(&w)?.root.clone();
+            let root = crate::backend::project_here(&host, &w)?.root.clone();
             let settings = crate::backend::effective_settings(&host, &w);
             tokio::task::spawn_blocking(move || {
                 if !in_project(&gemfile, &root) {
@@ -208,7 +208,7 @@ impl Bundle {
         cx.notify();
         let gemfile = self.gemfile.clone();
         let task = self.backend.call_trusted(cx, move |host, w| async move {
-            let root = host.project(&w)?.root.clone();
+            let root = crate::backend::project_here(&host, &w)?.root.clone();
             let settings = crate::backend::effective_settings(&host, &w);
             let sink = host.window_sink(&w);
             tokio::task::spawn_blocking(move || {

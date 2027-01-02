@@ -3,6 +3,7 @@
 //! app has open is only forked, so the two never write to the same session.
 
 use crate::ai::agent::{AgentPanel, icon_button};
+use crate::backend::OpenProject;
 use crate::ui::theme::{self, metrics};
 use gpui_kit::component::button::{Button, ButtonVariants as _};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -24,7 +25,7 @@ pub struct ImportState {
     pub filter: Entity<InputState>,
     pub limit: usize,
     pub source: Option<String>,
-    project: std::sync::Weak<ide_host::Project>,
+    project: OpenProject,
     request: std::sync::Arc<()>,
     pub failure: Option<String>,
     /// Chosen sessions by key, and the row the keyboard is on.
@@ -36,19 +37,13 @@ pub struct ImportState {
     _filter: Subscription,
 }
 
-/// Resolve the window once on the worker. If the user switched projects while this request
-/// waited, do not send session identifiers to the new project's agent.
-fn history_agents(
-    host: &ide_host::Host,
-    window: &str,
-    expected: &std::sync::Weak<ide_host::Project>,
-) -> ide_core::IdeResult<std::sync::Arc<ide_agent::AgentManager>> {
-    let project = host.project(window)?;
-    if !expected.ptr_eq(&std::sync::Arc::downgrade(&project)) {
-        return Err(ide_core::IdeError::invalid("Project changed. Reopen Import Sessions."));
+/// An error once the user switched projects while a request waited: session identifiers do not go to the agent of
+/// another project.
+fn still_open(host: &ide_host::Host, window: &str, expected: &OpenProject) -> ide_core::IdeResult<()> {
+    match expected.is_open(host, window) {
+        true => Ok(()),
+        false => Err(ide_core::IdeError::invalid("Project changed. Reopen Import Sessions.")),
     }
-    project.require_trust()?;
-    Ok(project.agents.clone())
 }
 
 /// `provider:session`, the key a session is chosen by.
@@ -116,11 +111,11 @@ impl AgentPanel {
             _ => {}
         });
         filter.update(cx, |f, cx| f.focus(window, cx));
-        let Ok(project) = self.backend.host.project(&self.backend.window) else { return };
+        let Ok(project) = OpenProject::of(&self.backend.host, &self.backend.window) else { return };
         self.import = Some(ImportState {
             limit: LISTED_MAX,
             source: None,
-            project: std::sync::Arc::downgrade(&project),
+            project,
             request: Default::default(),
             failure: None,
             sessions: None,
@@ -137,11 +132,8 @@ impl AgentPanel {
     fn current_import(&self, request: &std::sync::Arc<()>) -> bool {
         self.import.as_ref().is_some_and(|i| {
             std::sync::Arc::ptr_eq(&i.request, request)
-                && self
-                    .backend
-                    .host
-                    .project(&self.backend.window)
-                    .is_ok_and(|p| i.project.ptr_eq(&std::sync::Arc::downgrade(&p)) && p.require_trust().is_ok())
+                && self.same_project(&i.project)
+                && self.backend.host.require_trust(&self.backend.window).is_ok()
         })
     }
 
@@ -157,11 +149,10 @@ impl AgentPanel {
         import.lead = None;
         let expected = import.project.clone();
         let call = self.backend.call_trusted(cx, move |host, w| async move {
-            let agents = history_agents(&host, &w, &expected)?;
-            if let Some(provider) = source {
-                agents.listed_sessions(&provider).await
-            } else {
-                ops::blocking(move || Ok(agents.external_sessions())).await
+            still_open(&host, &w, &expected)?;
+            match source {
+                Some(provider) => ops::agent::agent_listed_sessions(&host, &w, provider).await,
+                None => ops::agent::agent_external_sessions(&host, &w).await,
             }
         });
         cx.spawn(async move |this, cx| {
@@ -181,7 +172,7 @@ impl AgentPanel {
     }
 
     fn project_root(&self) -> Option<std::path::PathBuf> {
-        self.import.as_ref()?.project.upgrade().map(|p| p.root.clone())
+        self.import.as_ref()?.project.root()
     }
 
     /// The listed sessions (the batch's own while it runs).
@@ -304,13 +295,13 @@ impl AgentPanel {
                     }
                     let expected = expected.clone();
                     Some(this.backend.call_trusted(cx, move |host, w| async move {
-                        let agents = history_agents(&host, &w, &expected)?;
+                        still_open(&host, &w, &expected)?;
                         if listed {
-                            agents.import_listed_session(&provider, &session).await
+                            ops::agent::agent_import_listed_session(&host, &w, provider, session).await
                         } else if fork {
-                            ops::blocking(move || agents.fork_session(&provider, &session, Path::new(&cwd))).await
+                            ops::agent::agent_fork_session(&host, &w, provider, session, cwd).await
                         } else {
-                            agents.import_local_session(provider, session).await
+                            ops::agent::agent_import_replayed(&host, &w, provider, session).await
                         }
                     }))
                 });
