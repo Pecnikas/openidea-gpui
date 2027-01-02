@@ -1285,6 +1285,7 @@ impl DocView {
         let Some(provider) = self.provider.clone() else { return };
         let state = self.state.clone();
         self.hints.lookup_inlay(&provider, &state, hints::INLAY_DELAY, hints::INLAY_RETRIES, cx);
+        self.hints.bulb_again(&provider, &state, cx);
         lens::later(self, lens::AFTER, cx);
         state.update(cx, |s, cx| s.refresh_semantic_tokens(window, cx));
         provider.learn_triggers(&self.language, cx);

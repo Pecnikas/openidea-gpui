@@ -302,6 +302,8 @@ impl DocView {
             && let Some(provider) = self.provider.clone()
         {
             self.hints.lookup_inlay(&provider, &self.state, std::time::Duration::ZERO, 0, cx);
+            // rust-analyzer has no actions while it loads, and this is how it says that it is done.
+            self.hints.bulb_again(&provider, &self.state, cx);
         }
         self.refactoring_event(event, cx);
         if let BackendEvent::Ide(IdeEvent::ProjectTrustChanged { trusted: true, .. }) = event

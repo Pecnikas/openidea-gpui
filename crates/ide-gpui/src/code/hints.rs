@@ -511,6 +511,18 @@ impl Hints {
         state.update(cx, |s, cx| s.set_inlay_hints(all, cx));
     }
 
+    /// The server knows more than when the caret came to rest: without a bulb, its answer may be another one now.
+    pub fn bulb_again(&mut self, provider: &Rc<Provider>, state: &Entity<EditorState>, cx: &mut Context<DocView>) {
+        let (len, cursor) = {
+            let s = state.read(cx);
+            (s.text().len(), s.cursor())
+        };
+        // Otherwise `tick` asks for the new place.
+        if self.bulb.get().is_none() && self.seen == (len, cursor) {
+            self.lookup_bulb(provider, state, len, cursor, cx);
+        }
+    }
+
     fn lookup_bulb(
         &mut self,
         provider: &Rc<Provider>,

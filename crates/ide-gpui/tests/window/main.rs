@@ -33,6 +33,7 @@ mod tbdialog;
 mod titlebar;
 mod toolprompt;
 mod ui;
+mod whatsnew;
 mod windowing;
 mod windows;
 mod windows_console;

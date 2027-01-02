@@ -76,6 +76,7 @@ pub(crate) use semantic_tokens::merge as merge_semantic_tokens;
 pub use theme::{POINT_ID as THEMES, ThemeDef, ThemeKind};
 pub use types::*;
 
+use ide_core::user_file::Unseen;
 use ide_core::{IdeError, IdeResult, LanguageId};
 use ide_extension::ledger::{self, BinaryGrant, Decision, Ledger, Request, Subject};
 use ide_extension::{
@@ -509,8 +510,8 @@ pub struct PluginHostFields {
     ledger: Arc<Mutex<Ledger>>,
     plugins: Arc<RwLock<BTreeMap<String, Arc<LoadedPlugin>>>>,
     state: Arc<Mutex<PersistedState>>,
-    /// The file of `state` was there at the start and could not be read.
-    state_unread: AtomicBool,
+    /// Of the file of `state`; locked after it.
+    state_unseen: Mutex<Unseen>,
     /// What every plugin's [`api::PluginApi`] shares: sink, registry,
     /// workspace, status items, tasks, subscriptions.
     shared: Arc<api::Shared>,
@@ -589,13 +590,8 @@ impl PluginHost {
     pub fn new(plugins_dir: PathBuf, sink: Arc<dyn PluginEventSink>, limits: Limits) -> IdeResult<Self> {
         std::fs::create_dir_all(&plugins_dir)?;
         install::recover(&plugins_dir);
-        let state = ide_core::user_file::read_json::<PersistedState>(&plugins_dir.join(STATE_FILE));
-        let state_unread = AtomicBool::new(state.is_err());
-        let state = state.unwrap_or_else(|e| {
-            tracing::warn!("plugin state: {}", e.message);
-            None
-        });
-        let state = state.unwrap_or_default();
+        let mut state_unseen = Unseen::default();
+        let state: PersistedState = state_unseen.load(&plugins_dir.join(STATE_FILE)).unwrap_or_default();
         let registry = Arc::new(ExtensionRegistry::new());
         let extension_changes: dependencies::PendingChanges = Arc::default();
         let changes = extension_changes.clone();
@@ -708,7 +704,7 @@ impl PluginHost {
             index,
             plugins,
             state: Arc::new(Mutex::new(state)),
-            state_unread,
+            state_unseen: Mutex::new(state_unseen),
             shared,
             queues: Mutex::default(),
             delivering: Default::default(),
@@ -4659,11 +4655,8 @@ impl PluginHost {
     fn save_state(&self) {
         let file = self.plugins_dir.join(STATE_FILE);
         let mut state = self.state.lock();
-        if self.state_unread.load(Ordering::Relaxed)
-            && let Ok(stored) = ide_core::user_file::read_json(&file)
-        {
-            self.state_unread.store(false, Ordering::Relaxed);
-            state.add(stored.unwrap_or_default());
+        if let Some(stored) = self.state_unseen.lock().take(&file) {
+            state.add(stored);
         }
         let json = serde_json::to_string_pretty(&*state).unwrap_or_default();
         drop(state);
@@ -5246,6 +5239,24 @@ mod tests {
         assert!(saved.disabled.contains("acme.off"));
         assert!(saved.project_overrides["/p"]["acme.on"]);
         assert_eq!(saved.market_url.as_deref(), Some("https://market.invalid"));
+    }
+
+    #[test]
+    fn a_plugin_enabled_again_after_a_damaged_state_was_set_aside_stays_enabled() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().join("plugins");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(STATE_FILE), "{\"disabled\": [").unwrap();
+        let open = || PluginHost::new(dir.clone(), Arc::new(|_: Option<&str>, _| {}), Limits::default()).unwrap();
+        let host = open();
+        host.state.lock().disabled.insert("acme.x".into());
+        host.set_market_url(Some("https://market.invalid".into()));
+        host.state.lock().disabled.remove("acme.x");
+        host.set_market_url(None);
+        for host in [host, open()] {
+            assert!(host.state.lock().disabled.is_empty());
+            assert_eq!(host.market_url(), None);
+        }
     }
 
     #[derive(Deserialize, Debug)]

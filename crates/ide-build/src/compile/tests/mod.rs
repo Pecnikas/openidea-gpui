@@ -493,8 +493,9 @@ fn t4_program() -> Option<PathBuf> {
         )
         .find(|p| p.is_file())
         .or_else(|| {
+            // It takes `--version` for the name of a template.
             std::process::Command::new("t4")
-                .arg("--version")
+                .arg("--help")
                 .output()
                 .ok()
                 .filter(|o| o.status.success())

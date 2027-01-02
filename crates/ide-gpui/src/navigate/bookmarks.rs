@@ -9,6 +9,7 @@ use crate::{ui::ctxpop, ui::icons};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::Pos;
+use ide_core::user_file::Unseen;
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -216,8 +217,7 @@ pub struct Bookmarks {
     /// Bookmarked files (`false`) and folders (`true`) that are not on disk now.
     missing: HashSet<(PathBuf, bool)>,
     dirty: bool,
-    /// The file was there and could not be read.
-    unread: bool,
+    unseen: Unseen,
     pending: Option<Task<()>>,
 }
 
@@ -243,7 +243,7 @@ impl Bookmarks {
             path_lists: BTreeMap::new(),
             missing: HashSet::new(),
             dirty: false,
-            unread: false,
+            unseen: Unseen::default(),
             pending: None,
         };
         store.settle();
@@ -271,12 +271,8 @@ impl Bookmarks {
     }
 
     pub fn set_root(&mut self, root: Option<PathBuf>, cx: &mut Context<Self>) {
-        let read = root.as_deref().map_or(Ok(None), |r| ide_core::user_file::read_json::<Stored>(&file(&self.data, r)));
-        self.unread = read.is_err();
-        let stored = read.unwrap_or_else(|e| {
-            tracing::warn!("bookmarks: {}", e.message);
-            None
-        });
+        self.unseen = Unseen::default();
+        let stored: Option<Stored> = root.as_deref().and_then(|r| self.unseen.load(&file(&self.data, r)));
         let stored = stored.unwrap_or_default();
         (self.items, self.paths) = (stored.items, stored.paths);
         (self.lists, self.default_list, self.path_lists) = (stored.lists, stored.default_list, stored.path_lists);
@@ -390,11 +386,8 @@ impl Bookmarks {
     /// What `save` has to write: the file and its bytes.
     fn snapshot(&mut self) -> Option<(PathBuf, Vec<u8>)> {
         let file = file(&self.data, self.root.as_ref().filter(|_| std::mem::take(&mut self.dirty))?);
-        if self.unread
-            && let Ok(stored) = ide_core::user_file::read_json::<Stored>(&file)
-        {
-            self.unread = false;
-            self.add(stored.unwrap_or_default());
+        if let Some(stored) = self.unseen.take(&file) {
+            self.add(stored);
         }
         let stored = Stored {
             items: self.items.clone(),
@@ -1556,6 +1549,28 @@ mod tests {
             assert!(s.has_path(&a));
             assert_eq!(s.lists().len(), 1);
         });
+    }
+
+    #[gpui_kit::test]
+    fn a_bookmark_removed_after_a_damaged_file_was_set_aside_stays_removed(cx: &mut gpui_kit::TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let root = PathBuf::from("/p");
+        let (a, file) = (root.join("a.rs"), file(dir.path(), &root));
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, "{\"items\": [").unwrap();
+        let open = |cx: &mut gpui_kit::TestAppContext| {
+            let store = cx.new(|_| Bookmarks::new(dir.path().to_owned()));
+            store.update(cx, |s, cx| s.set_root(Some(root.clone()), cx));
+            store
+        };
+        let store = open(cx);
+        // The second save is the one that could read the first.
+        for line in [1, 1, 2] {
+            store.update(cx, |s, cx| s.toggle(&a, line, "text", None, cx));
+            write(store.update(cx, |s, _| s.snapshot()).expect("a change to save"));
+        }
+        assert_eq!(lines(store.read_with(cx, |s, _| s.items().to_vec()).as_slice()), [(2, None)]);
+        assert_eq!(lines(open(cx).read_with(cx, |s, _| s.items().to_vec()).as_slice()), [(2, None)]);
     }
 
     fn lines(list: &[Bookmark]) -> Vec<(u32, Option<char>)> {

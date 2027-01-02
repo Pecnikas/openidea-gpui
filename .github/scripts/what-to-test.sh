@@ -16,27 +16,42 @@ targets=()
 
 all() {
   echo "everything: $1" >&2
+  # When the planner ended early: a writer whose reader has gone is ended by a signal, and a pipe with it.
+  cat > /dev/null
   printf 'run=all\ntargets=\n'
   exit 0
 }
 
-# scripts/test-selection/inputs.toml knows which files outside the crates a test reads.
+# What may run nothing. This list is short on purpose: the longer one of the test selection leaves nothing out before
+# a maintainer turns the selection on (docs/en/contribute/testing/selection.mdx).
+documentation() { # <path>
+  case $1 in
+    # The workflows besides ci.yml do not change what it does. Not release.yml: a test of ide-tools reads it.
+    .github/workflows/cancel-on-close.yml | .github/workflows/e2e.yml | .github/workflows/platform-tests.yml | \
+      .github/workflows/pr-check.yml | .github/workflows/windows.yml | \
+      .github/dependabot.yml) return 0 ;;
+    docs/* | .agents/* | .claude/* | .codex/* | .impeccable/* | .github/ISSUE_TEMPLATE/* | .github/assets/* | \
+      .github/pull_request_template.md | .github/screenshot*.png | scripts/selfhost-runner/README.md) return 0 ;;
+  esac
+  # Of the Markdown files only those at the top: a crate, a plugin or a fixture may embed or test its own.
+  [[ $1 =~ ^[A-Za-z_]+\.md$ ]]
+}
+
+# scripts/test-selection/inputs.toml knows which of them a test reads all the same.
 changes=$(python3 scripts/test-selection/plan.py --outside) || all "no answer of the test selection"
 
 files=0
 while IFS=$'\t' read -r status path answer; do
   [ -n "$path" ] || continue
   files=$((files + 1))
-  case $answer in
-    # Of a crate, or more than single tests: what follows decides.
-    '?') ;;
-    # Documentation, and what only people or other workflows read.
-    -) continue ;;
-    *)
-      for target in $answer; do targets+=("$target"); done
-      continue
-      ;;
-  esac
+  if documentation "$path"; then
+    case $answer in
+      -) ;;
+      '?') all "$path, which more than single tests read" ;;
+      *) for target in $answer; do targets+=("$target"); done ;;
+    esac
+    continue
+  fi
   if [[ $path =~ ^crates/([a-z0-9-]+)/tests/([A-Za-z0-9_]+)\.rs$ ]]; then
     target=${BASH_REMATCH[1]}:${BASH_REMATCH[2]} listed="$target "
   elif [[ $path =~ ^crates/([a-z0-9-]+)/tests/([A-Za-z0-9_]+)/([A-Za-z0-9_]+)\.rs$ ]] &&
