@@ -62,7 +62,6 @@ fn main() {
     let _flush = log::FlushAtEnd;
     ide_gpui::app::startup::begin();
     // A Finder launch has no shell PATH. Both calls change the environment, so they run before any thread starts.
-    #[cfg(unix)]
     ide_core::process::restore_interrupts();
     ide_core::process::raise_open_file_limit();
     ide_gpui::lang::jvm::build::daemons::mark_process();
