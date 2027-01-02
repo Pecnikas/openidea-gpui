@@ -6,7 +6,6 @@
 //! equivalents.
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
-use specta::Type;
 use std::fmt;
 use std::str::FromStr;
 
@@ -98,7 +97,7 @@ pub enum Capability {
 }
 
 /// How a grant is presented (plan 4.2).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Risk {
     /// Listed on the install page, one confirmation.
@@ -594,7 +593,7 @@ impl<'de> Deserialize<'de> for Capability {
 }
 
 /// A capability as the UI shows it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapabilityInfo {
     /// `project.read`, `net:crates.io`, …
@@ -617,7 +616,7 @@ pub struct CapabilityInfo {
 }
 
 /// An API another plugin exposes, as shown to the user who grants it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CapabilityApi {
     /// The name of the plugin exposing it.
@@ -747,6 +746,46 @@ mod tests {
     }
 
     #[test]
+    fn a_wildcard_host_needs_a_label_in_its_place() {
+        assert!(!host_matches("*.github.com", ".github.com"));
+        assert!(host_matches("*.github.com", "a.github.com"));
+    }
+
+    #[test]
+    fn url_handler_hosts_are_domain_names() {
+        let label = "a".repeat(63);
+        // 253 bytes, the most a domain name has.
+        let longest = format!("{label}.{label}.{label}.{}", "a".repeat(61));
+        for host in ["example.com", "*.example.com", "1.a-b.example.com", &longest] {
+            assert_eq!(valid_url_handler_host(host).as_deref(), Ok(host));
+        }
+        assert_eq!(valid_url_handler_host("*.Example.COM").as_deref(), Ok("*.example.com"));
+        let (long_label, too_long) = (format!("a{label}.com"), format!("{longest}a"));
+        for host in [
+            "",
+            "*",
+            "*.",
+            "*.com",
+            "*.*.com",
+            "a.*.com",
+            "a b.com",
+            "a\tb.com",
+            "a\u{1}.com",
+            "a..com",
+            ".com",
+            "-a.com",
+            "a-.com",
+            "a_b.com",
+            "a/b.com",
+            "\u{e4}.com",
+            &long_label,
+            &too_long,
+        ] {
+            assert!(valid_url_handler_host(host).is_err(), "{host:?}");
+        }
+    }
+
+    #[test]
     fn path_scopes_cannot_climb_out_of_a_folder() {
         for path in ["/srv/app/../../etc", "~/data/../.ssh", "~/data/..", r"C:\data\..\Users", "/srv/.. /etc"] {
             for kind in ["fs.read", "fs.write"] {
@@ -786,6 +825,24 @@ mod tests {
 #[cfg(test)]
 mod api14_tests {
     use super::*;
+    #[test]
+    fn each_part_of_a_socket_pattern_matches_after_the_part_before_it() {
+        let covers = |pattern: &str, path: &str| {
+            format!("ipc:{pattern}").parse::<Capability>().unwrap().covers(&Capability::Ipc(path.into()))
+        };
+        assert!(covers("/run/a*b*c", "/run/a1b2c"));
+        assert!(covers("/run/a*b*b", "/run/abb"));
+        // One `b` cannot stand for both.
+        assert!(!covers("/run/a*b*b", "/run/ab"));
+        assert!(!covers("/run/a*b*c", "/run/a1b2"));
+        assert!(!covers("/run/a*b*c", "/run/a12c"));
+        assert!(!covers("/run/a*", "/run/ba"));
+        assert!(!covers("/run/a", "/run/ab"));
+        let longest = format!("/{}", "a".repeat(4095));
+        assert!(validate_ipc_name(&longest, false).is_ok());
+        assert!(validate_ipc_name(&format!("{longest}a"), false).is_err());
+    }
+
     #[test]
     fn http_grants_do_not_imply_https_and_socket_patterns_stay_in_one_directory() {
         let http: Capability = "net.http:*.example.com".parse().unwrap();

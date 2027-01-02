@@ -570,11 +570,7 @@ async fn start(call: Call) -> IdeResult<Output> {
             })
             .await
         {
-            tracing::warn!(
-                %error,
-                container = %up.container,
-                "failed to re-apply saved dev container resource limits after devcontainer up"
-            );
+            ide_core::warn_with_output!(error, "cannot apply the saved limits of container {}", up.container);
             warnings.push(format!("Could not re-apply saved resource limits: {}", error.message));
         }
     }

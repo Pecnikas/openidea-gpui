@@ -237,7 +237,7 @@ fn reject_dead_shim(binary: PathBuf, search: &OsStr, root: &Path) -> Option<Path
     }
     let stderr = stderr.to_lowercase();
     if DEAD_SHIM_MESSAGES.iter().any(|m| stderr.contains(m)) {
-        tracing::info!("{} is a version-manager shim without the tool: {}", binary.display(), stderr.trim());
+        ide_core::warn_with_output!(stderr.trim(), "{} is a version-manager shim without the tool", binary.display());
         None
     } else {
         Some(binary)

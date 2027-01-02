@@ -10,22 +10,24 @@ mod connection;
 pub mod dockerfile;
 pub mod dockerignore;
 mod engine;
+#[cfg(any(test, feature = "fuzzing"))]
+pub mod fuzz;
 mod model;
 mod podman;
-mod process;
 
 pub use connection::*;
 pub use model::*;
 
+use ide_core::cli_process::{CliTool, Decoding, Input, Stream};
 use ide_core::container::is_podman;
 use ide_core::{CancellationToken, IdeError, IdeResult};
-use process::Stream;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
+
+const DOCKER: CliTool = CliTool::new("docker", Decoding::ToolOutput);
 
 /// Listing and lifecycle commands normally answer in well under a second; a
 /// wedged daemon must not keep a worker thread forever.
@@ -167,7 +169,7 @@ fn command(ep: &ResolvedEndpoint<'_>, args: &[&str]) -> IdeResult<Command> {
 
 /// Runs a docker command, mapping a non-zero exit to an error with docker's message.
 fn run(ep: &ResolvedEndpoint<'_>, args: &[&str], timeout: Duration) -> IdeResult<String> {
-    let out = process::run(command(ep, args)?, timeout, None)?;
+    let out = DOCKER.run(command(ep, args)?, timeout, None)?;
     if out.success { Ok(out.stdout) } else { Err(failure(args, &out.stderr, &out.stdout)) }
 }
 
@@ -210,7 +212,7 @@ fn availability_for(ep: &ResolvedEndpoint<'_>) -> DockerAvailability {
     let Ok(cmd) = command(ep, &["version", "--format", "{{json .}}"]) else {
         return DockerAvailability::NotInstalled;
     };
-    match process::run(cmd, Duration::from_secs(15), None) {
+    match DOCKER.run(cmd, Duration::from_secs(15), None) {
         Ok(out) => parse_version(&out.stdout, &out.stderr, out.success),
         Err(e) => DockerAvailability::DaemonDown { message: e.message, context: None },
     }
@@ -292,7 +294,7 @@ pub fn containers(ep: &DockerEndpoint, labels: &[String]) -> IdeResult<Vec<Docke
     list_containers(ep, &args)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ContainerOp {
     Start,
@@ -332,7 +334,7 @@ pub fn container_op(ep: &DockerEndpoint, ids: &[String], op: ContainerOp) -> Ide
     run(ep, &args, LIFECYCLE).map(drop)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DockerObject {
     Container,
@@ -527,8 +529,8 @@ const LOG_BATCH: Duration = Duration::from_millis(30);
 
 /// Streams a container's logs (`tail` last lines, then follows while `follow`)
 /// until it ends or `cancel` fires. Lines arrive in batches, at most one per
-/// [`LOG_BATCH`]: a webview delivers each IPC message on its own, so a message
-/// per line made a 1000-line tail take tens of seconds on Windows.
+/// [`LOG_BATCH`]: a client may handle each message on its own, and a message
+/// per line makes a 1000-line tail slow.
 pub fn logs(
     ep: &DockerEndpoint,
     id: &str,
@@ -595,7 +597,7 @@ fn stream_logs(
         args.push("--timestamps");
     }
     args.push(id);
-    let (ok, stderr) = process::stream(command(ep, &args)?, cancel, &mut |stream, text| {
+    let (ok, stderr) = DOCKER.stream(command(ep, &args)?, cancel, &mut |stream, text| {
         on_line(DockerLogLine { stderr: stream == Stream::Stderr, text })
     })?;
     if ok { Ok(()) } else { Err(failure(&args, &stderr.join("\n"), "")) }
@@ -605,7 +607,7 @@ fn stream_logs(
 pub fn watch_events(ep: &DockerEndpoint, cancel: &CancellationToken, on_event: &dyn Fn(DockerEvent)) -> IdeResult<()> {
     let args = ["events", "--format", "{{json .}}"];
     let ep = &resolve(ep);
-    let (ok, stderr) = process::stream(command(ep, &args)?, cancel, &mut |stream, line| {
+    let (ok, stderr) = DOCKER.stream(command(ep, &args)?, cancel, &mut |stream, line| {
         if stream == Stream::Stdout
             && let Some(e) = parse_event(&line)
         {
@@ -648,7 +650,7 @@ fn run_streaming(
     if let Some(dir) = config {
         registry_config(&mut cmd, dir);
     }
-    let (ok, stderr) = process::stream(cmd, cancel, &mut |_, line| {
+    let (ok, stderr) = DOCKER.stream(cmd, cancel, &mut |_, line| {
         if !line.trim().is_empty() {
             on_output(line);
         }
@@ -745,7 +747,7 @@ fn login_in(
     }
     let mut cmd = command(ep, &args)?;
     registry_config(&mut cmd, config);
-    let out = process::run_with_input(cmd, QUICK, cancel, Some(&auth.password))?;
+    let out = DOCKER.run_with_input(cmd, Some(Input::Inline(&auth.password)), QUICK, cancel)?;
     if out.success {
         Ok(out.stdout.lines().map(str::trim).rfind(|l| !l.is_empty()).unwrap_or("Login Succeeded").to_owned())
     } else {
@@ -753,7 +755,7 @@ fn login_in(
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PruneTarget {
     Containers,
@@ -793,7 +795,7 @@ pub fn prune(
     run_streaming(ep, None, args, cancel, on_output)
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ComposeOp {
     Start,
@@ -838,7 +840,7 @@ pub fn compose_op(
 }
 
 /// A service of a Compose project, as the labels of one of its containers describe it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ComposeService {
     pub project: String,
@@ -972,7 +974,7 @@ pub fn compose_config(ep: &DockerEndpoint, dir: &Path, files: &[String]) -> IdeR
     let ep = &resolve(ep);
     let mut cmd = command(ep, &args)?;
     cmd.current_dir(dir);
-    let out = process::run(cmd, QUICK, None)?;
+    let out = DOCKER.run(cmd, QUICK, None)?;
     if out.success { Ok(out.stdout) } else { Err(failure(&args, &out.stderr, &out.stdout)) }
 }
 
@@ -991,7 +993,7 @@ pub fn cli(
     if let Some(dir) = dir {
         cmd.current_dir(dir);
     }
-    let out = process::run(cmd, timeout, cancel)?;
+    let out = DOCKER.run(cmd, timeout, cancel)?;
     if out.success { Ok(out.stdout) } else { Err(failure(&args, &out.stderr, &out.stdout)) }
 }
 

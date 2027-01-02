@@ -9,14 +9,14 @@ use std::path::PathBuf;
 
 /// Size and text/binary classification, from the file's head only.
 #[command(trust = always)]
-pub async fn fs_probe(path: PathBuf) -> IdeResult<FileProbe> {
-    blocking(move || ide_vfs::probe(&path)).await
+pub async fn fs_probe(host: &Host, path: PathBuf) -> IdeResult<FileProbe> {
+    host.blocking(move || ide_vfs::probe(&path)).await
 }
 
 /// Up to `len` bytes from `offset` (capped per call), base64-encoded.
 #[command(trust = always)]
-pub async fn fs_read_range(path: PathBuf, offset: u64, len: u32) -> IdeResult<ByteRange> {
-    blocking(move || ide_vfs::read_range(&path, offset, len)).await
+pub async fn fs_read_range(host: &Host, path: PathBuf, offset: u64, len: u32) -> IdeResult<ByteRange> {
+    host.blocking(move || ide_vfs::read_range(&path, offset, len)).await
 }
 
 /// An image file as a `data:` URL.

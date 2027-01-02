@@ -1,0 +1,14 @@
+# Survivors that no test can catch, because the changed code does the same. The key is the line in mutants.txt.
+
+[[mutant]]
+key = "crates/ide-text/src/lib.rs | LineEnding::counted | replace > with >= in LineEnding::counted #1"
+reason = "says a file has several line endings when it has one; Document::reread then finds none to keep"
+[[mutant]]
+key = "crates/ide-text/src/lib.rs | LineEnding::counted | replace > with >= in LineEnding::counted #2"
+reason = "as above"
+[[mutant]]
+key = "crates/ide-text/src/lib.rs | common_ends | replace > with >= in common_ends #1"
+reason = "a suffix of 0 is always at a char boundary"
+[[mutant]]
+key = "crates/ide-text/src/lib.rs | rope_common_ends | replace < with <= in rope_common_ends #2"
+reason = "one more round that may take 0 bytes, and ends there"

@@ -6,7 +6,6 @@ use ide_command::command;
 use ide_core::{CancellationToken, IdeError, IdeResult, RequestId};
 use ide_workspace::dependencies::go::listed_versions;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
@@ -17,7 +16,7 @@ const MAX_HITS: usize = 20;
 const MAX_QUERY: usize = 200;
 
 /// A module found for a query.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoModuleHit {
     pub module: String,
@@ -27,7 +26,7 @@ pub struct GoModuleHit {
     pub private: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoModuleSearch {
     pub hits: Vec<GoModuleHit>,
@@ -35,7 +34,7 @@ pub struct GoModuleSearch {
     pub refused: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GoModuleVersions {
     /// Newest first, pre-releases included.

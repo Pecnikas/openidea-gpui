@@ -46,7 +46,7 @@ pub(super) fn sanitize_text(raw: &str, plugins_dir: &Path, workspace_roots: &[Pa
     }
 
     text = redact_fallback_home_paths(&text);
-    text = redact_secrets(&text);
+    text = ide_core::redact::secrets(&text);
     text.trim().to_owned()
 }
 
@@ -169,91 +169,6 @@ fn match_home_prefix(s: &str, start: usize) -> Option<usize> {
         return None;
     }
     Some(prefix_len + user_len)
-}
-
-fn redact_secrets(input: &str) -> String {
-    let mut lines: Vec<String> = Vec::new();
-    for line in input.split('\n') {
-        let line = redact_auth_header(line);
-        let line = redact_url_credentials(&line);
-        let line = redact_bearer_and_tokens(&line);
-        lines.push(line);
-    }
-    lines.join("\n")
-}
-
-fn redact_auth_header(line: &str) -> String {
-    let lower = line.to_ascii_lowercase();
-    for header in ["authorization:", "proxy-authorization:", "x-api-key:"] {
-        if let Some(pos) = lower.find(header) {
-            let mut out = line[..pos + header.len()].to_owned();
-            out.push_str(" <REDACTED>");
-            return out;
-        }
-    }
-    line.to_owned()
-}
-
-fn redact_url_credentials(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let mut rest = line;
-    while let Some(idx) = rest.find("://") {
-        out.push_str(&rest[..idx + 3]);
-        rest = &rest[idx + 3..];
-        let end = rest.find(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ')' | ']')).unwrap_or(rest.len());
-        let authority_end = rest[..end].find('/').unwrap_or(end);
-        let authority = &rest[..authority_end];
-        if let Some(at) = authority.rfind('@') {
-            out.push_str("<REDACTED>@");
-            out.push_str(&rest[at + 1..authority_end]);
-            rest = &rest[authority_end..];
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-fn redact_bearer_and_tokens(line: &str) -> String {
-    let mut out = String::with_capacity(line.len());
-    let bytes = line.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        let rest = &line[i..];
-        let at_word_start = i == 0 || !line[..i].chars().next_back().is_some_and(|c| c.is_alphanumeric() || c == '_');
-        if at_word_start {
-            // `Bearer <token>` (case-insensitive)
-            if rest.len() > 7 && rest.as_bytes()[..7].eq_ignore_ascii_case(b"bearer ") {
-                let after = &rest[7..];
-                let ws = after.bytes().take_while(|b| *b == b' ').count();
-                let tok_len = after[ws..].bytes().take_while(|b| is_token_byte(*b)).count();
-                if tok_len >= 8 {
-                    out.push_str(&rest[..7 + ws]);
-                    out.push_str("<REDACTED>");
-                    i += 7 + ws + tok_len;
-                    continue;
-                }
-            }
-            // Known API / GitHub token prefixes
-            if let Some(prefix) =
-                ["github_pat_", "ghp_", "gho_", "ghu_", "ghs_", "ghr_", "sk-"].iter().find(|p| rest.starts_with(**p))
-            {
-                let tok_len = rest.bytes().take_while(|b| is_token_byte(*b)).count();
-                if tok_len >= prefix.len() + 10 {
-                    out.push_str("<REDACTED>");
-                    i += tok_len;
-                    continue;
-                }
-            }
-        }
-        let ch = rest.chars().next().expect("`i` is before the end");
-        out.push(ch);
-        i += ch.len_utf8();
-    }
-    out
-}
-
-fn is_token_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b'+' | b'/' | b'=')
 }
 
 fn truncate_end(s: &str, max_bytes: usize) -> String {

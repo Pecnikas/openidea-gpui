@@ -35,7 +35,7 @@ Easy to miss:
 
 | You touched | Also run |
 | --- | --- |
-| A `pub` item | `cargo test -p <crate>` (all targets), and `cargo check --all-targets` of the crates that use it |
+| A `pub` item | `cargo nextest run -p <crate>` and `cargo test --doc -p <crate>`, and `cargo check --all-targets` of the crates that use it |
 | `wit/` or the plugin SDK | `plugins/build.sh`, commit the rebuilt `dist/` |
 
 ## 3. Evidence
@@ -76,7 +76,7 @@ How to capture:
 For any change users can see, review it against `DESIGN.md` and `PRODUCT.md`
 before taking the "after" screenshots:
 
-- Colours and metrics from the theme (`crates/ide-gpui/src/theme.rs`); icons from the bundled icon set; no emoji.
+- Colours and metrics from the theme (`crates/ide-gpui/src/ui/theme.rs`); icons from the bundled icon set; no emoji.
 - Built from the existing `gpui-kit` components; it looks like its neighbours
   (same row height, font size, padding, hover/selection, empty state) rather than new.
 - Same action, same name, place and shortcut as elsewhere in the IDE.
@@ -100,7 +100,7 @@ Closes #123
 
 ## How it was verified
 
-- [x] Bug fix: `cargo test -p ide-gpui folding` — the new
+- [x] Bug fix: `cargo nextest run -p ide-gpui --test editing edit::` — the new
       `keeps_caret_visible_after_fold` fails on the base, passes here (12 passed)
 - [x] Visible UI: before / after (Islands Light, Islands Dark)
       <screenshots>

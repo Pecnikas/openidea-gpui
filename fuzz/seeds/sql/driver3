@@ -1,0 +1,4 @@
+DECLARE @a int = 1
+GO
+SELECT [a;b] FROM t
+GO 2

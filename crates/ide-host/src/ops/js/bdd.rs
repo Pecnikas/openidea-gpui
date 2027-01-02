@@ -8,7 +8,6 @@
 use crate::Host;
 use ide_core::IdeResult;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -26,7 +25,7 @@ const STEP_CALLS: [&str; 5] = ["Given(", "When(", "Then(", "Step(", "defineStep(
 /** What a Python step decorator starts with (behave also takes the capitalized names). */
 const PYTHON_STEP_CALLS: [&str; 8] = ["@given(", "@when(", "@then(", "@step(", "@Given(", "@When(", "@Then(", "@Step("];
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct StepSource {
     pub path: ide_core::IpcPath,

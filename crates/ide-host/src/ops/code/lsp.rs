@@ -1366,7 +1366,7 @@ pub async fn lsp_resolve_library_source(
 }
 
 /// A library source as the Java server shows it.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LibrarySourceDocument {
     /// A path, or a `jdt://` URI.
@@ -3157,6 +3157,55 @@ pub fn lsp_servers(host: &Host, window: &str) -> IdeResult<Vec<ServerInfo>> {
     Ok(host.project(window)?.lsp.used_servers())
 }
 
+/// The version of TypeScript that vtsls runs for `doc`.
+#[command(trust = trusted)]
+pub async fn lsp_typescript_version(host: &Host, window: &str, doc: DocId) -> IdeResult<String> {
+    host.project(window)?.lsp.typescript_version(doc).await
+}
+
+/// Sends the open documents again to the servers inside another editor (Godot's), which check a file only then. Allowed
+/// in Restricted Mode, where no server runs to get them.
+#[command(trust = always)]
+pub async fn lsp_recheck_editor_servers(host: &Host, window: &str) -> IdeResult<()> {
+    host.project(window)?.lsp.recheck_editor_attached_documents();
+    Ok(())
+}
+
+/// The members `what` of Java's Generate can be made for in the class at `pos`.
+#[command(trust = trusted)]
+pub async fn lsp_java_generate_info(
+    host: &Host,
+    window: &str,
+    request: RequestId,
+    doc: DocId,
+    pos: Pos,
+    what: ide_lsp::jdtls::JavaGenerate,
+) -> IdeResult<ide_lsp::jdtls::GenerateInfo> {
+    let project = host.project(window)?;
+    let cancel = host.begin_request(request);
+    let info = project.lsp.java_generate_info(doc, pos, what, cancel).await;
+    host.end_request(request);
+    info
+}
+
+/// The edit that generates `info.what` for the members at the places `chosen`; `None` when nothing is to change.
+#[command(trust = trusted)]
+pub async fn lsp_java_generate(
+    host: &Host,
+    window: &str,
+    request: RequestId,
+    doc: DocId,
+    pos: Pos,
+    info: ide_lsp::jdtls::GenerateInfo,
+    chosen: Vec<usize>,
+) -> IdeResult<Option<WorkspaceEdit>> {
+    let project = host.project(window)?;
+    let cancel = host.begin_request(request);
+    let edit = project.lsp.java_generate(doc, pos, info, chosen, cancel).await;
+    host.end_request(request);
+    edit
+}
+
 #[command(trust = always)]
 pub fn lsp_document_servers(host: &Host, window: &str, doc: DocId) -> IdeResult<Vec<ServerId>> {
     Ok(host.project(window)?.lsp.document_servers(doc))
@@ -3165,7 +3214,7 @@ pub fn lsp_document_servers(host: &Host, window: &str, doc: DocId) -> IdeResult<
 /// Answers a server's `window/showMessageRequest` question (`null`: dismissed). It runs where the
 /// language server runs: the question waits in that process, a remote project's server included.
 #[command(trust = trusted)]
-pub fn lsp_message_request_answer(id: u32, choice: Option<String>) -> IdeResult<()> {
+pub fn lsp_message_request_answer(host: &Host, id: u32, choice: Option<String>) -> IdeResult<()> {
     ide_lsp::answer_message_request(id, choice);
     Ok(())
 }
@@ -3449,7 +3498,7 @@ pub async fn lsp_execute_code_action(
 
 /// Commands of this module the remote server answers.
 /// Versioned plugin visuals, refreshed after the editor synchronizes its buffer.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginLanguageVisuals {
     pub version: u64,
@@ -3518,7 +3567,7 @@ pub async fn plugin_language_visuals(host: &Host, window: &str, doc: DocId) -> I
 }
 /// The gutter actions of plugin language visuals alone: asking again for the plugins that were
 /// too late leaves the document's injections, colors and hover actions as they are.
-#[derive(Clone, Debug, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginGutterActions {
     pub actions: Vec<(String, ide_plugin::language_features::GutterAction)>,
@@ -4512,6 +4561,10 @@ mod tests {
 ide_command::domain!(
     lsp:
     apply_workspace_edit,
+    lsp_java_generate,
+    lsp_java_generate_info,
+    lsp_recheck_editor_servers,
+    lsp_typescript_version,
     lsp_apply_code_action,
     lsp_call_hierarchy,
     lsp_can_download_sources,

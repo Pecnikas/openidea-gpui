@@ -13,12 +13,11 @@ use ide_core::{
 };
 use ide_language::{KotlinDeprecated, ReplaceOutcome};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 /// One usage of the deprecated declaration, as the preview lists it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceUsage {
     pub path: IpcPath,
@@ -33,7 +32,7 @@ pub struct ReplaceUsage {
     pub review: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ReplaceScan {
     pub name: String,

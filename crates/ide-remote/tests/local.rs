@@ -273,6 +273,9 @@ async fn missing_non_directory_and_unwritable_targets_are_clear() {
     std::fs::remove_file(&target).unwrap();
     std::fs::create_dir(&target).unwrap();
     std::fs::set_permissions(&target, std::fs::Permissions::from_mode(0o555)).unwrap();
+    if std::fs::File::create(target.join("probe")).is_ok() {
+        return ide_core::needs::skipped("not-root", "root ignores file permissions");
+    }
     let result = service.test_connection(&FsConnection::Local, target.to_str().unwrap()).await;
     let file = tmp.path().join("source");
     std::fs::write(&file, "data").unwrap();

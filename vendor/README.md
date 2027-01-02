@@ -47,6 +47,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/input/editor/lsp/{mod,semantic_tokens}.rs`, `editor/mod.rs`, `base/kind.rs`, `base/state.rs` | the semantic token cache survives an edit and is moved through it (`adjust_annotations` gets the old text); `semantic_tokens_cache()` | colours keep their place until the next answer |
 | `src/input/editor/lsp/{completions,overlay}.rs`, `base/{kind,state}.rs`, `editor/mod.rs` | `CompletionMenuOptions::row_height`, `CompletionProvider::resolve_item`, selection and `focused` in `CompletionMenuState`, a typed commit character accepts the selected item when the user navigated (`before_text_typed`) | completion commit characters and resolve (B28) |
 | `src/input/editor/lsp/{completions,mod}.rs`, `gpui-component/src/input/popovers/code_action_menu.rs` | `Lsp::code_action_menu` (`CodeActionMenuOptions`: UI font, text size, row height, icon per action); preferred rows bold, a divider between quick fixes and the other actions; as wide as its widest title | quick-fix popup look (B33) |
+| `src/input/editor/lsp/code_actions.rs`, `gpui-component/src/input/mod.rs` | `order_code_actions`: quick fixes first, preferred ones before the rest, over the actions of all providers; `is_quick_fix` | a fix of the app came after every action of the language server |
 | `src/input/editor/lsp/{completions,overlay}.rs` | `CompletionMenuState::session` (set by a request, kept by the hide of an edit, cleared by any other hide), `keep_completion_session` in `base/state.rs`; a deletion inside the typed word asks again and keeps the menu open | backspace in the prefix closed the popup |
 | `src/input/editor/lsp/{hover,mod}.rs` | `Lsp::hover_delay` instead of the fixed 150 ms | hover delay 500 ms as web (B31) |
 | `src/input/editor/lsp/completions.rs` | `refresh_completions`: asks the provider again for the open list's word while its first row is selected | the plugins' items show before a slow server's, which join the same list |
@@ -108,7 +109,7 @@ marked with `OpenIDEA:` in the code and listed here, one line per purpose (file,
 | `src/platform/test/platform.rs`, `src/app/test_context.rs` | `open_with_system` keeps the path, `TestAppContext::opened_path` returns it | tests of Open in Associated Application on Windows |
 | `src/window.rs`, `src/app/test_context.rs` | a frame requested for a window GPUI has already dropped is skipped; `TestAppContext::close_then_request_frame` tests it | three `window not found` errors in the log at every exit by SIGTERM on macOS |
 | `src/platform/test/platform.rs` | `reveal_path` does nothing instead of panicking | the same test presses Show in Files |
-| `src/window.rs` | `Window::clickable_areas` (test-support): the hitboxes on screen, each with a point where it takes the click | `ide-gpui/tests/everything.rs` clicks all there is to click |
+| `src/window.rs` | `Window::clickable_areas` (test-support): the hitboxes on screen, each with a point where it takes the click | `ide-gpui/tests/window/everything.rs` clicks all there is to click |
 | `src/elements/div.rs` | `clear_active_tooltip_if_not_hoverable` also drops a tooltip that is still waiting for its delay | a click that opens a menu leaves no tooltip over its first rows |
 
 ## gpui-component 0.12.0 (zoom)

@@ -13,7 +13,6 @@ use ide_db::DbDriver;
 use ide_language::sqlddl::{self, ColumnChange, Reading, TableChange, TableName};
 use ide_language::{JooqName, JooqReference, JooqTable};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::cmp::Ordering;
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -28,7 +27,7 @@ const SOURCES: &[&str] =
     &["build/generated-sources/jooq", "build/generated-src/jooq/main", "src/main/kotlin", "src/main/java"];
 
 /// A statement of a migration that made or changed what was asked for.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JooqMigration {
     pub path: IpcPath,
@@ -39,7 +38,7 @@ pub struct JooqMigration {
 }
 
 /// A table or column by its names in the database.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JooqDbName {
     pub schema: Option<String>,
@@ -48,7 +47,7 @@ pub struct JooqDbName {
 }
 
 /// A table or column that the generated classes and the migrations do not agree on.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JooqDifference {
     pub table: String,

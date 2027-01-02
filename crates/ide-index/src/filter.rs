@@ -69,13 +69,6 @@ pub fn walk_skips(root: &Path, dir: &Path) -> bool {
     !walker.flatten().any(|e| e.path() == dir)
 }
 
-/// The `bin/` folder jdtls compiles into next to the `.project` and `.classpath` it wrote: copies of the sources
-/// (Kotlin files too), not the user's. Hidden from the index, never deleted.
-fn jdt_output(dir: &Path) -> bool {
-    dir.file_name().is_some_and(|n| n == "bin")
-        && dir.parent().is_some_and(|p| p.join(".classpath").is_file() && p.join(".project").is_file())
-}
-
 /// An exclude glob's pattern and whether a leading `/` anchors it at the root.
 fn exclude_pattern(raw: &str) -> (bool, &str) {
     let p = raw.trim().trim_end_matches('/');
@@ -417,7 +410,9 @@ impl PathFilter {
                 return true;
             }
             end += seg.len();
-            if excludes.is_match(&rel[..end]) || (seg == "bin" && jdt_output(&base.join(&rel[..end]))) {
+            if excludes.is_match(&rel[..end])
+                || (seg == "bin" && ide_core::folders::is_jdt_output(&base.join(&rel[..end])))
+            {
                 return true;
             }
             end += 1; // the separator after the segment
@@ -439,7 +434,7 @@ impl PathFilter {
         builder.standard_filters(false).follow_links(false).filter_entry(move |e| {
             !Self::skip_name(&e.file_name().to_string_lossy())
                 && !glob_excluded(&excludes, &root, e.path())
-                && !jdt_output(e.path())
+                && !ide_core::folders::is_jdt_output(e.path())
                 && !extra.iter().any(|r| e.path() == r)
         });
         Some(builder)

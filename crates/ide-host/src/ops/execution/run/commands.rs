@@ -251,8 +251,8 @@ pub async fn run_import_configs(
 
 /// The environment runs inherit when "Include system environment variables" is on.
 #[command(trust = always)]
-pub fn run_system_env() -> std::collections::BTreeMap<String, String> {
-    ide_run::system_env()
+pub async fn run_system_env(host: &Host) -> IdeResult<std::collections::BTreeMap<String, String>> {
+    host.blocking(|| Ok(ide_run::system_env())).await
 }
 
 /// Variables of the environment files (`.env`, `.yaml`, `.json`) a debug launch names, for the
@@ -269,34 +269,32 @@ pub async fn run_env_files(
 }
 
 /// Writes the Gradle init script adding `jvm_args` to the JVMs the build forks; returns its path.
-#[command(trust = always)]
-pub async fn run_gradle_jvm_args_script(jvm_args: Vec<String>) -> IdeResult<String> {
+#[command(trust = trusted)]
+pub async fn run_gradle_jvm_args_script(host: &Host, jvm_args: Vec<String>) -> IdeResult<String> {
     // The forked JVMs: `bootRun`, `run`, tests; the path is for `--init-script`.
-    tokio::task::spawn_blocking(move || {
+    host.blocking(move || {
         ide_run::gradle_jvm::default_dir()
             .and_then(|dir| ide_run::gradle_jvm::write_init_script(&dir, &jvm_args))
             .map(|p| p.to_string_lossy().into_owned())
             .map_err(|e| IdeError::internal(format!("cannot write the Gradle init script: {e}")))
     })
     .await
-    .map_err(|e| IdeError::internal(e.to_string()))?
 }
 
 /// Writes one of the IDE's Gradle init scripts where the build runs; returns its path.
 #[command(trust = trusted)]
-pub async fn run_gradle_init_script(name: String, text: String) -> IdeResult<String> {
+pub async fn run_gradle_init_script(host: &Host, name: String, text: String) -> IdeResult<String> {
     // `text`; the file is named `<name>-<hash>`, for `--init-script`.
     if name.is_empty() || !name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
         return Err(IdeError::invalid(format!("invalid init script name {name:?}")));
     }
-    tokio::task::spawn_blocking(move || {
+    host.blocking(move || {
         ide_run::gradle_jvm::default_dir()
             .and_then(|dir| ide_run::gradle_jvm::write_script(&dir, &name, &text))
             .map(|p| p.to_string_lossy().into_owned())
             .map_err(|e| IdeError::internal(format!("cannot write the Gradle init script: {e}")))
     })
     .await
-    .map_err(|e| IdeError::internal(e.to_string()))?
 }
 
 /// Results from the JUnit XML reports (Surefire, Failsafe, Gradle) changed by `run`.
@@ -399,7 +397,10 @@ fn build_project_war(
             Ok(result) => result,
             Err(e) if e.kind == ide_core::error::ErrorKind::Cancelled => return Err(e),
             Err(e) => {
-                tracing::warn!("Incremental Project Structure build failed, falling back to javac: {}", e.message);
+                ide_core::warn_with_output!(
+                    e.message,
+                    "Incremental Project Structure build failed, falling back to javac"
+                );
                 let plan = compile::structure_war_plan(
                     root,
                     &ps,

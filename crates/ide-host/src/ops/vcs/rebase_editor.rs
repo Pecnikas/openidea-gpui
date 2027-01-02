@@ -3,12 +3,11 @@ use ide_core::{CancellationToken, IdeError, IdeResult, RequestId};
 use ide_vcs::{RebaseEdit, RebaseEditorReply};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
-#[derive(Serialize, Deserialize, Type)]
+#[derive(Serialize, Deserialize)]
 pub struct RebaseEditorPrompt {
     pub index: u32,
     pub edit: RebaseEdit,

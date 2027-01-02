@@ -59,6 +59,10 @@ id = "fswrite"
 title = "fswrite"
 
 [[contributes.commands]]
+id = "edit-at"
+title = "edit-at"
+
+[[contributes.commands]]
 id = "projwrite"
 title = "projwrite"
 

@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Runs tests again and again, alone and beside busy processes, and says how often each failed.
+"""Runs tests again and again, alone, beside busy processes and on one CPU, and says how often each failed.
 
-    scripts/flaky-hunt.py ide-gpui:debug a_marked_jvm_object        # 10 runs alone, 10 under load
+    scripts/flaky-hunt.py ide-gpui:debugger a_marked_jvm_object     # 10 runs alone, 10 under load
     scripts/flaky-hunt.py --runs 100 --only load ide-build:lib compile::
-    scripts/flaky-hunt.py --whole ide-gpui:lens                     # the whole binary in one process, as cargo test
+    scripts/flaky-hunt.py --only pinned ide-gpui:editing lens::     # 10 runs on one CPU (Linux)
+    scripts/flaky-hunt.py --whole ide-gpui:editing lens::           # the tests of one file in one process, side by side
 
-A target is <package>:<test file>, or <package>:lib. Each filter selects the tests that contain it; each test is a
-process of its own, one after the other. Under load, --load busy processes run for every CPU. SEED, which orders the
+A target is <package>:<test binary>, or <package>:lib. Each filter selects the tests that contain it; each test is a
+process of its own, one after the other. Under load, --load busy processes run for every CPU. Pinned, a test and its
+threads share one CPU: a test that does not wait for a thread then often fails in every run. SEED, which orders the
 tasks of GPUI's test scheduler, is another number in every run. Exits with 1 when a run failed.
 
 N passes in a row rule out a failure rate above about 3/N: ten say nothing about a test that fails once in twenty.
@@ -91,23 +93,26 @@ def once(command, folder, seed, log, timeout):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("target", help="<package>:<test file> or <package>:lib")
+    parser.add_argument("target", help="<package>:<test binary> or <package>:lib")
     parser.add_argument("filter", nargs="*", help="parts of test names; none: every test of the target")
     parser.add_argument("--runs", type=int, default=10, help="runs of each test in each setting (10)")
-    parser.add_argument("--only", choices=["alone", "load"], help="only this setting")
+    parser.add_argument("--only", choices=["alone", "load", "pinned"], help="only this setting; pinned runs only if named")
     parser.add_argument("--load", type=int, default=1, help="busy processes for every CPU under load (1)")
     parser.add_argument("--seed", type=int, default=0, help="SEED of the first run (0)")
     parser.add_argument("--timeout", type=int, default=600, help="seconds after which a run is ended (600)")
     parser.add_argument("--exact", action="store_true", help="the filters are whole test names")
     parser.add_argument("--ignored", action="store_true", help="the tests marked #[ignore] too")
-    parser.add_argument("--whole", action="store_true", help="all tests in one process, side by side")
+    parser.add_argument("--whole", action="store_true", help="all tests, or those the filters select, in one process, side by side")
     parser.add_argument("--fail-fast", action="store_true", help="stop at the first failure")
     parser.add_argument("--logs", default="target/flaky-hunt", help="folder for the output of failed runs")
     parser.add_argument("--cargo", action="append", default=[], metavar="ARG", help="an argument for cargo test")
     args = parser.parse_args()
     package, _, target = args.target.partition(":")
     if not target:
-        parser.error("the target is <package>:<test file> or <package>:lib")
+        parser.error("the target is <package>:<test binary> or <package>:lib")
+
+    if args.only == "pinned" and not hasattr(os, "sched_setaffinity"):
+        parser.error("only Linux can keep a test on one CPU")
 
     exe, folder = build(package, target, args.cargo)
     ignored = ["--include-ignored"] if args.ignored else []
@@ -139,6 +144,9 @@ def main():
         for other in others:
             other.start()
         try:
+            if setting == "pinned":
+                # The tests inherit it.
+                os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
             for name, command in jobs.items():
                 failed, slowest, said = 0, 0.0, {}
                 for run in range(args.runs):

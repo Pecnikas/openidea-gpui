@@ -12,6 +12,7 @@ use cache::LaunchEvents;
 use ide_build::BuildModel;
 use ide_build::compile::{self, BuildEvent};
 use ide_build::jbuild::{Built, JavaBuild, JavaBuildService, LaunchOutputs, SourceSet, Target, java_sources};
+use ide_core::addresses::MAVEN_CENTRAL;
 use ide_core::error::ErrorKind;
 use ide_core::settings::Settings;
 use ide_core::{CancellationToken, IdeError, IdeResult, IpcPath, RequestId};
@@ -489,7 +490,7 @@ impl ServiceBuild<'_> {
             }
             Err(e) if e.kind == ErrorKind::Cancelled => Err(e),
             Err(e) => {
-                tracing::warn!(module = %module.display(), "The IDE's Java build failed: {}", e.message);
+                ide_core::warn_with_output!(e.message, "The IDE's Java build of {} failed", module.display());
                 on_event(BuildEvent::Output {
                     text: format!("The IDE's Java build failed, so the build tool builds it: {}\n", e.message),
                     stderr: true,
@@ -1295,7 +1296,7 @@ pub async fn java_build_workspace(
 }
 
 /// How to start a JShell console: see [`java_jshell`].
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JshellLaunch {
     pub program: String,
@@ -1346,7 +1347,7 @@ fn jshell_launch(
 }
 
 /// What [`java_javadoc`] documents and where to.
-#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavadocRequest {
     /// The module, as `java_resolve_launch` took it, and what it resolved.
@@ -1362,7 +1363,7 @@ pub struct JavadocRequest {
 }
 
 /// How to run `javadoc`: see [`java_javadoc`].
-#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JavadocLaunch {
     pub program: String,
@@ -1411,14 +1412,17 @@ pub async fn java_javadoc(
                 Some(sets) => sets,
                 None => {
                     let scopes = if options.test { &[false, true][..] } else { &[false] };
-                    let set = |&test| {
-                        compile::gradle_source_set(&scope.root, &model, &module, test, &scope.cache, &cancel)
-                    };
+                    let set =
+                        |&test| compile::gradle_source_set(&scope.root, &model, &module, test, &scope.cache, &cancel);
                     match scopes.iter().map(set).collect() {
                         Ok(sets) => sets,
                         Err(e) if e.kind == ErrorKind::Cancelled => return Err(e),
                         Err(e) => {
-                            tracing::info!(module = %module.display(), "Javadoc takes the marked folders: {}", e.message);
+                            ide_core::warn_with_output!(
+                                e.message,
+                                "Javadoc of {} takes the marked folders",
+                                module.display()
+                            );
                             Vec::new()
                         }
                     }
@@ -1439,8 +1443,7 @@ pub async fn java_javadoc(
             if sources.encoding.is_none() {
                 sources.encoding = sources.files.first().map(|file| source_encoding(&project.documents, file));
             }
-            let options =
-                JavadocRequest { output: output_dir(&project.root, &options.output)?, ..options };
+            let options = JavadocRequest { output: output_dir(&project.root, &options.output)?, ..options };
             Ok(Some(javadoc_launch(&program, options, sources, &ide_run::java_cmdline::default_temp_dir()?)?))
         })
         .await;
@@ -1669,7 +1672,7 @@ pub async fn java_junit_runner(
 }
 
 /// The test JVM of OpenIDEA's JUnit runner.
-#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct JunitLaunch {
     pub class_paths: Vec<String>,
@@ -1723,7 +1726,7 @@ fn junit_launch(
     }
 }
 
-/// The launcher jar downloaded once from Maven Central; with only the configured package
+/// The launcher jar downloaded once from Maven Central, in the version of the project's engine; with only the configured package
 /// registries allowed (Settings › Tools › Download Mirrors), only one downloaded before.
 fn download_junit_launcher(data_dir: &Path, version: &str, registries_only: bool) -> IdeResult<PathBuf> {
     if version.is_empty() || !version.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)) {
@@ -1743,13 +1746,10 @@ fn download_junit_launcher(data_dir: &Path, version: &str, registries_only: bool
         )));
     }
     std::fs::create_dir_all(dest.parent().expect("has a parent"))?;
-    let url = format!("https://repo1.maven.org/maven2/org/junit/platform/junit-platform-launcher/{version}/{name}");
-    let partial = dest.with_extension("jar.part");
-    // ponytail: unverified like the Lombok download (Central publishes SHA-1 only); HTTPS from Central.
+    let url = format!("{MAVEN_CENTRAL}/org/junit/platform/junit-platform-launcher/{version}/{name}");
     let fetched = ide_tools::Http::new(&ide_core::tool_path::search_path())
         .map(ide_tools::Http::https_only)
-        .and_then(|http| http.download(&url, &partial, None, &CancellationToken::new(), &|_| {}))
-        .and_then(|()| Ok(std::fs::rename(&partial, &dest)?));
+        .and_then(|http| ide_tools::fetch_maven_file(&http, &url, &dest, &CancellationToken::new()));
     fetched.map(|()| dest).map_err(|e| {
         IdeError::unavailable(format!(
             "Cannot download {name} from Maven Central ({}). Add org.junit.platform:junit-platform-launcher to the \

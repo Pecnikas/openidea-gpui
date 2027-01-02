@@ -1,0 +1,12 @@
+type A implements B & C @d(x: 1) {
+  "doc" a(b: [Int!]! = [1]): A!
+}
+extend union U = A | B
+enum E { X }
+input I { a: Int = 1 }
+query Q($v: I) { a(b: $v) { ...F ... on A { a } } }
+fragment F on A { a }
+"""
+block
+"""
+scalar S

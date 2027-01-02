@@ -2,20 +2,22 @@
 resolver = "3"
 members = ["crates/*"]
 # Plugins and the guest SDK build for wasm32-wasip2 in their own workspaces.
-exclude = ["sdk", "plugins", "vendor"]
+exclude = ["fuzz", "sdk", "plugins", "vendor"]
 
 [workspace.package]
-version = "0.1.56"
+# The version of the app and of everything it ships. Releases take it from here (release.yml, packaging/).
+version = "0.5.0"
 edition = "2024"
-rust-version = "1.96"
 license = "Apache-2.0"
-authors = ["OpenIDEA contributors"]
 
 [workspace.dependencies]
 # internal
 ide-core = { path = "crates/ide-core" }
 ide-vfs = { path = "crates/ide-vfs" }
 ide-text = { path = "crates/ide-text" }
+ide-codegen = { path = "crates/ide-codegen" }
+ide-buildfiles = { path = "crates/ide-buildfiles" }
+ide-edit = { path = "crates/ide-edit" }
 ide-language = { path = "crates/ide-language" }
 ide-index = { path = "crates/ide-index" }
 ide-syntax = { path = "crates/ide-syntax" }
@@ -61,11 +63,11 @@ ide-formats = { path = "crates/ide-formats" }
 
 # serialization & IPC typing
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# GPUI turns these on for everything the app is built with. Named here, so that the tests of a crate and a server
+# built by itself keep the order of keys too.
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value"] }
 toml = "0.9"
 toml_edit = "0.25"
-specta = { version = "=2.0.0-rc.25", features = ["derive"] }
-specta-typescript = "0.0.12"
 
 # async & concurrency
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "process", "io-util", "fs"] }

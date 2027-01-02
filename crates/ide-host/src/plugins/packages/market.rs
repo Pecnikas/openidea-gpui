@@ -22,7 +22,7 @@ use std::time::{Duration, SystemTime};
 /// The official marketplace: the index the release workflow publishes with
 /// the app, next to the signed packages of the official plugins.
 pub const OFFICIAL_INDEX: &str =
-    "https://github.com/Pecnikas/openidea-gpui/releases/latest/download/plugins-index.json";
+    concat!("https://github.com/", ide_core::repository_name!(), "/releases/latest/download/plugins-index.json");
 
 /// The publisher of the official plugins.
 pub const OFFICIAL_PUBLISHER: &str = "openidea";
@@ -50,7 +50,7 @@ pub(in crate::plugins) struct CachedMarketIndex {
 }
 
 /// A marketplace entry with what is installed.
-#[derive(Clone, Debug, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MarketPlugin {
     #[serde(flatten)]

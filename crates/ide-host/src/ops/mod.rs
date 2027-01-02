@@ -48,10 +48,10 @@ use crate::Host;
 use ide_core::{IdeError, IdeResult};
 use std::sync::Arc;
 
-/// A stream of values to the caller (a Tauri channel, or channel notifications).
+/// A stream of values to the caller (a callback, or channel notifications).
 pub type Emit<T> = Arc<dyn Fn(T) + Send + Sync>;
 
-/// A streaming argument: what the desktop shell passes as a Tauri channel and
+/// A streaming argument: what the desktop app passes as a callback and
 /// the server as `channel` notifications.
 pub struct Channel<T>(Emit<T>);
 
@@ -77,6 +77,7 @@ impl<T> Clone for Channel<T> {
 ide_command::domains!(
     agent: crate::ops::agent,
     analysis: crate::ops::analysis,
+    inspect_fixes: crate::ops::analysis::fixes,
     android_preview: crate::ops::android_preview,
     assembly: crate::ops::assembly,
     build: crate::ops::build,
