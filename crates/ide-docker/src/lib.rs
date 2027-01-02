@@ -27,7 +27,7 @@ use std::process::Command;
 use std::sync::{Condvar, Mutex, OnceLock};
 use std::time::Duration;
 
-const DOCKER: CliTool = CliTool::new("docker", Decoding::ToolOutput);
+const DOCKER: CliTool = CliTool::new("docker", Decoding::ToolOutput).with_args_in_log();
 
 /// Listing and lifecycle commands normally answer in well under a second; a
 /// wedged daemon must not keep a worker thread forever.
@@ -163,7 +163,6 @@ fn command(ep: &ResolvedEndpoint<'_>, args: &[&str]) -> IdeResult<Command> {
         _ => arg,
     }));
     cmd.env("DOCKER_CLI_HINTS", "false").env("NO_COLOR", "1");
-    tracing::debug!(?args, "docker");
     Ok(cmd)
 }
 

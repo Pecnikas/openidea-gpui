@@ -11,7 +11,7 @@ use crate::{CancellationToken, IdeError, IdeResult};
 use parking_lot::Mutex;
 use std::borrow::Cow;
 use std::io::{Read, Write};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -84,15 +84,45 @@ pub enum Stream {
 pub struct CliTool {
     name: &'static str,
     decoding: Decoding,
+    log_args: bool,
+}
+
+/// A running child as the log names it.
+struct Started {
+    tool: CliTool,
+    pid: u32,
+    at: Instant,
+}
+
+impl Started {
+    fn ended(&self, status: ExitStatus) {
+        tracing::debug!(pid = self.pid, %status, ms = self.at.elapsed().as_millis() as u64, "{} ended", self.tool.name);
+    }
+
+    fn stopped(&self, why: &str) {
+        tracing::debug!(pid = self.pid, ms = self.at.elapsed().as_millis() as u64, "{} stopped: {why}", self.tool.name);
+    }
 }
 
 impl CliTool {
     pub const fn new(name: &'static str, decoding: Decoding) -> Self {
-        Self { name, decoding }
+        Self { name, decoding, log_args: false }
     }
 
-    fn spawn(self, cmd: &mut Command) -> IdeResult<Child> {
-        cmd.spawn().map_err(|e| IdeError::unavailable(format!("could not run {}: {e}", self.name)))
+    /// The log gets the arguments too, at level debug: for a tool that never has a secret among them.
+    pub const fn with_args_in_log(self) -> Self {
+        Self { log_args: true, ..self }
+    }
+
+    fn spawn(self, cmd: &mut Command) -> IdeResult<(Child, Started)> {
+        let child = cmd.spawn().map_err(|e| IdeError::unavailable(format!("could not run {}: {e}", self.name)))?;
+        let pid = child.id();
+        if self.log_args {
+            tracing::debug!(pid, args = ?cmd.get_args().collect::<Vec<_>>(), "{} started", self.name);
+        } else {
+            tracing::debug!(pid, "{} started", self.name);
+        }
+        Ok((child, Started { tool: self, pid, at: Instant::now() }))
     }
 
     /// Pipes stdout and stderr, closes stdin and starts the child in its own process group.
@@ -119,7 +149,7 @@ impl CliTool {
         if input.is_some() {
             cmd.stdin(Stdio::piped());
         }
-        let mut child = self.spawn(&mut cmd)?;
+        let (mut child, started) = self.spawn(&mut cmd)?;
         match (input, child.stdin.take()) {
             (Some(Input::Inline(text)), Some(mut stdin)) => {
                 // Dropping `stdin` afterwards closes it, so the CLI sees EOF.
@@ -139,13 +169,16 @@ impl CliTool {
         let deadline = Instant::now() + timeout;
         let status = loop {
             if let Some(status) = child.try_wait()? {
+                started.ended(status);
                 break status;
             }
             if cancel.is_some_and(CancellationToken::is_cancelled) {
+                started.stopped("cancelled");
                 terminate_tree(&mut child, KILL_GRACE);
                 return Err(IdeError::cancelled());
             }
             if Instant::now() >= deadline {
+                started.stopped("no answer in time");
                 terminate_tree(&mut child, KILL_GRACE);
                 return Err(IdeError::unavailable(format!("{} did not respond in time", self.name)));
             }
@@ -191,7 +224,7 @@ impl CliTool {
             return Err(IdeError::cancelled());
         }
         Self::configure(&mut cmd);
-        let mut child = self.spawn(&mut cmd)?;
+        let (mut child, started) = self.spawn(&mut cmd)?;
         let (tx, rx) = mpsc::channel::<Event>();
         let mut open = 0;
         if let Some(out) = child.stdout.take() {
@@ -203,7 +236,7 @@ impl CliTool {
             open += 1;
         }
         drop(tx);
-        Ok(Lines { child, rx, open, exited_at: None })
+        Ok(Lines { child, started, rx, open, exited_at: None })
     }
 }
 
@@ -307,6 +340,7 @@ fn spawn_reader(
 /// A running child whose output lines are read by threads: see [`CliTool::lines`].
 pub struct Lines {
     child: Child,
+    started: Started,
     rx: mpsc::Receiver<Event>,
     /// Pipes whose reader has not reported its end yet.
     open: usize,
@@ -334,6 +368,7 @@ impl Lines {
             return Ok(Poll::Finished);
         }
         if cancel.is_cancelled() {
+            self.started.stopped("cancelled");
             terminate_tree(&mut self.child, KILL_GRACE);
             return Err(IdeError::cancelled());
         }
@@ -375,12 +410,14 @@ impl Lines {
 
     /// Waits for the child to exit and returns how it exited. Fails, after killing it, when
     /// `cancel` fires first.
-    pub fn finish(mut self, cancel: &CancellationToken) -> IdeResult<std::process::ExitStatus> {
+    pub fn finish(mut self, cancel: &CancellationToken) -> IdeResult<ExitStatus> {
         let status = loop {
             if let Some(status) = self.child.try_wait()? {
+                self.started.ended(status);
                 break status;
             }
             if cancel.is_cancelled() {
+                self.started.stopped("cancelled");
                 terminate_tree(&mut self.child, KILL_GRACE);
                 return Err(IdeError::cancelled());
             }
@@ -411,6 +448,50 @@ mod tests {
             let _ = tx.send(work());
         });
         rx.recv_timeout(limit).unwrap_or_else(|_| panic!("did not return within {limit:?}"))
+    }
+
+    /// What `work` writes to the log at level debug, without the times.
+    fn logged(work: impl FnOnce()) -> String {
+        #[derive(Clone, Default)]
+        struct Buffer(Arc<Mutex<Vec<u8>>>);
+        impl Write for Buffer {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().extend_from_slice(bytes);
+                Ok(bytes.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let buffer = Buffer::default();
+        let writer = buffer.clone();
+        let log = tracing_subscriber::fmt()
+            .with_max_level(tracing::Level::DEBUG)
+            .with_ansi(false)
+            .with_writer(move || writer.clone())
+            .finish();
+        tracing::subscriber::with_default(log, work);
+        String::from_utf8(buffer.0.lock().clone()).unwrap()
+    }
+
+    #[test]
+    fn the_log_has_how_a_run_ended_and_the_arguments_only_where_asked() {
+        let cancel = CancellationToken::new();
+        let run = logged(|| {
+            TOOL.run(sh("exit 3"), LONG, None).unwrap();
+        });
+        assert!(run.contains("sh ended") && run.contains("status=exit status: 3"), "{run}");
+        assert!(!run.contains("exit 3"), "the arguments of a tool may hold a secret: {run}");
+
+        let stream = logged(|| {
+            TOOL.with_args_in_log().stream(sh("exit 4"), &cancel, &mut |_, _| {}).unwrap();
+        });
+        assert!(stream.contains(r#"args=["-c", "exit 4"]"#) && stream.contains("status=exit status: 4"), "{stream}");
+
+        let late = logged(|| {
+            assert!(TOOL.run(sh("sleep 30"), Duration::from_millis(20), None).is_err());
+        });
+        assert!(late.contains("sh stopped: no answer in time"), "{late}");
     }
 
     fn kill_recorded_pid(pid_file: &std::path::Path) {

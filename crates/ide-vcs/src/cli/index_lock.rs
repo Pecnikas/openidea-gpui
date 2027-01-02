@@ -103,11 +103,13 @@ pub(super) fn run_raw_env_once(
     }
     add_args(&mut cmd, args);
     tracing::debug!(?args, "git");
+    let started = std::time::Instant::now();
     let refresh = IndexRefresh::before(root, args, env);
     let mut session = CommandSession::start(&mut cmd);
     // Uncapped: a mutating command's output is its result.
     let mut out =
         capture_with_stdout(cmd, stdin, cancel, StdoutSink::Buffer { max: usize::MAX }, usize::MAX, true, "git")?;
+    tracing::debug!(?args, code = ?out.code, ms = started.elapsed().as_millis() as u64, "git ended");
     session.finish(out.code == Some(0), &String::from_utf8_lossy(&out.stderr));
     refresh.after();
     if diffs_outside_a_repository(args, &out)

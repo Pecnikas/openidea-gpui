@@ -6,7 +6,7 @@ use ide_core::{CancellationToken, IdeResult};
 use std::process::Command;
 use std::time::{Duration, Instant};
 
-pub(crate) const ADB: CliTool = CliTool::new("adb", Decoding::ToolOutput);
+pub(crate) const ADB: CliTool = CliTool::new("adb", Decoding::ToolOutput).with_args_in_log();
 /// `xcrun simctl`, named in its own errors (macOS only).
 pub(crate) const XCRUN: CliTool = CliTool::new("xcrun", Decoding::ToolOutput);
 

@@ -153,6 +153,7 @@ fn stream_command(
     cmd.stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
     own_group(&mut cmd);
     tracing::debug!(?args, "git (streaming)");
+    let started = std::time::Instant::now();
     let mut session = CommandSession::start(&mut cmd);
     let mut child = cmd.spawn().map_err(spawn_error)?;
     let tree = ChildTree::follow(&child);
@@ -212,6 +213,7 @@ fn stream_command(
         }
         std::thread::sleep(Duration::from_millis(10));
     };
+    tracing::debug!(?args, %status, ms = started.elapsed().as_millis() as u64, "git (streaming) ended");
     for r in readers {
         let _ = r.join();
     }

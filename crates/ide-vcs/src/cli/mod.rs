@@ -263,7 +263,9 @@ fn run_capture(
     add_args(&mut cmd, args).envs(env.iter().copied());
     let refresh = IndexRefresh::before(root, args, env);
     let mut session = CommandSession::start(&mut cmd);
+    let started = Instant::now();
     let out = capture_command(cmd, stdin, cancel, max, "git")?;
+    tracing::debug!(?args, code = ?out.code, ms = started.elapsed().as_millis() as u64, "git ended");
     session.finish(out.code == Some(0), &String::from_utf8_lossy(&out.stderr));
     refresh.after();
     Ok(out)
