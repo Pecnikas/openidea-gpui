@@ -43,12 +43,12 @@ impl Git {
         untracked: bool,
         cx: &mut Context<Self>,
     ) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         self.after_saving(
             move |this, cx| {
-                if this.busy.is_some() {
+                if this.occupied(cx) {
                     return;
                 }
                 let task = this.backend.call_trusted(cx, move |host, w| async move {
@@ -61,12 +61,12 @@ impl Git {
     }
 
     pub fn apply_stash(&mut self, stash: Stash, pop: bool, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         self.after_saving(
             move |this, cx| {
-                if this.busy.is_some() {
+                if this.occupied(cx) {
                     return;
                 }
                 let task = this.backend.call_trusted(cx, move |host, w| async move {
@@ -97,7 +97,7 @@ impl Git {
     }
 
     fn drop_stash(&mut self, stash: Stash, cx: &mut Context<Self>) {
-        if self.busy.is_some() {
+        if self.occupied(cx) {
             return;
         }
         let task = self
