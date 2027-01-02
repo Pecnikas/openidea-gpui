@@ -4,14 +4,16 @@
 //!
 //! GitLab compares the redirect URI exactly, so the port is fixed ([`REDIRECT_PORT`]); the OAuth
 //! application on the server must list [`redirect_uri`], be non-confidential, and have the
-//! `api` and `read_user` scopes. gitlab.com uses the application id built in with
+//! `api` and `read_user` scopes. Where no browser can reach that address, the device flow (GitLab 17.9)
+//! shows a code to type on the server's page instead. gitlab.com uses the application id built in with
 //! `OPENIDEA_GITLAB_OAUTH_APP_ID`, a self-hosted instance the id the user enters.
 
 use crate::account::Credential;
 use crate::client::{Client, Connection};
 use base64::Engine as _;
 use ide_core::{CancellationToken, IdeError, IdeResult};
-use serde_json::Value;
+pub use ide_http::oauth::{DeviceCode, Refusal, now};
+use ide_http::oauth::{Tokens, poll_device, post, start_device, tokens_of};
 use sha2::{Digest, Sha256};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -157,63 +159,82 @@ pub fn callback_outcome(target: &str, state: &str) -> Option<IdeResult<String>> 
     Some(get("code").filter(|c| !c.is_empty()).ok_or_else(|| IdeError::invalid("GitLab sent no authorization code")))
 }
 
-fn credential_of(token: &Value) -> IdeResult<Credential> {
-    let access_token = token
-        .get("access_token")
-        .and_then(Value::as_str)
-        .ok_or_else(|| IdeError::invalid("GitLab sent no access token"))?
-        .to_owned();
-    let refresh_token = token.get("refresh_token").and_then(Value::as_str).map(str::to_owned);
-    let expires_at =
-        match (token.get("created_at").and_then(Value::as_i64), token.get("expires_in").and_then(Value::as_i64)) {
-            (Some(c), Some(e)) => Some(c + e),
-            (None, Some(e)) => Some(now() + e),
-            _ => None,
-        };
-    Ok(Credential::OAuth { access_token, refresh_token, expires_at })
+impl From<Tokens> for Credential {
+    fn from(t: Tokens) -> Self {
+        Self::OAuth { access_token: t.access_token, refresh_token: t.refresh_token, expires_at: t.expires_at }
+    }
 }
 
-pub fn now() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+/// The OAuth endpoints of a server.
+pub struct OAuth {
+    client: Client,
+    app_id: String,
 }
 
-/// Exchanges the code for a token.
-pub async fn exchange(
-    server: &str,
-    ca_pem: Option<&str>,
-    app_id: &str,
-    code: &str,
-    verifier: &str,
-    redirect_uri: &str,
-) -> IdeResult<Credential> {
-    let client =
-        Client::new(&Connection { server: server.to_owned(), ca_pem: ca_pem.map(str::to_owned), credential: None })?;
-    let token = client
-        .post_form(
-            "oauth/token",
-            &[
-                ("client_id", app_id),
-                ("code", code),
-                ("grant_type", "authorization_code"),
-                ("redirect_uri", redirect_uri),
-                ("code_verifier", verifier),
-            ],
-        )
-        .await?;
-    credential_of(&token)
+impl OAuth {
+    pub fn new(server: &str, ca_pem: Option<&str>, app_id: &str) -> IdeResult<Self> {
+        let conn = Connection { server: server.to_owned(), ca_pem: ca_pem.map(str::to_owned), credential: None };
+        Ok(Self { client: Client::new(&conn)?, app_id: app_id.to_owned() })
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("{}/oauth/{path}", self.client.server())
+    }
+
+    /// Exchanges the code of the browser's redirect for a token.
+    pub async fn exchange(&self, code: &str, verifier: &str, redirect_uri: &str) -> IdeResult<Credential> {
+        let form = [
+            ("client_id", self.app_id.as_str()),
+            ("code", code),
+            ("grant_type", "authorization_code"),
+            ("redirect_uri", redirect_uri),
+            ("code_verifier", verifier),
+        ];
+        let answer = post(self.client.http(), &self.url("token"), &form).await.map_err(IdeError::from)?;
+        Ok(tokens_of(&answer).map_err(IdeError::from)?.into())
+    }
+
+    /// Asks for a code to type on the server's page.
+    pub async fn start_device(&self) -> IdeResult<DeviceCode> {
+        let (url, page) = (self.url("authorize_device"), self.url("device"));
+        start_device(self.client.http(), &url, &self.app_id, SCOPES, &page).await.map_err(|e| match e {
+            Refusal::Failed(e) if e.message.ends_with("answered 404") => {
+                IdeError::unavailable("This GitLab cannot sign in with a code: it needs GitLab 17.9 or later")
+            }
+            other => other.into(),
+        })
+    }
+
+    /// Waits until the user has typed the code.
+    pub async fn wait_device(&self, code: &DeviceCode, cancel: &CancellationToken) -> IdeResult<Credential> {
+        Ok(poll_device(self.client.http(), &self.url("token"), &self.app_id, code, cancel).await?.into())
+    }
+
+    /// New tokens for `refresh_token`; both old ones end. GitLab documents the redirect address as required,
+    /// also for a token that did not come through it.
+    pub async fn refresh(&self, refresh_token: &str) -> Result<Credential, Refusal> {
+        let redirect = redirect_uri(REDIRECT_PORT);
+        let extra = [("redirect_uri", redirect.as_str())];
+        let url = self.url("token");
+        let tokens = ide_http::oauth::refresh(self.client.http(), &url, &self.app_id, refresh_token, &extra).await?;
+        Ok(tokens.into())
+    }
+
+    /// Ends the tokens of an OAuth sign-in. A personal access token is never withdrawn: other programs may use it.
+    pub async fn revoke(&self, credential: &Credential) -> IdeResult<()> {
+        let Credential::OAuth { access_token, refresh_token, .. } = credential else { return Ok(()) };
+        // The refresh token first: it could bring new ones.
+        for token in refresh_token.iter().chain([access_token]) {
+            let form = [("client_id", self.app_id.as_str()), ("token", token.as_str())];
+            post(self.client.http(), &self.url("revoke"), &form).await.map_err(IdeError::from)?;
+        }
+        Ok(())
+    }
 }
 
-/// A new access token for `refresh_token`.
-pub async fn refresh(server: &str, ca_pem: Option<&str>, app_id: &str, refresh_token: &str) -> IdeResult<Credential> {
-    let client =
-        Client::new(&Connection { server: server.to_owned(), ca_pem: ca_pem.map(str::to_owned), credential: None })?;
-    let token = client
-        .post_form(
-            "oauth/token",
-            &[("client_id", app_id), ("refresh_token", refresh_token), ("grant_type", "refresh_token")],
-        )
-        .await?;
-    credential_of(&token)
+/// Where the user can withdraw the access of apps.
+pub fn access_page(server: &str) -> String {
+    format!("{}/-/user_settings/applications", server.trim_end_matches('/'))
 }
 
 #[cfg(test)]
@@ -272,17 +293,5 @@ mod tests {
         }
         let code = tokio::time::timeout(Duration::from_secs(30), waiting).await.unwrap().unwrap();
         assert_eq!(code.unwrap(), "abc");
-    }
-
-    #[test]
-    fn token_answers_become_credentials() {
-        let c = credential_of(&serde_json::json!({
-            "access_token": "a", "refresh_token": "r", "expires_in": 7200, "created_at": 1000, "token_type": "Bearer"
-        }))
-        .unwrap();
-        assert_eq!(
-            c,
-            Credential::OAuth { access_token: "a".into(), refresh_token: Some("r".into()), expires_at: Some(8200) }
-        );
     }
 }

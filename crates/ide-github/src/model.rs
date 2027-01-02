@@ -580,6 +580,7 @@ pub fn classify_failure(message: &str) -> GhAvailability {
         || lower.contains("authentication required")
         || lower.contains("bad credentials")
         || lower.contains("http 401")
+        || lower.starts_with("sign in to ")
     {
         GhAvailability::NotLoggedIn { message }
     } else if lower.contains("none of the git remotes")

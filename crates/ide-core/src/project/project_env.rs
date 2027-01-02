@@ -13,20 +13,49 @@ use std::time::Duration;
 
 pub type Changes = Arc<Vec<(OsString, Option<OsString>)>>;
 
-/// Missing keyring credentials for an explicit login must not turn into Automatic.
-#[derive(Default, PartialEq, Eq)]
-enum GitHubAccount {
-    #[default]
-    Automatic,
-    SignedIn(OsString),
-    Unavailable,
+/// Gives the current token of a GitHub account, asked for each call and never kept: tokens live for hours.
+/// `refused` is a token the server has just answered 401 to, so another one is wanted.
+pub type TokenSource = Arc<dyn Fn(Option<&str>) -> crate::IdeResult<String> + Send + Sync>;
+
+/// Who talks to GitHub for an account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum GitHubVia {
+    /// An account of the GitHub CLI: `gh` makes the calls.
+    Cli,
+    /// An account signed in to in the IDE at this server (`https://github.com`), which makes the calls itself.
+    Ide { server: String },
+}
+
+/// An account the IDE's GitHub calls run as.
+#[derive(Clone)]
+pub struct GitHubLogin {
+    pub login: String,
+    pub via: GitHubVia,
+    pub token: TokenSource,
+}
+
+/// What one git command gets so that it authenticates to GitHub.
+#[derive(Default)]
+pub struct GitAccess {
+    pub env: Vec<(OsString, OsString)>,
+    /// What `env` refers to is withdrawn when this is dropped, at the end of the command.
+    pub guard: Option<Box<dyn std::any::Any + Send + Sync>>,
+}
+
+/// The GitHub accounts of a project. It is asked at each call, so signing in or out needs no second step.
+pub trait GitHubAccess: Send + Sync {
+    /// Equal for the same choice of accounts.
+    fn key(&self) -> String;
+    /// The account for the repositories on `host`; `None` leaves it to `gh` and its own active account.
+    /// An error when the chosen account is not signed in: no other may take its place.
+    fn login(&self, host: &str) -> crate::IdeResult<Option<GitHubLogin>>;
+    fn git(&self) -> GitAccess;
 }
 
 struct Entry {
     root: PathBuf,
     direnv: Vec<(OsString, Option<OsString>)>,
-    github: GitHubAccount,
-    git_credentials: Vec<(OsString, OsString)>,
+    github: Option<Arc<dyn GitHubAccess>>,
     developer_dir: Option<OsString>,
     android_sdk: Option<AndroidSdk>,
     /// The project root whose `.envrc` Android SDK this entry follows (agent worktrees, which
@@ -42,8 +71,7 @@ impl Entry {
         Self {
             root,
             direnv: Vec::new(),
-            github: GitHubAccount::Automatic,
-            git_credentials: Vec::new(),
+            github: None,
             developer_dir: None,
             android_sdk: None,
             android_follows: None,
@@ -54,8 +82,8 @@ impl Entry {
     }
 
     fn rebuild(&mut self) {
-        // The project's GitHub token is not here: only the IDE's GitHub operations get it
-        // ([`github_token`], [`git_env`]), not every process started in the project.
+        // The project's GitHub account is not here: only the IDE's GitHub operations use it
+        // ([`github_access`]), not every process started in the project.
         let mut combined = self.direnv.clone();
         // The project's chosen Xcode overrides a `DEVELOPER_DIR` from `.envrc`: it is set for this project only.
         if let Some(dir) = &self.developer_dir {
@@ -73,8 +101,7 @@ impl Entry {
     fn is_idle_empty(&self) -> bool {
         !self.loading
             && self.direnv.is_empty()
-            && self.github == GitHubAccount::Automatic
-            && self.git_credentials.is_empty()
+            && self.github.is_none()
             && self.developer_dir.is_none()
             && self.android_sdk.is_none()
             && self.android_follows.is_none()
@@ -181,7 +208,7 @@ pub fn settle(root: &Path) {
 }
 
 /// `root` has no direnv environment of its own any more (no `.envrc`, closed, or not trusted).
-/// Preserves any project-scoped GitHub token until [`remove_all`] or [`set_github_account`].
+/// Preserves the project's GitHub accounts until [`remove_all`] or [`set_github_access`].
 pub fn remove(root: &Path) {
     let mut entries = entries();
     if let Some(idx) = entries.iter().position(|e| e.root == root) {
@@ -197,42 +224,25 @@ pub fn remove(root: &Path) {
     SETTLED.notify_all();
 }
 
-/// Sets or clears the GitHub account chosen for `root`: the token the IDE's own `gh` calls in it
-/// run with ([`github_token`]) and the environment its git commands get so they authenticate to
-/// GitHub as that account ([`git_env`]). Processes of the project get neither. Returns whether
-/// the account changed.
-pub fn set_github_account(root: &Path, token: Option<OsString>, git: Vec<(OsString, OsString)>) -> bool {
-    match token.filter(|t| !t.is_empty()) {
-        Some(token) => set_github(root, GitHubAccount::SignedIn(token), git),
-        None => set_github(root, GitHubAccount::Automatic, Vec::new()),
-    }
-}
-
-/// Keep the selected account unavailable until its credentials are restored
-/// or the user explicitly switches to Automatic.
-pub fn set_github_unavailable(root: &Path, git: Vec<(OsString, OsString)>) -> bool {
-    set_github(root, GitHubAccount::Unavailable, git)
-}
-
-fn set_github(root: &Path, account: GitHubAccount, git: Vec<(OsString, OsString)>) -> bool {
+/// Sets or clears the GitHub accounts of `root`: the IDE's own GitHub calls and git commands in it use
+/// them ([`github_access`]), processes of the project do not. Returns whether the choice changed.
+pub fn set_github_access(root: &Path, access: Option<Arc<dyn GitHubAccess>>) -> bool {
     let mut entries = entries();
+    let key = access.as_ref().map(|a| a.key());
     let idx = match entries.iter().position(|e| e.root == root) {
-        Some(idx) if entries[idx].github == account && entries[idx].git_credentials == git => return false,
+        Some(idx) if entries[idx].github.as_ref().map(|a| a.key()) == key => return false,
         Some(idx) => idx,
-        None if account == GitHubAccount::Automatic => return false,
+        None if access.is_none() => return false,
         None => {
             entries.push(Entry::new(root.to_path_buf()));
             entries.len() - 1
         }
     };
-    let entry = &mut entries[idx];
-    let changed = entry.github != account;
-    (entry.github, entry.git_credentials) = (account, git);
-    entry.rebuild();
-    if entry.is_idle_empty() {
+    entries[idx].github = access;
+    if entries[idx].is_idle_empty() {
         entries.remove(idx);
     }
-    changed
+    true
 }
 
 const DEVELOPER_DIR: &str = "DEVELOPER_DIR";
@@ -336,25 +346,12 @@ pub fn set_android_sdk_following(root: &Path, sdk: Option<AndroidSdk>, follows: 
     true
 }
 
-/// The token of the GitHub account chosen for the innermost project holding `dir`, if any: the
-/// `GH_TOKEN` of the IDE's `gh` calls there.
-pub fn github_token(dir: &Path) -> crate::IdeResult<Option<OsString>> {
-    match find(&entries(), dir).map(|entry| &entry.github) {
-        Some(GitHubAccount::Unavailable) => Err(crate::IdeError::unavailable(
-            "The selected GitHub account is unavailable. Sign in with gh or choose another account in Settings.",
-        )),
-        Some(GitHubAccount::SignedIn(token)) => Ok(Some(token.clone())),
-        _ => Ok(None),
-    }
+/// The GitHub accounts of the innermost project holding `dir`, if any.
+pub fn github_access(dir: &Path) -> Option<Arc<dyn GitHubAccess>> {
+    find(&entries(), dir).and_then(|entry| entry.github.clone())
 }
 
-/// What the IDE's git commands in `dir` get on top of their environment so GitHub authenticates
-/// them as the project's chosen account (empty without one).
-pub fn git_env(dir: &Path) -> Vec<(OsString, OsString)> {
-    find(&entries(), dir).map(|e| e.git_credentials.clone()).unwrap_or_default()
-}
-
-/// Removes both direnv and project GitHub token entries for `root` (project closed or untrusted).
+/// Removes both the direnv and the GitHub account entries for `root` (project closed or untrusted).
 pub fn remove_all(root: &Path) {
     let mut entries = entries();
     entries.retain(|e| e.root != root);
@@ -557,31 +554,41 @@ mod tests {
         remove(root);
     }
 
+    struct Work;
+
+    impl GitHubAccess for Work {
+        fn key(&self) -> String {
+            "work".into()
+        }
+        fn login(&self, host: &str) -> crate::IdeResult<Option<GitHubLogin>> {
+            let token: TokenSource = Arc::new(|_| Ok("gho_work".into()));
+            Ok((host == "github.com").then(|| GitHubLogin { login: "work".into(), via: GitHubVia::Cli, token }))
+        }
+        fn git(&self) -> GitAccess {
+            GitAccess::default()
+        }
+    }
+
     #[test]
     fn the_github_account_reaches_github_operations_but_not_project_processes() {
         let root = Path::new("/openidea-test-env/gh-project");
         let worktrees = Path::new("/openidea-test-env/gh-project.worktrees");
-        let git = vec![(OsString::from("GIT_CONFIG_COUNT"), OsString::from("2"))];
-        assert!(set_github_account(root, Some("gho_work".into()), git.clone()));
-        assert!(!set_github_account(root, Some("gho_work".into()), git.clone()), "idempotent");
-        assert!(set_github_account(worktrees, Some("gho_work".into()), git.clone()));
+        assert!(set_github_access(root, Some(Arc::new(Work))));
+        assert!(!set_github_access(root, Some(Arc::new(Work))), "idempotent");
+        assert!(set_github_access(worktrees, Some(Arc::new(Work))));
         remove(root); // no `.envrc` in `root`
         assert!(for_dir(&root.join("src")).is_empty(), "a test or terminal gets no GH_TOKEN");
         assert!(for_dir(&worktrees.join("task-1")).is_empty());
-        assert_eq!(github_token(&worktrees.join("task-1")).unwrap(), Some("gho_work".into()));
-        assert_eq!(git_env(&root.join("src")), git);
+        let access = github_access(&worktrees.join("task-1")).unwrap();
+        assert_eq!((access.login("github.com").unwrap().unwrap().token)(None).unwrap(), "gho_work");
+        assert!(access.login("ghe.example.com").unwrap().is_none());
 
         // A `.envrc` still sets what it sets.
         set(root, vec![change("GH_TOKEN", Some("gho_from_envrc")), change("FOO", Some("bar"))]);
         assert_eq!(*for_dir(root), [change("GH_TOKEN", Some("gho_from_envrc")), change("FOO", Some("bar"))]);
 
-        assert!(set_github_unavailable(worktrees, git.clone()));
-        assert!(github_token(&worktrees.join("task-1")).is_err());
-        assert!(for_dir(worktrees).is_empty());
-        assert_eq!(git_env(worktrees), git);
-        assert!(set_github_account(worktrees, None, git));
-        assert!(github_token(worktrees).unwrap().is_none());
-        assert!(git_env(worktrees).is_empty());
+        assert!(set_github_access(worktrees, None));
+        assert!(github_access(worktrees).is_none());
 
         remove_all(root);
         remove_all(worktrees);

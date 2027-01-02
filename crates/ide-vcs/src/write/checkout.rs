@@ -374,3 +374,35 @@ pub(crate) fn restore_rebase_checkout(
         Ok(())
     })
 }
+
+/// Switches to the local branch `name` at `tip`, a commit that was fetched: creates the branch there, or
+/// fast-forwards the one that exists. `upstream`, a remote (or URL) and the full name of a ref there, is recorded
+/// for a branch that has none.
+pub(crate) fn switch_to_fetched(r: &Repo, name: &str, tip: &str, upstream: (&str, &str)) -> IdeResult<()> {
+    check_rev(name)?;
+    check_rev(tip)?;
+    let output = |args: &[&str]| cli::run_raw(r.root(), args, None);
+    let local = output(&["rev-parse", "-q", "--verify", &format!("refs/heads/{name}^{{commit}}")])?;
+    if local.code == Some(0) {
+        let at = local.stdout_str().trim().to_owned();
+        let ancestor = |a: &str, b: &str| output(&["merge-base", "--is-ancestor", a, b]).map(|o| o.code == Some(0));
+        let behind = at != tip && ancestor(&at, tip)?;
+        if at != tip && !behind && !ancestor(tip, &at)? {
+            return Err(IdeError::invalid(format!(
+                "The local branch {name} has commits that the fetched one does not. Rename it, or merge the two first."
+            )));
+        }
+        run(r.root(), &["switch", name], None)?;
+        if behind {
+            run(r.root(), &["merge", "--ff-only", tip], None)?;
+        }
+    } else {
+        run(r.root(), &["switch", "--no-track", "-c", name, tip], None)?;
+    }
+    let setting = |key: &str| format!("branch.{name}.{key}");
+    if output(&["config", "--get", &setting("merge")])?.code != Some(0) {
+        run(r.root(), &["config", &setting("remote"), upstream.0], None)?;
+        run(r.root(), &["config", &setting("merge"), upstream.1], None)?;
+    }
+    Ok(())
+}

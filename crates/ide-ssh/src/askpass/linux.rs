@@ -7,6 +7,9 @@ use std::os::unix::net::{SocketAddr, UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
 
+/// How long an answer may take: an account's token may have to be renewed first.
+const ANSWER: Duration = Duration::from_secs(90);
+
 fn address(port: u16) -> io::Result<SocketAddr> {
     SocketAddr::from_abstract_name(format!("openidea-git-{port}"))
 }
@@ -47,9 +50,9 @@ pub(super) fn start(port: u16, helper: &Path) -> io::Result<tokio::sync::oneshot
                 };
                 let Ok((socket, _)) = accepted else { break };
                 let Some(pid) = socket.peer_cred().ok().and_then(|c| c.pid()) else { continue };
-                let Some(transport) = transport_peer(pid as u32, &helper) else { continue };
+                let transport = transport_peer(pid as u32, &helper);
                 tokio::spawn(async move {
-                    let _ = tokio::time::timeout(Duration::from_secs(5), respond(socket, transport)).await;
+                    let _ = tokio::time::timeout(ANSWER, respond(socket, transport)).await;
                 });
             }
         })
@@ -57,22 +60,34 @@ pub(super) fn start(port: u16, helper: &Path) -> io::Result<tokio::sync::oneshot
     Ok(stop)
 }
 
-async fn respond(mut socket: tokio::net::UnixStream, transport: PathBuf) -> io::Result<()> {
+async fn respond(mut socket: tokio::net::UnixStream, transport: Option<PathBuf>) -> io::Result<()> {
     let mut line = String::new();
     tokio::io::BufReader::new((&mut socket).take(16 * 1024)).read_line(&mut line).await?;
     let (ticket, prompt): (String, String) = serde_json::from_str(&line)?;
-    if !SCOPED.lock().get(&ticket).is_some_and(|entry| entry.transports.contains(&transport)) {
-        return Ok(());
+    let trusted = {
+        let tickets = SCOPED.lock();
+        let Some(entry) = tickets.get(&ticket) else { return Ok(()) };
+        // No secret: that a prompt is about another server may be said to anyone.
+        if matches!(entry.answer(&prompt), Scoped::OtherServer) {
+            Err(Response { answer: None, other_server: true })
+        } else if transport.is_some_and(|t| entry.transports.contains(&t)) {
+            Ok(())
+        } else {
+            return Ok(());
+        }
+    };
+    if let Err(other) = trusted {
+        return socket.write_all(&serde_json::to_vec(&other)?).await;
     }
-    let answer = scoped_answer(&ticket, &prompt);
-    socket.write_all(&serde_json::to_vec(&Response { answer })?).await
+    let answer = tokio::task::spawn_blocking(move || scoped(&ticket, &prompt)).await.unwrap_or_default();
+    socket.write_all(&serde_json::to_vec(&answer)?).await
 }
 
-pub(super) fn ask(port: u16, ticket: &str, prompt: &str) -> io::Result<Option<String>> {
+pub(super) fn ask(port: u16, ticket: &str, prompt: &str) -> io::Result<Response> {
     let mut socket = UnixStream::connect_addr(&address(port)?)?;
-    socket.set_read_timeout(Some(Duration::from_secs(6)))?;
+    socket.set_read_timeout(Some(ANSWER + Duration::from_secs(1)))?;
     writeln!(socket, "{}", serde_json::to_string(&(ticket, prompt))?)?;
     let mut line = String::new();
     BufReader::new(socket).read_line(&mut line)?;
-    Ok(serde_json::from_str::<Response>(&line)?.answer)
+    Ok(serde_json::from_str::<Response>(&line)?)
 }

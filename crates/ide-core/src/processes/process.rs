@@ -8,6 +8,8 @@ use std::process::{Child, Command};
 
 /// A short-lived, single-use credential for one Git HTTPS operation.
 pub const ASKPASS_SCOPE_ENV: &str = "OPENIDEA_ASKPASS_SCOPE";
+/// Ends a ticket that leaves the prompts of servers it is not about to the saved passwords and the user.
+pub const ASKPASS_SCOPE_OPEN: &str = "+";
 pub const ASKPASS_PORT_ENV: &str = "OPENIDEA_ASKPASS_PORT";
 /// The IDE's askpass helper may answer with saved credentials only.
 pub const ASKPASS_SILENT_ENV: &str = "OPENIDEA_ASKPASS_SILENT";

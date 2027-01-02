@@ -701,10 +701,10 @@ fn apply_written(
         host.apply_git_executable();
     }
     if key == "vcs" || key == "vcs.github" || key.starts_with("vcs.github.") {
-        let affected = affected();
+        let (affected, github) = (affected(), host.github.clone());
         host.runtime.spawn_blocking(move || {
             for project in affected {
-                crate::github_auth::apply_to_project(&project);
+                crate::github_auth::apply_to_project(&github, &project);
             }
         });
     }
@@ -855,7 +855,7 @@ pub(crate) fn apply_contributed_structure(host: &Host, project: &Arc<Project>) {
     });
 }
 
-/// Reads the GitHub CLI (`gh`) keyring accounts and which account applies to `window`'s project.
+/// Reads the GitHub accounts (of the GitHub CLI and those signed in to in the IDE) and which account applies to `window`'s project.
 #[command(trust = outside_restricted)]
 pub async fn gh_project_account_status(
     host: &Arc<Host>,
@@ -864,9 +864,10 @@ pub async fn gh_project_account_status(
     host.require_trust_if_project(window)?;
     let current = host.project(window).ok().filter(|p| !p.light);
     let global_account = host.global_settings.effective().vcs.github.account;
+    let github = host.github.clone();
     host.blocking(move || match current {
-        Some(project) => Ok(crate::github_auth::project_status(&project)),
-        None => Ok(crate::github_auth::global_status(global_account)),
+        Some(project) => Ok(crate::github_auth::project_status(&github, &project)),
+        None => Ok(crate::github_auth::global_status(&github, global_account)),
     })
     .await
 }
@@ -891,9 +892,10 @@ pub async fn gh_set_project_account(
     let sink = host.window_sink(window);
     sink.emit(IdeEvent::SettingsChanged { key: "vcs.github.account".into() });
     let global_account = host.global_settings.effective().vcs.github.account;
+    let github = host.github.clone();
     host.blocking(move || match current {
-        Some(project) => Ok(crate::github_auth::project_status(&project)),
-        None => Ok(crate::github_auth::global_status(global_account)),
+        Some(project) => Ok(crate::github_auth::project_status(&github, &project)),
+        None => Ok(crate::github_auth::global_status(&github, global_account)),
     })
     .await
 }

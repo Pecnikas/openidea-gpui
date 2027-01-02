@@ -22,6 +22,7 @@ pub(crate) use branch::{
 };
 pub(crate) use checkout::{
     checkout, checkout_affected_files, checkout_with, merge_affected_files, restore_head, restore_rebase_checkout,
+    switch_to_fetched,
 };
 pub use commit::PendingChange;
 pub(crate) use commit::{

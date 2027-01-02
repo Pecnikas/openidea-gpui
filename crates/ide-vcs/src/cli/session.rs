@@ -16,6 +16,20 @@ pub fn set_git_command_observer(env_name: &'static str, observer: GitCommandObse
 pub(super) struct CommandSession {
     pub(super) id: u64,
     observer: Option<GitCommandObserver>,
+    /// Withdraws what the command authenticated to GitHub with.
+    _github: Option<Box<dyn std::any::Any + Send + Sync>>,
+}
+
+/// Lets a project's GitHub account authenticate the command, unless the command came with credentials of its
+/// own. Every command gets it: a checkout can download LFS objects, and a partial clone any object.
+fn github_access(cmd: &mut Command) -> Option<Box<dyn std::any::Any + Send + Sync>> {
+    let access = ide_core::project_env::github_access(cmd.get_current_dir()?)?;
+    if cmd.get_envs().any(|(key, value)| key == "GIT_CONFIG_COUNT" && value.is_some()) {
+        return None;
+    }
+    let git = access.git();
+    cmd.envs(git.env);
+    git.guard
 }
 
 impl CommandSession {
@@ -27,7 +41,7 @@ impl CommandSession {
             cmd.env(env_name, id.to_string());
             observer
         });
-        Self { id, observer }
+        Self { id, observer, _github: github_access(cmd) }
     }
 
     pub(super) fn finish(&mut self, success: bool, stderr: &str) {

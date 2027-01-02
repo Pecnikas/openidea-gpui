@@ -38,7 +38,11 @@ struct Route {
     status: u16,
     headers: Vec<(String, String)>,
     body: String,
+    /// Answers in place of `status` and `body`.
+    answer: Option<Answer>,
 }
+
+type Answer = Arc<dyn Fn(&Recorded) -> (u16, String) + Send + Sync>;
 
 #[derive(Default)]
 struct State {
@@ -115,7 +119,22 @@ impl MockServer {
             status,
             headers: headers.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
             body: body.to_owned(),
+            answer: None,
         });
+        self
+    }
+
+    /// Answers `method target` with what `answer` makes of each request, in turn.
+    pub fn on_each(
+        &self,
+        method: &str,
+        target: &str,
+        answer: impl Fn(&Recorded) -> (u16, String) + Send + Sync + 'static,
+    ) -> &Self {
+        self.on(method, target, 200, "");
+        if let Some(route) = self.state.lock().unwrap().routes.last_mut() {
+            route.answer = Some(Arc::new(answer));
+        }
         self
     }
 
@@ -165,15 +184,22 @@ async fn serve(mut stream: tokio::net::TcpStream, state: Arc<Mutex<State>>) {
     let path = target.split('?').next().unwrap_or_default().to_owned();
     let route = {
         let mut st = state.lock().unwrap();
-        st.requests.push(Recorded { method: method.clone(), target: target.clone(), headers, body });
-        st.routes
+        let request = Recorded { method: method.clone(), target: target.clone(), headers, body };
+        st.requests.push(request.clone());
+        let route = st
+            .routes
             .iter()
             .rev()
             .find(|r| r.method == method && if r.target.contains('?') { r.target == target } else { r.target == path })
-            .cloned()
+            .cloned();
+        route.map(|r| (r, request))
     };
     let (status, extra, body) = match route {
-        Some(r) => (r.status, r.headers, r.body),
+        Some((Route { answer: Some(answer), headers, .. }, request)) => {
+            let (status, body) = answer(&request);
+            (status, headers, body)
+        }
+        Some((r, _)) => (r.status, r.headers, r.body),
         None => (404, Vec::new(), r#"{"message":"404 Not Found"}"#.to_owned()),
     };
     let content_type = if body.trim_start().starts_with(['{', '[']) { "application/json" } else { "text/plain" };

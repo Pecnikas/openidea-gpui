@@ -1,16 +1,25 @@
 [package]
 name = "ide-github"
-description = "GitHub pull requests through the gh CLI"
+description = "GitHub through its API or the gh CLI: repositories, pull requests, sign-in"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
 
 [dependencies]
 ide-core.workspace = true
+ide-http.workspace = true
+ide-ssh.workspace = true
 ide-vcs.workspace = true
+parking_lot.workspace = true
+reqwest.workspace = true
 serde.workspace = true
 serde_json.workspace = true
+tokio.workspace = true
 tracing.workspace = true
 
 [dev-dependencies]
 ide-core = { workspace = true, features = ["testing"] }
+# `mock::MockServer`, a local HTTP server that answers from routes.
+ide-gitlab = { workspace = true, features = ["mock"] }
+dunce.workspace = true
+tempfile.workspace = true

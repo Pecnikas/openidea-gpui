@@ -1,6 +1,7 @@
 #[path = "../common/mod.rs"]
 mod common;
 
+mod forge_sign_in;
 mod ij_svn_roots;
 mod svn;
 mod trust_git_binary;

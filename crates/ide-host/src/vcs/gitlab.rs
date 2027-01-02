@@ -7,13 +7,15 @@
 //! server without any setting. A project with no matching account simply has no GitLab features.
 
 use crate::Host;
-use crate::agent_secrets::{AgentSecrets, Kept};
+use crate::agent_secrets::Kept;
+use crate::forge_tokens::{ForgeTokens, NoToken, Renewable, sign_in_again};
+use crate::github_accounts::SignedOut;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_gitlab::{Account, AccountList, AuthMethod, Client, Connection, Credential, GitLabRemote, User};
-use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
 #[derive(Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -26,11 +28,28 @@ struct Stored {
 }
 
 pub struct GitLab {
+    shared: Arc<Shared>,
+}
+
+/// What renewing a token needs, which goes on when the window that asked has closed.
+struct Shared {
     file: PathBuf,
-    tokens: AgentSecrets,
-    lock: Mutex<()>,
-    /// One OAuth refresh at a time: GitLab revokes a refresh token once it is used.
-    refreshing: tokio::sync::Mutex<()>,
+    tokens: ForgeTokens,
+}
+
+impl Renewable for Credential {
+    fn access(&self) -> &str {
+        Credential::access(self)
+    }
+    fn can_renew(&self) -> bool {
+        matches!(self, Self::OAuth { refresh_token: Some(_), .. })
+    }
+    fn ends_soon(&self) -> bool {
+        self.needs_refresh(ide_gitlab::oauth::now())
+    }
+    fn has_ended(&self) -> bool {
+        matches!(self, Self::OAuth { expires_at: Some(at), .. } if *at <= ide_gitlab::oauth::now())
+    }
 }
 
 /// A project's GitLab side: the account and the project path on its server.
@@ -58,6 +77,20 @@ fn credential_key(id: &str) -> String {
     format!("gitlab/{id}")
 }
 
+/// The OAuth application to sign in with: the one typed, else the one built in for gitlab.com.
+fn application_id(server: &str, typed: &str) -> IdeResult<String> {
+    let id = match typed.trim() {
+        "" => ide_gitlab::oauth::builtin_app_id(server).unwrap_or_default(),
+        id => id,
+    };
+    if id.is_empty() {
+        return Err(IdeError::invalid(
+            "enter the application ID of an OAuth application on the server (Admin › Applications or User Settings › Applications)",
+        ));
+    }
+    Ok(id.to_owned())
+}
+
 /// Read once, so a later change to the file cannot silently change an account's trust.
 async fn load_ca(path: &str) -> IdeResult<Option<String>> {
     use std::io::Read as _;
@@ -81,16 +114,7 @@ async fn load_ca(path: &str) -> IdeResult<Option<String>> {
     .await
 }
 
-impl GitLab {
-    pub fn new(data_dir: &Path) -> Self {
-        Self {
-            file: data_dir.join("gitlab-accounts.json"),
-            tokens: AgentSecrets::named(data_dir, "gitlab-tokens"),
-            lock: Mutex::new(()),
-            refreshing: tokio::sync::Mutex::new(()),
-        }
-    }
-
+impl Shared {
     fn read(&self) -> Stored {
         match std::fs::read(&self.file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
@@ -102,7 +126,7 @@ impl GitLab {
     }
 
     fn edit<T>(&self, f: impl FnOnce(&mut Stored) -> T) -> IdeResult<T> {
-        let _g = self.lock.lock();
+        let _one = self.tokens.lock("accounts");
         let mut stored = match std::fs::read(&self.file) {
             Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
                 IdeError::invalid(format!("{} cannot be read, fix or remove it first: {e}", self.file.display()))
@@ -119,6 +143,67 @@ impl GitLab {
         Ok(out)
     }
 
+    /// Stores a renewed credential only while the account is still listed, checked under the
+    /// lock removal edits the list with.
+    fn store_renewed(&self, id: &str, credential: &Credential) -> IdeResult<()> {
+        self.edit(|s| {
+            let account = s.list.accounts.iter_mut().find(|a| a.id == id);
+            let account = account.ok_or_else(|| IdeError::not_found("the GitLab account was removed"))?;
+            account.signed_out = false;
+            self.tokens.store(&credential_key(id), credential).map(drop)
+        })?
+    }
+
+    /// The credential of the account `id`, renewed when it ends soon or the server has refused the access token
+    /// `refused`. Blocks.
+    fn current(&self, runtime: &tokio::runtime::Handle, id: &str, refused: Option<&str>) -> IdeResult<Credential> {
+        let account = self.read().list.get(id).cloned();
+        let account = account.ok_or_else(|| IdeError::not_found("the GitLab account was removed"))?;
+        if account.signed_out {
+            return Err(sign_in_again(&account.label()));
+        }
+        let renew = |now: &Credential| {
+            let (Credential::OAuth { refresh_token: Some(refresh), .. }, Some(app)) =
+                (now, account.oauth_app_id.as_deref())
+            else {
+                return Err(ide_gitlab::oauth::Refusal::Refused {
+                    code: "no application".into(),
+                    message: String::new(),
+                });
+            };
+            let oauth = ide_gitlab::oauth::OAuth::new(&account.server, account.ca_pem.as_deref(), app)
+                .map_err(ide_gitlab::oauth::Refusal::Failed)?;
+            runtime.block_on(oauth.refresh(refresh))
+        };
+        match self.tokens.current(&credential_key(id), refused, renew, |new| self.store_renewed(id, new)) {
+            Ok(credential) => Ok(credential),
+            Err(NoToken::Failed(e)) => Err(e),
+            Err(NoToken::SignIn) => {
+                let marked =
+                    self.edit(|s| s.list.accounts.iter_mut().filter(|a| a.id == id).for_each(|a| a.signed_out = true));
+                if let Err(e) = marked {
+                    tracing::warn!("GitLab accounts: {}", e.message);
+                }
+                Err(sign_in_again(&account.label()))
+            }
+        }
+    }
+}
+
+impl GitLab {
+    pub fn new(data_dir: &Path) -> Self {
+        let tokens = ForgeTokens::new(data_dir, "gitlab-tokens");
+        Self { shared: Arc::new(Shared { file: data_dir.join("gitlab-accounts.json"), tokens }) }
+    }
+
+    fn read(&self) -> Stored {
+        self.shared.read()
+    }
+
+    fn edit<T>(&self, f: impl FnOnce(&mut Stored) -> T) -> IdeResult<T> {
+        self.shared.edit(f)
+    }
+
     pub fn accounts(&self) -> AccountList {
         self.read().list
     }
@@ -128,17 +213,16 @@ impl GitLab {
     }
 
     pub fn credential(&self, id: &str) -> Option<Credential> {
-        serde_json::from_str(&self.tokens.get(&credential_key(id))?).ok()
+        self.shared.tokens.get(&credential_key(id))
     }
 
     fn store_credential(&self, id: &str, credential: &Credential) -> IdeResult<Kept> {
-        let json = serde_json::to_string(credential).map_err(|e| IdeError::internal(e.to_string()))?;
-        self.tokens.set(&credential_key(id), &json)
+        self.shared.tokens.store(&credential_key(id), credential)
     }
 
     /// Where tokens went when the credential store refused them.
     pub fn local_token_file(&self) -> &Path {
-        self.tokens.local_file()
+        self.shared.tokens.local_file()
     }
 
     /// Saves `account` with `credential`: an account of the same user on the same server is
@@ -166,7 +250,7 @@ impl GitLab {
     }
 
     /// Removes the account, then its credential: a refresh finishing later finds the account
-    /// gone and stores nothing ([`Self::store_refreshed`]).
+    /// gone and stores nothing.
     pub fn remove(&self, id: &str) -> IdeResult<()> {
         self.edit(|s| {
             s.list.accounts.retain(|a| a.id != id);
@@ -175,18 +259,35 @@ impl GitLab {
             }
             s.projects.retain(|_, a| a != id);
         })?;
-        self.tokens.delete(&credential_key(id));
+        self.shared.tokens.delete(&credential_key(id));
         Ok(())
     }
 
-    /// Stores a refreshed credential only while the account is still listed, checked under the
-    /// lock removal edits the list with.
-    fn store_refreshed(&self, id: &str, credential: &Credential) -> IdeResult<()> {
-        let _g = self.lock.lock();
-        if self.read().list.get(id).is_none() {
-            return Err(IdeError::not_found("the GitLab account was removed"));
-        }
-        self.store_credential(id, credential).map(|_| ())
+    /// Log Out: withdraws the tokens of an OAuth sign-in at the server and removes the account, the latter in any
+    /// case. A personal access token is only forgotten here: other programs may use it.
+    pub async fn sign_out(&self, id: &str) -> IdeResult<SignedOut> {
+        let account = self.account(id).ok_or_else(|| IdeError::not_found("no such GitLab account"))?;
+        let (gitlab, removed) = (Self { shared: self.shared.clone() }, id.to_owned());
+        let credential = crate::ops::blocking(move || {
+            let key = credential_key(&removed);
+            // A renewal under way ends first: it would bring new tokens.
+            let _one = gitlab.shared.tokens.lock(&key);
+            let credential = gitlab.shared.tokens.read::<Credential>(&key);
+            gitlab.remove(&removed).map(|()| credential)
+        })
+        .await?;
+        let (Some(credential @ Credential::OAuth { .. }), Some(app)) = (credential, account.oauth_app_id.as_deref())
+        else {
+            return Ok(SignedOut::Withdrawn);
+        };
+        let oauth = ide_gitlab::oauth::OAuth::new(&account.server, account.ca_pem.as_deref(), app)?;
+        Ok(match oauth.revoke(&credential).await {
+            Ok(()) => SignedOut::Withdrawn,
+            Err(e) => {
+                tracing::warn!("{} could not withdraw the access: {}", account.label(), e.message);
+                SignedOut::DeletedHere { page: ide_gitlab::oauth::access_page(&account.server) }
+            }
+        })
     }
 
     pub fn set_default(&self, id: &str) -> IdeResult<()> {
@@ -218,32 +319,35 @@ impl GitLab {
         })
     }
 
-    /// A client for `account`, refreshing an expiring OAuth token first.
+    /// A client for `account`. An OAuth token is renewed when it is about to end, and once more when the server
+    /// refuses it.
     pub async fn client(&self, account: &Account) -> IdeResult<Client> {
-        let mut credential = self.credential(&account.id).ok_or_else(|| {
-            IdeError::new(
+        if self.credential(&account.id).is_none() {
+            return Err(IdeError::new(
                 ide_core::error::ErrorKind::PermissionDenied,
                 format!("No token is saved for {}; sign in again", account.label()),
-            )
-        })?;
-        if credential.needs_refresh(ide_gitlab::oauth::now()) {
-            let _one = self.refreshing.lock().await;
-            // Another caller may have refreshed it while this one waited.
-            credential = self.credential(&account.id).unwrap_or(credential);
-            if credential.needs_refresh(ide_gitlab::oauth::now())
-                && let (Credential::OAuth { refresh_token: Some(refresh), .. }, Some(app)) =
-                    (&credential, account.oauth_app_id.as_deref())
-            {
-                credential =
-                    ide_gitlab::oauth::refresh(&account.server, account.ca_pem.as_deref(), app, refresh).await?;
-                self.store_refreshed(&account.id, &credential)?;
-            }
+            ));
         }
-        Client::new(&Connection {
+        let credential = self.current(&account.id, None).await?;
+        let client = Client::new(&Connection {
             server: account.server.clone(),
             ca_pem: account.ca_pem.clone(),
             credential: Some(credential),
-        })
+        })?;
+        let (shared, id) = (self.shared.clone(), account.id.clone());
+        Ok(client.with_renewal(Arc::new(move |refused| {
+            let gitlab = Self { shared: shared.clone() };
+            let id = id.clone();
+            Box::pin(async move { gitlab.current(&id, Some(refused)).await })
+        })))
+    }
+
+    /// [`Shared::current`] on a thread of its own, which finishes also when this future is dropped: a renewal
+    /// that nobody reads would lose the account its tokens.
+    async fn current(&self, id: &str, refused: Option<String>) -> IdeResult<Credential> {
+        let (shared, id) = (self.shared.clone(), id.to_owned());
+        let runtime = tokio::runtime::Handle::current();
+        crate::ops::blocking(move || shared.current(&runtime, &id, refused.as_deref())).await
     }
 
     /// Reads who the credential belongs to and its scopes: the account to save.
@@ -271,6 +375,7 @@ impl GitLab {
             scopes,
             ca_pem,
             oauth_app_id,
+            signed_out: false,
         })
     }
 
@@ -305,23 +410,39 @@ impl GitLab {
     ) -> IdeResult<(Account, Kept)> {
         let server = ide_gitlab::normalize_server(server)?;
         let ca_pem = load_ca(ca_file).await?;
-        let app_id = app_id.trim();
-        if app_id.is_empty() {
-            return Err(IdeError::invalid(
-                "enter the application ID of an OAuth application on the server (Admin › Applications or User Settings › Applications)",
-            ));
-        }
+        let app_id = application_id(&server, app_id)?;
         let loopback = ide_gitlab::oauth::Loopback::bind(ide_gitlab::oauth::REDIRECT_PORT).await?;
         let redirect = ide_gitlab::oauth::redirect_uri(loopback.port());
         let pkce = ide_gitlab::oauth::pkce();
-        open(&ide_gitlab::oauth::authorize_url(&server, app_id, &redirect, &pkce));
+        open(&ide_gitlab::oauth::authorize_url(&server, &app_id, &redirect, &pkce));
         let wait = loopback.code(&pkce.state, cancel);
         let code = tokio::time::timeout(std::time::Duration::from_secs(600), wait)
             .await
             .map_err(|_| IdeError::new(ide_core::error::ErrorKind::TimedOut, "the browser sign-in took too long"))??;
-        let credential =
-            ide_gitlab::oauth::exchange(&server, ca_pem.as_deref(), app_id, &code, &pkce.verifier, &redirect).await?;
-        let account = Self::identify(&server, ca_pem, AuthMethod::OAuth, &credential, Some(app_id.to_owned())).await?;
+        let oauth = ide_gitlab::oauth::OAuth::new(&server, ca_pem.as_deref(), &app_id)?;
+        let credential = oauth.exchange(&code, &pkce.verifier, &redirect).await?;
+        let account = Self::identify(&server, ca_pem, AuthMethod::OAuth, &credential, Some(app_id)).await?;
+        self.save(account, &credential)
+    }
+
+    /// Signs in without a browser on this machine or with the redirect's port taken (GitLab 17.9): `show` is given
+    /// the code to type and the page of the server to type it on.
+    pub async fn login_device(
+        &self,
+        server: &str,
+        app_id: &str,
+        ca_file: &str,
+        show: impl FnOnce(&ide_gitlab::oauth::DeviceCode),
+        cancel: &CancellationToken,
+    ) -> IdeResult<(Account, Kept)> {
+        let server = ide_gitlab::normalize_server(server)?;
+        let ca_pem = load_ca(ca_file).await?;
+        let app_id = application_id(&server, app_id)?;
+        let oauth = ide_gitlab::oauth::OAuth::new(&server, ca_pem.as_deref(), &app_id)?;
+        let code = oauth.start_device().await?;
+        show(&code);
+        let credential = oauth.wait_device(&code, cancel).await?;
+        let account = Self::identify(&server, ca_pem, AuthMethod::OAuth, &credential, Some(app_id)).await?;
         self.save(account, &credential)
     }
 
@@ -447,11 +568,27 @@ impl GitAuth {
 
 /// The GitLab project of the window's primary repository, if an account serves one of its remotes.
 pub async fn project_link(host: &Host, window: &str) -> IdeResult<Option<ProjectLink>> {
-    let project = host.project(window)?;
-    let root = project.repos().primary().map(|r| r.root().to_path_buf());
+    let project_root = host.project_root(window)?;
+    // In the window of a project on another machine, that one names the repository; the calls are made here.
+    let root = match host.remote_link() {
+        Some(_) => {
+            let roots = crate::ops::vcs::vcs_roots(host, window).await?;
+            roots.into_iter().find(|r| r.kind == ide_vcs::VcsKind::Git).map(|r| r.root.0)
+        }
+        None => host.project(window)?.repos().primary().map(|r| r.root().to_path_buf()),
+    };
     let Some(root) = root else { return Ok(None) };
     let remotes = crate::ops::vcs::vcs_remotes(host, window, Some(root.clone())).await.unwrap_or_default();
-    Ok(link_for(&host.gitlab, &project.root, &root, &remotes))
+    Ok(link_for(&host.gitlab, &project_root, &root, &remotes))
+}
+
+/// Refuses what needs the project's files or Git with an account's token, in the window of a project on another
+/// machine: the tokens stay here.
+fn needs_project_here(host: &Host, what: &str) -> IdeResult<()> {
+    match host.remote_link() {
+        Some(_) => Err(IdeError::unavailable(format!("{what} is not available for a project on another machine yet"))),
+        None => Ok(()),
+    }
 }
 
 pub(crate) fn link_for(
@@ -609,6 +746,7 @@ pub async fn share(
     cancel: CancellationToken,
     on_output: impl Fn(String) + Send + 'static,
 ) -> IdeResult<ide_gitlab::Project> {
+    needs_project_here(host, "Share Project on GitLab")?;
     host.require_trust(window)?;
     host.ensure_git_enabled(window)?;
     let project = host.project(window)?;
@@ -727,6 +865,7 @@ pub async fn fetch_merge_request(
     from_fork: bool,
     cancel: CancellationToken,
 ) -> IdeResult<String> {
+    needs_project_here(host, "Checking out a merge request")?;
     let link = project_link(host, window)
         .await?
         .ok_or_else(|| IdeError::unavailable("No GitLab account serves this project's remotes"))?;
@@ -780,6 +919,7 @@ pub async fn apply_suggestion(
     suggestion: ide_gitlab::Suggestion,
 ) -> IdeResult<()> {
     use std::path::Component;
+    needs_project_here(host, "Applying a suggestion")?;
     host.require_trust(window)?;
     let link = project_link(host, window)
         .await?
@@ -899,6 +1039,7 @@ mod tests {
             scopes: vec![],
             ca_pem: None,
             oauth_app_id: Some("app".into()),
+            signed_out: false,
         };
         let expired =
             Credential::OAuth { access_token: "old".into(), refresh_token: Some("r1".into()), expires_at: Some(10) };
@@ -950,6 +1091,7 @@ mod tests {
             scopes: vec![],
             ca_pem: None,
             oauth_app_id: Some("app".into()),
+            signed_out: false,
         };
         let expired =
             Credential::OAuth { access_token: "old".into(), refresh_token: Some("r1".into()), expires_at: Some(10) };
@@ -979,6 +1121,7 @@ mod tests {
             scopes: vec![],
             ca_pem: ca_pem.map(str::to_owned),
             oauth_app_id: None,
+            signed_out: false,
         }
     }
 
@@ -1268,6 +1411,7 @@ B/IH5NMS4kiErbD5AiEA4Wk0F+vxMVJd7sengAP1g8tF/qxaLfK1xNwN8AVElc8=
             scopes: vec![],
             ca_pem: Some(ca_pem.clone()),
             oauth_app_id: None,
+            signed_out: false,
         };
         gl.save(account, connection.credential.as_ref().unwrap()).unwrap();
         std::fs::write(&file, "untrusted replacement").unwrap();
@@ -1310,6 +1454,7 @@ B/IH5NMS4kiErbD5AiEA4Wk0F+vxMVJd7sengAP1g8tF/qxaLfK1xNwN8AVElc8=
             scopes: vec!["api".into()],
             ca_pem: None,
             oauth_app_id: None,
+            signed_out: false,
         };
         host.gitlab.save(account, &Credential::Token { token: "glpat-clone-secret".into() }).unwrap();
         let url = format!("file://{}", origin.display());
@@ -1379,6 +1524,7 @@ B/IH5NMS4kiErbD5AiEA4Wk0F+vxMVJd7sengAP1g8tF/qxaLfK1xNwN8AVElc8=
             scopes: vec!["api".into()],
             ca_pem: None,
             oauth_app_id: None,
+            signed_out: false,
         };
         host.gitlab.save(account, &Credential::Token { token: "glpat-share-secret".into() }).unwrap();
         let request = |name: &str, remote: &str| ShareRequest {
@@ -1732,6 +1878,7 @@ print(answer)
             scopes: vec!["api".into()],
             ca_pem: None,
             oauth_app_id: None,
+            signed_out: false,
         };
         host.gitlab.save(account, &Credential::Token { token: "t".into() }).unwrap();
         let request = ShareRequest {
@@ -1821,6 +1968,7 @@ print(answer)
             scopes: vec!["api".into()],
             ca_pem: None,
             oauth_app_id: None,
+            signed_out: false,
         };
         host.gitlab.save(account, &Credential::Token { token: "t".into() }).unwrap();
         let request = ShareRequest {
@@ -1871,6 +2019,7 @@ print(answer)
             scopes: vec![],
             ca_pem: None,
             oauth_app_id: None,
+            signed_out: false,
         };
         gl.save(account, &Credential::Token { token: "t".into() }).unwrap();
         let remotes =
@@ -1977,6 +2126,7 @@ print(answer)
             scopes: vec!["api".into()],
             ca_pem: None,
             oauth_app_id: None,
+            signed_out: false,
         };
         host.gitlab.save(account, &Credential::Token { token: "t".into() }).unwrap();
         let suggestion = || ide_gitlab::Suggestion { above: 0, below: 0, lines: vec!["TWO".into()] };

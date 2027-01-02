@@ -1478,9 +1478,9 @@ impl Host {
             self.environment.spawn_post_start(cmd, project.root.clone(), project.sink.clone());
         }
         if project.is_trusted() {
-            let p = project.clone();
+            let (p, github) = (project.clone(), self.github.clone());
             self.runtime.spawn_blocking(move || {
-                crate::github_auth::apply_to_project(&p);
+                crate::github_auth::apply_to_project(&github, &p);
             });
         }
         crate::ops::sdk::container_python::ensure(self, &project);

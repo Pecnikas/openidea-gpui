@@ -89,14 +89,19 @@ fn run_streaming_command(
     for (k, v) in env {
         cmd.env(k, v);
     }
-    if env.iter().any(|(key, _)| *key == ide_core::process::ASKPASS_SCOPE_ENV) {
+    let ticket = env.iter().find(|(key, _)| *key == ide_core::process::ASKPASS_SCOPE_ENV).map(|(_, value)| *value);
+    if let Some(ticket) = ticket {
         // Git's environment takes precedence over even command-scoped sslVerify
         // and sslCAInfo. A forge account always requires verified TLS.
         cmd.env_remove("GIT_SSL_NO_VERIFY").env_remove("GIT_SSL_CAINFO").env_remove("GIT_SSL_CAPATH");
         // Scoped Linux requests use the authenticated local transport. Neither
         // Git nor its hooks need the unrelated interactive askpass server key.
         #[cfg(target_os = "linux")]
-        cmd.env_remove("OPENIDEA_ASKPASS_TOKEN");
+        if !ticket.to_string_lossy().ends_with(ide_core::process::ASKPASS_SCOPE_OPEN) {
+            cmd.env_remove("OPENIDEA_ASKPASS_TOKEN");
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = ticket;
     }
     if silent {
         suppress_credential_prompts(&mut cmd);

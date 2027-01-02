@@ -1,19 +1,34 @@
-//! GitHub pull requests through the `gh` CLI. Authentication is gh's own
-//! (`gh auth login`); the repository is resolved by gh from the project's remotes.
+//! GitHub: repositories, pull requests and sign-in. An account signed in to in the IDE is served by the API
+//! client of this crate ([`api`]), an account of the GitHub CLI by `gh`; [`Target`] chooses between them.
 //!
 //! Every function blocks; callers run them off the UI / command threads.
 
 #![cfg_attr(not(test), deny(clippy::unwrap_used, clippy::todo, clippy::dbg_macro))]
 
 mod account;
+mod api;
+mod checkout;
 mod model;
+pub mod oauth;
+mod queries;
+mod repository;
+pub mod review;
 
-pub use account::{GhAccountRepo, GhAccountRepos, account_repositories, parse_account_repos};
+pub use account::{
+    GhAccountRepo, GhAccountRepos, NewRepository, account_repositories, create_repository, gh_clones_over_ssh,
+    organizations, parse_account_repos, repositories, repository_exists, signed_in_user,
+};
+pub use api::Server;
+pub use checkout::{PrHead, checkout_head, pull_request_head};
 pub use model::*;
+pub use queries::graphql;
+pub use repository::{Found, GITHUB_COM, RepoId, Target, find, of_root};
 
-use ide_core::cli_process::{CliTool, Decoding, Input, Stream};
+use ide_core::cli_process::{CliTool, Decoding, Input};
+use ide_core::project_env::TokenSource;
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_vcs::Repo;
+use repository::Via;
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -30,7 +45,19 @@ pub fn gh_executable() -> Option<PathBuf> {
     ide_core::tool_path::find_gh_executable()
 }
 
-fn command(root: &Path, args: &[&str]) -> IdeResult<Command> {
+/// Runs `gh` in `root` with `input` on its standard input. `token` is one for github.com: a call to another
+/// server never gets it. Texts of the user go through `input`: other users of the machine can read arguments.
+fn gh(root: &Path, token: Option<&TokenSource>, args: &[&str], input: Option<&str>) -> IdeResult<String> {
+    let out = gh_output(root, token, args, input)?;
+    if out.success { Ok(out.stdout) } else { Err(failure(&out.stderr, &out.stdout)) }
+}
+
+fn gh_output(
+    root: &Path,
+    token: Option<&TokenSource>,
+    args: &[&str],
+    input: Option<&str>,
+) -> IdeResult<ide_core::cli_process::Output> {
     let exe =
         gh_executable().ok_or_else(|| IdeError::unavailable("gh executable not found; install the GitHub CLI"))?;
     let mut cmd = Command::new(exe);
@@ -42,25 +69,11 @@ fn command(root: &Path, args: &[&str]) -> IdeResult<Command> {
         .env("NO_COLOR", "1")
         .env("CLICOLOR", "0")
         .env("GIT_TERMINAL_PROMPT", "0");
-    project_account(&mut cmd, root, args)?;
+    if let Some(token) = token {
+        cmd.env("GH_TOKEN", token(None)?).env_remove("GITHUB_TOKEN");
+    }
     tracing::debug!(?args, "gh");
-    Ok(cmd)
-}
-
-/// The project's chosen GitHub account (Settings › GitHub) is passed to gh here, for the IDE's own
-/// calls only: processes of the project do not get its token.
-fn project_account(cmd: &mut Command, root: &Path, args: &[&str]) -> IdeResult<()> {
-    // Enterprise API requests use their own authentication, including when
-    // the github.com login configured in this project is unavailable.
-    if args.first() == Some(&"api")
-        && args.windows(2).any(|a| a[0] == "--hostname" && !a[1].eq_ignore_ascii_case("github.com"))
-    {
-        return Ok(());
-    }
-    if let Some(token) = ide_core::project_env::github_token(root)? {
-        cmd.env("GH_TOKEN", token).env_remove("GITHUB_TOKEN");
-    }
-    Ok(())
+    GH.run_with_input(cmd, input.map(Input::Threaded), QUICK, None)
 }
 
 fn failure(stderr: &str, stdout: &str) -> IdeError {
@@ -79,28 +92,53 @@ fn failure(stderr: &str, stdout: &str) -> IdeError {
     }
 }
 
-fn run(root: &Path, args: &[&str]) -> IdeResult<String> {
-    let out = GH.run(command(root, args)?, QUICK, None)?;
-    if out.success { Ok(out.stdout) } else { Err(failure(&out.stderr, &out.stdout)) }
+/// What a call to a list returns.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Pages {
+    One,
+    /// Every page, one after the other or as an array of pages: gh before 2.48 knows only the former.
+    Joined,
+    /// The array of all pages.
+    Listed,
 }
 
-fn run_streaming(
-    root: &Path,
-    args: &[&str],
-    cancel: &CancellationToken,
-    on_output: &dyn Fn(String),
-) -> IdeResult<String> {
-    let mut stdout = String::new();
-    let (ok, stderr) = GH.stream(command(root, args)?, cancel, &mut |stream, line| {
-        if stream == Stream::Stdout {
-            stdout.push_str(&line);
-            stdout.push('\n');
+impl Target {
+    /// A call to the API of the target's server; the body of its answer. `{owner}` and `{repo}` in `endpoint`
+    /// stand for the target's repository.
+    pub(crate) fn call(&self, method: &str, endpoint: &str, body: Option<&str>, pages: Pages) -> IdeResult<String> {
+        let endpoint = match endpoint.contains("{owner}") || endpoint.contains("{repo}") {
+            true => endpoint.replace("{owner}", &self.repo()?.owner).replace("{repo}", &self.repo()?.name),
+            false => endpoint.to_owned(),
+        };
+        let token = match &self.via {
+            Via::Api(api) => return api.call(method, &endpoint, body, pages != Pages::One),
+            Via::Gh(token) => token.as_ref(),
+        };
+        let mut args = vec!["api", "--hostname", &self.host, "--method", method, &endpoint];
+        if body.is_some() {
+            args.extend(["--input", "-"]);
         }
-        if !line.trim().is_empty() {
-            on_output(line);
+        match pages {
+            Pages::One => {}
+            Pages::Joined => args.push("--paginate"),
+            Pages::Listed => args.extend(["--paginate", "--slurp"]),
         }
-    })?;
-    if ok { Ok(stdout) } else { Err(failure(&stderr.join("\n"), &stdout)) }
+        let mut out = gh_output(&self.root, token, &args, body)?;
+        // Recent gh refuses plain-text bodies with terminal escape sequences (coloured Actions job
+        // logs) unless allowed; older gh lacks the flag. Only a GET is safe to send twice.
+        if !out.success && method.eq_ignore_ascii_case("GET") && refused_escape_sequences(&out.stderr) {
+            args.insert(1, "--allow-escape-sequences");
+            out = gh_output(&self.root, token, &args, body)?;
+        }
+        if out.success { Ok(out.stdout) } else { Err(failure(&out.stderr, &out.stdout)) }
+    }
+
+    /// `gh <command> … --repo <host>/<owner>/<name>`.
+    fn gh_command(&self, token: Option<&TokenSource>, args: &[&str]) -> IdeResult<String> {
+        let repo = self.repo()?.with_host();
+        let args: Vec<&str> = args.iter().copied().chain(["--repo", &repo]).collect();
+        gh(&self.root, token, &args, None)
+    }
 }
 
 fn parse<T>(r: serde_json::Result<T>) -> IdeResult<T> {
@@ -115,37 +153,42 @@ fn trusted_repo(root: &Path) -> IdeResult<Repo> {
     Ok(repo)
 }
 
-/// Whether gh is installed and signed in, and which GitHub repository `root` maps to.
+/// Which GitHub repository `root` maps to and whether its account works.
 pub fn availability(root: &Path) -> GhAvailability {
+    match Target::of(root) {
+        Ok(target) => availability_of(&target),
+        Err(e) => match classify_failure(&e.message) {
+            GhAvailability::NotGitHub { message } => GhAvailability::NotGitHub { message },
+            _ if gh_executable().is_none() && e.kind != ide_core::error::ErrorKind::PermissionDenied => {
+                GhAvailability::NotInstalled
+            }
+            other => other,
+        },
+    }
+}
+
+pub fn availability_of(target: &Target) -> GhAvailability {
+    let token = match &target.via {
+        Via::Api(_) => return queries::availability(target),
+        Via::Gh(token) => token.as_ref(),
+    };
     if gh_executable().is_none() {
         return GhAvailability::NotInstalled;
     }
     let (repo, login) = std::thread::scope(|s| {
         let repo = s.spawn(|| {
-            let cmd = command(root, &["repo", "view", "--json", REPO_FIELDS])?;
-            GH.run(cmd, QUICK, None)
+            let name = target.repo()?.with_host();
+            gh(&target.root, token, &["repo", "view", &name, "--json", REPO_FIELDS], None)
         });
-        let login = s.spawn(|| run(root, &["api", "user", "--jq", ".login"]));
+        let login = s.spawn(|| signed_in_user(target));
         (repo.join(), login.join())
     });
-    let login = login.ok().and_then(Result::ok).map(|l| l.trim().to_owned()).filter(|l| !l.is_empty());
     match repo {
-        Ok(Ok(out)) if out.success => match parse_repo(&out.stdout) {
-            Ok(repo) => {
-                // The login above is github.com's; an Enterprise repository has its own.
-                let login = match url_host(&repo.url).filter(|h| !h.eq_ignore_ascii_case("github.com")) {
-                    Some(host) => run(root, &["api", "--hostname", host, "user", "--jq", ".login"])
-                        .ok()
-                        .map(|l| l.trim().to_owned())
-                        .filter(|l| !l.is_empty()),
-                    None => login,
-                };
-                GhAvailability::Ready { repo, login }
-            }
+        Ok(Ok(text)) => match parse_repo(&text) {
+            Ok(repo) => GhAvailability::Ready { repo, login: login.ok().and_then(Result::ok) },
             Err(e) => GhAvailability::Error { message: format!("unexpected gh output: {e}") },
         },
-        Ok(Ok(out)) => classify_failure(if out.stderr.trim().is_empty() { &out.stdout } else { &out.stderr }),
-        Ok(Err(e)) => GhAvailability::Error { message: e.message },
+        Ok(Err(e)) => classify_failure(&e.message),
         Err(_) => GhAvailability::Error { message: "gh check panicked".into() },
     }
 }
@@ -208,27 +251,39 @@ pub fn list_args(q: &PrListQuery) -> Vec<String> {
     args
 }
 
-pub fn list(root: &Path, q: &PrListQuery) -> IdeResult<Vec<PullRequestSummary>> {
-    let args = list_args(q);
-    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-    parse(parse_list(&run(root, &refs)?))
+/// The filters of `q` other than the state, as GitHub's search takes them.
+pub(crate) fn search_terms(q: &PrListQuery) -> String {
+    let own = [
+        (q.author_me, "author:@me"),
+        (q.assignee_me, "assignee:@me"),
+        (q.review_requested, "review-requested:@me"),
+        (true, q.search.trim()),
+    ];
+    own.into_iter().filter(|(on, text)| *on && !text.is_empty()).map(|(_, text)| text).collect::<Vec<_>>().join(" ")
 }
 
-pub fn view(root: &Path, number: u32) -> IdeResult<PullRequestDetails> {
-    let n = number.to_string();
-    parse(parse_view(&run(root, &["pr", "view", &n, "--json", VIEW_FIELDS])?))
+pub fn list(target: &Target, q: &PrListQuery) -> IdeResult<Vec<PullRequestSummary>> {
+    let token = match &target.via {
+        Via::Api(_) => return queries::list(target, q),
+        Via::Gh(token) => token.as_ref(),
+    };
+    let args = list_args(q);
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    parse(parse_list(&target.gh_command(token, &refs)?))
+}
+
+pub fn view(target: &Target, number: u32) -> IdeResult<PullRequestDetails> {
+    let token = match &target.via {
+        Via::Api(_) => return queries::view(target, number),
+        Via::Gh(token) => token.as_ref(),
+    };
+    parse(parse_view(&target.gh_command(token, &["pr", "view", &number.to_string(), "--json", VIEW_FIELDS])?))
 }
 
 /// Inline review comments of a pull request (every page).
-pub fn review_comments(root: &Path, number: u32) -> IdeResult<Vec<PrReviewComment>> {
+pub fn review_comments(target: &Target, number: u32) -> IdeResult<Vec<PrReviewComment>> {
     let path = format!("repos/{{owner}}/{{repo}}/pulls/{number}/comments?per_page=100");
-    parse(parse_review_comments(&run(root, &["api", "--paginate", &path])?))
-}
-
-/// `gh pr checkout <n>`: creates / updates a local branch for the pull request and switches to it.
-pub fn checkout(root: &Path, number: u32, cancel: &CancellationToken, on_output: &dyn Fn(String)) -> IdeResult<()> {
-    let n = number.to_string();
-    run_streaming(root, &["pr", "checkout", &n], cancel, on_output).map(drop)
+    parse(parse_review_comments(&target.call("GET", &path, None, Pages::Joined)?))
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -242,29 +297,63 @@ pub struct CreatePullRequest {
     pub push: bool,
 }
 
-/// Creates a pull request from the current branch; returns its URL.
-pub fn create(
+impl CreatePullRequest {
+    pub fn check(&self) -> IdeResult<()> {
+        if self.title.trim().is_empty() {
+            return Err(IdeError::invalid("the title must not be empty"));
+        }
+        if self.base.trim().is_empty() || self.base.starts_with('-') {
+            return Err(IdeError::invalid("choose a base branch"));
+        }
+        Ok(())
+    }
+}
+
+/// The current branch of `root` on GitHub, for a new pull request: pushed first when `push`, with its upstream
+/// recorded.
+pub fn push_head(
     root: &Path,
-    req: &CreatePullRequest,
+    push: bool,
     cancel: &CancellationToken,
     on_output: &dyn Fn(String),
-) -> IdeResult<String> {
-    if req.title.trim().is_empty() {
-        return Err(IdeError::invalid("the title must not be empty"));
-    }
-    if req.base.trim().is_empty() || req.base.starts_with('-') {
-        return Err(IdeError::invalid("choose a base branch"));
-    }
-    if req.push {
-        let repo = trusted_repo(root)?;
+) -> IdeResult<RepoBranch> {
+    let repo = trusted_repo(root)?;
+    if push {
         repo.push(false, true, cancel, on_output)?;
     }
-    let mut args = vec!["pr", "create", "--title", req.title.trim(), "--body", &req.body, "--base", req.base.trim()];
-    if req.draft {
-        args.push("--draft");
-    }
-    let out = run_streaming(root, &args, cancel, on_output)?;
-    Ok(out.lines().map(str::trim).rfind(|l| l.starts_with("http")).unwrap_or_default().to_owned())
+    let branch = repo.current_branch()?.ok_or_else(|| IdeError::invalid("check out the branch to propose first"))?;
+    let setting = |key: &str| repo.config_get(&format!("branch.{branch}.{key}")).ok().flatten();
+    // The name on the server, which can differ from the local one.
+    let name = setting("merge").and_then(|m| m.strip_prefix("refs/heads/").map(str::to_owned));
+    let remote = setting("pushRemote").or_else(|| setting("remote")).unwrap_or_else(|| "origin".into());
+    let remotes = repo.remotes()?;
+    let url = remotes.iter().find(|r| r.name == remote).map_or(remote.as_str(), |r| r.url.as_str());
+    let owner = RepoId::of_remote(&ide_ssh::resolve_ssh_remote_url(url)).map(|id| id.owner);
+    Ok(RepoBranch { owner, branch: name.unwrap_or(branch) })
+}
+
+/// A branch and the owner of the repository it is in, when its remote says so.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RepoBranch {
+    pub owner: Option<String>,
+    pub branch: String,
+}
+
+/// Creates a pull request for `head`, which is on the server already; returns its URL.
+pub fn create(target: &Target, req: &CreatePullRequest, head: &RepoBranch) -> IdeResult<String> {
+    req.check()?;
+    let repo = target.repo()?;
+    let head = match &head.owner {
+        Some(owner) if !owner.eq_ignore_ascii_case(&repo.owner) => format!("{owner}:{}", head.branch),
+        _ => head.branch.clone(),
+    };
+    let body = serde_json::json!({
+        "title": req.title.trim(), "body": req.body, "base": req.base.trim(), "head": head, "draft": req.draft,
+    });
+    let answer = target.call("POST", "repos/{owner}/{repo}/pulls", Some(&body.to_string()), Pages::One)?;
+    let created: serde_json::Value = parse(serde_json::from_str(&answer))?;
+    Ok(created["html_url"].as_str().unwrap_or_default().to_owned())
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -275,82 +364,82 @@ pub enum ReviewEvent {
     Comment,
 }
 
-/// Submits a review (`gh pr review`). Request changes and comment need a body.
-pub fn submit_review(root: &Path, number: u32, event: ReviewEvent, body: &str) -> IdeResult<()> {
+/// Submits a review. Request changes and comment need a body.
+pub fn submit_review(target: &Target, number: u32, event: ReviewEvent, body: &str) -> IdeResult<()> {
     if !matches!(event, ReviewEvent::Approve) && body.trim().is_empty() {
         return Err(IdeError::invalid("write a review comment first"));
     }
-    let n = number.to_string();
-    let flag = match event {
-        ReviewEvent::Approve => "--approve",
-        ReviewEvent::RequestChanges => "--request-changes",
-        ReviewEvent::Comment => "--comment",
-    };
-    let mut args = vec!["pr", "review", &n, flag];
+    let mut review = serde_json::json!({ "event": event.name() });
     if !body.trim().is_empty() {
-        args.push("--body");
-        args.push(body);
+        review["body"] = body.into();
     }
-    run(root, &args).map(drop)
+    let path = format!("repos/{{owner}}/{{repo}}/pulls/{number}/reviews");
+    target.call("POST", &path, Some(&review.to_string()), Pages::One).map(drop)
+}
+
+impl ReviewEvent {
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            ReviewEvent::Approve => "APPROVE",
+            ReviewEvent::RequestChanges => "REQUEST_CHANGES",
+            ReviewEvent::Comment => "COMMENT",
+        }
+    }
 }
 
 /// Adds a conversation comment.
-pub fn add_comment(root: &Path, number: u32, body: &str) -> IdeResult<()> {
+pub fn add_comment(target: &Target, number: u32, body: &str) -> IdeResult<()> {
     if body.trim().is_empty() {
         return Err(IdeError::invalid("the comment is empty"));
     }
-    let n = number.to_string();
-    run(root, &["pr", "comment", &n, "--body", body]).map(drop)
+    let path = format!("repos/{{owner}}/{{repo}}/issues/{number}/comments");
+    target.call("POST", &path, Some(&serde_json::json!({ "body": body }).to_string()), Pages::One).map(drop)
 }
 
-/// A GitHub API call through `gh api`: GraphQL (`endpoint` `graphql`, `body`
-/// `{"query", "variables"}`) or REST (`repos/{owner}/{repo}/…`, gh fills in the
-/// placeholders from the project's remote).
+/// A GitHub API call: GraphQL (`endpoint` `graphql`, `body` `{"query", "variables"}`) or REST
+/// (`repos/{owner}/{repo}/…`, the placeholders stand for the project's repository).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhApiRequest {
     /// `GET`, `POST`, `PATCH`, `PUT`, `DELETE`.
     pub method: String,
     pub endpoint: String,
-    /// JSON request body, sent on stdin.
+    /// JSON request body.
     pub body: Option<String>,
     /// Follow REST `Link` pages; the result is the array of all pages (`--slurp`).
     pub paginate: bool,
-    /// The repository's GitHub host (`ghe.example.com`); none: gh's default host. `gh api`
-    /// doesn't take the host from the remote as `gh pr` does.
+    /// The GitHub host (`ghe.example.com`); none: the host of the project's repository.
     #[serde(default)]
     pub host: Option<String>,
 }
 
 const METHODS: &[&str] = &["GET", "POST", "PATCH", "PUT", "DELETE"];
 
-/// `gh api` arguments for `req`.
-pub fn api_args(req: &GhApiRequest) -> IdeResult<Vec<String>> {
-    let method = req.method.to_ascii_uppercase();
-    if !METHODS.contains(&method.as_str()) {
-        return Err(IdeError::invalid(format!("unsupported HTTP method {}", req.method)));
-    }
-    let endpoint = req.endpoint.trim();
-    if endpoint.is_empty() || endpoint.starts_with('-') || endpoint.contains("://") {
-        return Err(IdeError::invalid(format!("not a GitHub API endpoint: {endpoint}")));
-    }
-    let mut args: Vec<String> = vec!["api".into(), "--method".into(), method, endpoint.into()];
-    if let Some(host) = req.host.as_deref().map(str::trim).filter(|h| !h.is_empty()) {
-        if !is_host(host) {
-            return Err(IdeError::invalid(format!("not a GitHub host: {host}")));
+impl GhApiRequest {
+    /// Refuses what isn't a call to a GitHub API path.
+    pub fn check(&self) -> IdeResult<()> {
+        if !METHODS.iter().any(|m| self.method.eq_ignore_ascii_case(m)) {
+            return Err(IdeError::invalid(format!("unsupported HTTP method {}", self.method)));
         }
-        args.push("--hostname".into());
-        args.push(host.into());
+        let endpoint = self.endpoint.trim();
+        if endpoint.is_empty() || endpoint.starts_with('-') || endpoint.contains("://") {
+            return Err(IdeError::invalid(format!("not a GitHub API endpoint: {endpoint}")));
+        }
+        match self.host() {
+            Some(host) if !is_host(host) => Err(IdeError::invalid(format!("not a GitHub host: {host}"))),
+            _ => Ok(()),
+        }
     }
-    if req.body.is_some() {
-        args.push("--input".into());
-        args.push("-".into());
+
+    /// The host asked for, if any.
+    pub fn host(&self) -> Option<&str> {
+        self.host.as_deref().map(str::trim).filter(|h| !h.is_empty())
     }
-    if req.paginate {
-        args.push("--paginate".into());
-        args.push("--slurp".into());
+
+    /// Whether the endpoint has placeholders for the project's repository.
+    pub fn uses_repository(&self) -> bool {
+        self.endpoint.contains("{owner}") || self.endpoint.contains("{repo}")
     }
-    Ok(args)
 }
 
 /// `host` or `host:port`, as gh's `--hostname` takes it.
@@ -371,21 +460,23 @@ pub fn url_host(url: &str) -> Option<&str> {
     is_host(host).then_some(host)
 }
 
-/// Runs `req`; returns the response body (JSON text, empty for `204 No Content`).
+/// Runs `req` for the project at `root`; returns the response body (JSON text, empty for `204 No Content`).
 pub fn api(root: &Path, req: &GhApiRequest) -> IdeResult<String> {
-    let mut args = api_args(req)?;
-    let run = |args: &[String]| {
-        let refs: Vec<&str> = args.iter().map(String::as_str).collect();
-        GH.run_with_input(command(root, &refs)?, req.body.as_deref().map(Input::Threaded), QUICK, None)
+    req.check()?;
+    let target = match req.host() {
+        Some(host) if !req.uses_repository() => Target::on_host(root, host)?,
+        _ => Target::of(root)?,
     };
-    let mut out = run(&args)?;
-    // Recent gh refuses plain-text bodies with terminal escape sequences (coloured Actions job
-    // logs) unless allowed; older gh lacks the flag. Only a GET is safe to send twice.
-    if !out.success && req.method.eq_ignore_ascii_case("GET") && refused_escape_sequences(&out.stderr) {
-        args.insert(1, "--allow-escape-sequences".into());
-        out = run(&args)?;
+    api_of(&target, req)
+}
+
+pub fn api_of(target: &Target, req: &GhApiRequest) -> IdeResult<String> {
+    req.check()?;
+    if let Some(host) = req.host().filter(|h| !h.eq_ignore_ascii_case(&target.host)) {
+        return Err(IdeError::invalid(format!("the repository is on {}, not on {host}", target.host)));
     }
-    if out.success { Ok(out.stdout) } else { Err(failure(&out.stderr, &out.stdout)) }
+    let pages = if req.paginate { Pages::Listed } else { Pages::One };
+    target.call(&req.method.to_ascii_uppercase(), req.endpoint.trim(), req.body.as_deref(), pages)
 }
 
 fn refused_escape_sequences(stderr: &str) -> bool {
@@ -482,36 +573,5 @@ mod tests {
         std::fs::remove_file(&gh).unwrap();
         assert_eq!(ide_core::tool_path::find_gh_in(None, &search, &[]), None);
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn the_ide_gh_calls_of_a_project_run_as_its_chosen_account() {
-        use super::project_account;
-        use std::path::Path;
-        use std::process::Command;
-        let root = Path::new("/openidea-test-gh/project");
-        let env = |cmd: &Command| -> Vec<(String, Option<String>)> {
-            cmd.get_envs()
-                .map(|(k, v)| (k.to_string_lossy().into_owned(), v.map(|v| v.to_string_lossy().into_owned())))
-                .collect()
-        };
-        let mut outside = Command::new("gh");
-        project_account(&mut outside, root, &[]).unwrap();
-        assert!(env(&outside).is_empty());
-
-        ide_core::project_env::set_github_account(root, Some("gho_bob".into()), Vec::new());
-        let mut cmd = Command::new("gh");
-        cmd.current_dir(root.join("src"));
-        project_account(&mut cmd, &root.join("src"), &[]).unwrap();
-        let got = env(&cmd);
-        let enterprise = ["api", "--hostname", "ghe.example.com", "user"];
-        project_account(&mut outside, root, &enterprise).unwrap();
-        assert!(env(&outside).is_empty());
-        ide_core::project_env::set_github_unavailable(root, Vec::new());
-        assert!(project_account(&mut outside, &root.join("src"), &["pr", "create"]).is_err());
-        project_account(&mut outside, root, &enterprise).unwrap();
-        ide_core::project_env::remove_all(root);
-        assert!(got.contains(&("GH_TOKEN".into(), Some("gho_bob".into()))), "{got:?}");
-        assert!(got.contains(&("GITHUB_TOKEN".into(), None)), "{got:?}");
     }
 }

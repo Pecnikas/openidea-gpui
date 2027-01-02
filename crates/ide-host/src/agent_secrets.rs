@@ -73,6 +73,12 @@ impl AgentSecrets {
         value
     }
 
+    /// As [`Self::get`], but reads the store: another process with the same data directory may have written.
+    pub fn get_again(&self, key: &str) -> Option<String> {
+        self.values.lock().remove(key);
+        self.get(key)
+    }
+
     pub fn set(&self, key: &str, value: &str) -> IdeResult<Kept> {
         let mut values = self.values.lock();
         values.remove(key);

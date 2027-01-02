@@ -35,7 +35,8 @@ pub use env::{android_env, devcontainer, devcontainer_built, environment, shell_
 use env::{direnv, java_runtime, xcode_env};
 use language::{formatter, go_signature, inlined, kotlin_bridge, metals, python_move, python_signature, ts_code_style};
 pub use remote::{daemon, relay, remote_link};
-pub use vcs::{github_auth, gitlab, svn};
+pub(crate) use vcs::forge_tokens;
+pub use vcs::{github_accounts, github_auth, gitlab, svn};
 
 pub use project::{Project, history_retention};
 
@@ -186,6 +187,8 @@ pub struct HostFields {
     proxy_session_password: Mutex<Option<String>>,
     /// Values of agents' and MCP servers' environment variables and headers (see `agent_secrets.rs`).
     pub agent_secrets: Arc<agent_secrets::AgentSecrets>,
+    /// GitHub accounts signed in to in the IDE and their tokens (see `github_accounts.rs`).
+    pub github: Arc<github_accounts::GitHubAccounts>,
     /// GitLab accounts and their tokens (see `gitlab.rs`).
     pub gitlab: Arc<gitlab::GitLab>,
     pub(crate) sink_for: SinkFactory,
@@ -350,6 +353,7 @@ impl Host {
             jupyter_tokens: ide_ssh::secrets::SecretFile::new(data_dir.join("jupyter-tokens.json")),
             proxy_session_password: Mutex::default(),
             agent_secrets: Arc::new(agent_secrets::AgentSecrets::new(&data_dir)),
+            github: Arc::new(github_accounts::GitHubAccounts::new(&data_dir)),
             gitlab: Arc::new(gitlab::GitLab::new(&data_dir)),
             remote: Arc::new(ide_remote::RemoteService::new(ssh.clone(), data_dir.join("remote"))),
             ssh,

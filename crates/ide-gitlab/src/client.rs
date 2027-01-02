@@ -7,7 +7,7 @@ use ide_core::{IdeError, IdeResult};
 use reqwest::Method;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 /// API calls normally answer within seconds; a job log or a large diff can take longer.
@@ -60,11 +60,17 @@ pub fn normalize_server(input: &str) -> IdeResult<String> {
     Ok(url.as_str().trim_end_matches('/').to_owned())
 }
 
+/// Gives another credential after the server has refused the access token it is called with.
+pub type Renew = Arc<dyn Fn(String) -> BoxFuture<IdeResult<Credential>> + Send + Sync>;
+type BoxFuture<T> = std::pin::Pin<Box<dyn Future<Output = T> + Send>>;
+
 #[derive(Clone)]
 pub struct Client {
     server: String,
     http: reqwest::Client,
-    credential: Option<Credential>,
+    /// Shared by the clones of a client: a renewed credential serves them all.
+    credential: Arc<Mutex<Option<Credential>>>,
+    renew: Option<Renew>,
 }
 
 impl std::fmt::Debug for Client {
@@ -94,7 +100,22 @@ impl Client {
         } else {
             ide_http::client::build_with_redirect(&ide_core::proxy_settings::proxy(), scoped_redirects(base))?
         };
-        Ok(Self { server: conn.server.trim_end_matches('/').to_owned(), http, credential: conn.credential.clone() })
+        let credential = Arc::new(Mutex::new(conn.credential.clone()));
+        Ok(Self { server: conn.server.trim_end_matches('/').to_owned(), http, credential, renew: None })
+    }
+
+    /// Asks `renew` once for another credential when the server answers 401, and repeats the request with it.
+    pub fn with_renewal(mut self, renew: Renew) -> Self {
+        self.renew = Some(renew);
+        self
+    }
+
+    pub(crate) fn http(&self) -> &reqwest::Client {
+        &self.http
+    }
+
+    fn credential(&self) -> Option<Credential> {
+        self.credential.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
 
     pub fn server(&self) -> &str {
@@ -105,8 +126,8 @@ impl Client {
         format!("{}/api/v4/{}", self.server, path.trim_start_matches('/'))
     }
 
-    fn authorize(&self, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
-        match &self.credential {
+    fn authorize(credential: Option<&Credential>, req: reqwest::RequestBuilder) -> reqwest::RequestBuilder {
+        match credential {
             Some(Credential::Token { token }) => req.header("PRIVATE-TOKEN", token),
             Some(Credential::OAuth { access_token, .. }) => req.bearer_auth(access_token),
             None => req,
@@ -120,17 +141,28 @@ impl Client {
         query: &[(&str, String)],
         body: Option<&Value>,
     ) -> IdeResult<reqwest::Response> {
-        let mut req = self.http.request(method.clone(), url).timeout(TIMEOUT).header("Accept", "application/json");
-        if !query.is_empty() {
-            req = req.query(query);
-        }
-        if let Some(body) = body {
-            req = req.header("Content-Type", "application/json").body(body.to_string());
-        }
         tracing::debug!(%method, url, "gitlab");
-        let resp = self.authorize(req).send().await.map_err(|e| {
-            IdeError::new(ErrorKind::Io, format!("{}: {}", self.server, ide_http::client::describe(&e)))
-        })?;
+        let send = async |credential: Option<&Credential>| {
+            let mut req = self.http.request(method.clone(), url).timeout(TIMEOUT).header("Accept", "application/json");
+            if !query.is_empty() {
+                req = req.query(query);
+            }
+            if let Some(body) = body {
+                req = req.header("Content-Type", "application/json").body(body.to_string());
+            }
+            Self::authorize(credential, req).send().await.map_err(|e| {
+                IdeError::new(ErrorKind::Io, format!("{}: {}", self.server, ide_http::client::describe(&e)))
+            })
+        };
+        let credential = self.credential();
+        let mut resp = send(credential.as_ref()).await?;
+        if resp.status() == reqwest::StatusCode::UNAUTHORIZED
+            && let (Some(renew), Some(refused @ Credential::OAuth { .. })) = (&self.renew, &credential)
+        {
+            let renewed = renew(refused.access().to_owned()).await?;
+            *self.credential.lock().unwrap_or_else(|e| e.into_inner()) = Some(renewed.clone());
+            resp = send(Some(&renewed)).await?;
+        }
         if resp.status().is_success() {
             return Ok(resp);
         }
@@ -230,7 +262,7 @@ impl Client {
         // An avatar may live on a CDN. Only the GitLab instance gets the account's
         // trust roots and token, even when a path contains dot segments.
         let req = if instance_url(&self.server, url) {
-            self.authorize(self.http.get(url).timeout(TIMEOUT))
+            Self::authorize(self.credential().as_ref(), self.http.get(url).timeout(TIMEOUT))
         } else {
             ide_http::client::shared()?.get(url).timeout(TIMEOUT)
         };
@@ -254,33 +286,6 @@ impl Client {
         }
         let bytes = resp.bytes().await.map_err(|e| IdeError::new(ErrorKind::Io, e.to_string()))?;
         Ok(bytes.to_vec())
-    }
-
-    /// A form POST to a path at the server root (`oauth/token`).
-    pub(crate) async fn post_form(&self, path: &str, form: &[(&str, &str)]) -> IdeResult<Value> {
-        let url = format!("{}/{}", self.server, path.trim_start_matches('/'));
-        if !url::Url::parse(&url).is_ok_and(|u| secure_enough(&u)) {
-            return Err(IdeError::invalid("Use HTTPS for GitLab OAuth"));
-        }
-        let body: String = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(form).finish();
-        let resp = self
-            .http
-            .post(&url)
-            .timeout(TIMEOUT)
-            .header("Content-Type", "application/x-www-form-urlencoded")
-            .header("Accept", "application/json")
-            .body(body)
-            .send()
-            .await
-            .map_err(|e| {
-                IdeError::new(ErrorKind::Io, format!("{}: {}", self.server, ide_http::client::describe(&e)))
-            })?;
-        let status = resp.status();
-        let text = resp.text().await.unwrap_or_default();
-        if !status.is_success() {
-            return Err(status_error(status.as_u16(), &text));
-        }
-        decode(&text)
     }
 
     /// A GET of a path at the server root (`oauth/token/info`).

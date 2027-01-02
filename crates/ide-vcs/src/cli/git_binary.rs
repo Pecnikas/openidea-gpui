@@ -3,6 +3,8 @@
 use ide_core::{IdeError, IdeResult};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+#[cfg(target_os = "linux")]
+use std::sync::Mutex;
 use std::sync::OnceLock;
 
 /// Git executable of the user's global settings (`None` = auto-detect). Never a project's: a
@@ -127,7 +129,14 @@ pub(crate) fn git_binary() -> IdeResult<PathBuf> {
 #[cfg(target_os = "linux")]
 pub fn git_http_transport(https: bool) -> IdeResult<PathBuf> {
     use std::os::unix::ffi::OsStrExt as _;
-    let mut cmd = Command::new(git_binary()?);
+    // Every command of a project with a GitHub account asks; the answer changes only with Git itself.
+    static FOUND: Mutex<Vec<((PathBuf, bool), PathBuf)>> = Mutex::new(Vec::new());
+    let key = (git_binary()?, https);
+    let found = FOUND.lock().unwrap_or_else(|e| e.into_inner()).iter().find(|(k, _)| *k == key).cloned();
+    if let Some((_, path)) = found.filter(|(_, path)| path.is_file()) {
+        return Ok(path);
+    }
+    let mut cmd = Command::new(&key.0);
     cmd.arg("--exec-path").stdin(Stdio::null());
     ide_core::process::prepare(&mut cmd);
     let out = cmd.output()?;
@@ -136,7 +145,12 @@ pub fn git_http_transport(https: bool) -> IdeResult<PathBuf> {
         return Err(IdeError::unavailable("Could not locate Git's HTTP transport"));
     }
     let program = if https { "git-remote-https" } else { "git-remote-http" };
-    dir.join(program).canonicalize().map_err(|_| IdeError::unavailable("Git's HTTP transport is unavailable"))
+    let path =
+        dir.join(program).canonicalize().map_err(|_| IdeError::unavailable("Git's HTTP transport is unavailable"))?;
+    let mut found = FOUND.lock().unwrap_or_else(|e| e.into_inner());
+    found.retain(|(k, _)| *k != key);
+    found.push((key, path.clone()));
+    Ok(path)
 }
 
 /// Git LFS as Git's filters find it on `PATH`, if installed: it asks for the credentials of LFS objects itself.

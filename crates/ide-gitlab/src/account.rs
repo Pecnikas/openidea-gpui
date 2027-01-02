@@ -35,6 +35,9 @@ pub struct Account {
     /// OAuth application id the token was issued for (needed to refresh it).
     #[serde(default)]
     pub oauth_app_id: Option<String>,
+    /// GitLab has ended the OAuth sign-in. The account and what projects chose stay.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub signed_out: bool,
 }
 
 impl Account {
@@ -77,6 +80,13 @@ impl std::fmt::Debug for Credential {
 }
 
 impl Credential {
+    pub fn access(&self) -> &str {
+        match self {
+            Self::Token { token } => token,
+            Self::OAuth { access_token, .. } => access_token,
+        }
+    }
+
     /// An OAuth token that expires within a minute of `now` and can be refreshed.
     pub fn needs_refresh(&self, now: i64) -> bool {
         matches!(self, Self::OAuth { refresh_token: Some(_), expires_at: Some(at), .. } if *at <= now + 60)
@@ -139,6 +149,7 @@ mod tests {
             scopes: vec![],
             ca_pem: None,
             oauth_app_id: None,
+            signed_out: false,
         }
     }
 

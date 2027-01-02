@@ -438,9 +438,9 @@ impl crate::Host {
                 }
                 self.environment.direnv_opened(&project.root, &project.sink);
                 {
-                    let p = project.clone();
+                    let (p, github) = (project.clone(), self.github.clone());
                     self.runtime.spawn_blocking(move || {
-                        crate::github_auth::apply_to_project(&p);
+                        crate::github_auth::apply_to_project(&github, &p);
                     });
                 }
                 project.lsp.set_execution_allowed(true);

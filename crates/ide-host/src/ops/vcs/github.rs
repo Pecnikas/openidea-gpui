@@ -1,20 +1,62 @@
-//! GitHub pull requests (`ide-github`, through the `gh` CLI) for the project of the window.
+//! GitHub repositories and pull requests (`ide-github`) for the project of the window.
 //!
-//! Runs on the project host (`Host` locally, `openidea-server` in a remote window) so remote
-//! SSH / WSL / dev-container projects use the remote host's `gh` CLI, repository, and
-//! project's chosen account.
+//! Git runs where the project is. The API calls of an account signed in to in the IDE are made on the machine of
+//! the window, which has the tokens, also for a project on another machine (remote SSH / WSL / dev container);
+//! without such an account they are made by the `gh` CLI of the project's machine.
 
 use crate::Host;
 use crate::ops::{Channel, blocking};
 use ide_command::command;
 use ide_core::{IdeError, IdeResult, RequestId};
+use ide_github::review::{PrChange, ReviewState};
 use ide_github::{
-    CreatePullRequest, GhAccountRepos, GhApiRequest, GhAvailability, PrDiffRevisions, PrListQuery, PrReviewComment,
-    PullRequestDetails, PullRequestSummary, ReviewEvent,
+    CreatePullRequest, Found, GhAccountRepos, GhApiRequest, GhAvailability, PrDiffRevisions, PrHead, PrListQuery,
+    PrReviewComment, PullRequestDetails, PullRequestSummary, RepoBranch, ReviewEvent, Target,
 };
 use std::path::{Path, PathBuf};
 
-/// The working directory of gh: the project repository `repo` names, else the project's
+/// In the window of a project on another machine: the target for an account of this machine that serves the
+/// project's repository, if there is one.
+async fn target_here(host: &Host, window: &str, repo: &Option<PathBuf>) -> IdeResult<Option<Target>> {
+    if host.remote_link().is_none() || host.github.accounts().is_empty() {
+        return Ok(None);
+    }
+    let remotes = crate::ops::vcs::vcs_remotes(host, window, repo.clone()).await?;
+    let mut chosen = Vec::new();
+    for remote in &remotes {
+        let key = format!("remote.{}.gh-resolved", remote.name);
+        if let Ok(Some(value)) = crate::ops::vcs::vcs_config_get(host, window, repo.clone(), key).await {
+            chosen.push((remote.name.clone(), value));
+        }
+    }
+    let accounts = host.github.clone();
+    blocking(move || {
+        let access = crate::github_auth::access(&accounts, "");
+        let chosen = |name: &str| chosen.iter().find(|(n, _)| n == name).map(|(_, v)| v.clone());
+        match ide_github::find(&remotes, chosen, |h| accounts.serving(h, None).is_some()) {
+            Found::Repository(id) | Found::AskGh(Some(id)) => Target::here(access, id),
+            _ => Ok(None),
+        }
+    })
+    .await
+}
+
+/// In a remote window, answers an API command: here as an account of this machine, else on the project's machine.
+macro_rules! in_remote_window {
+    ($host:ident, $window:ident, $repo:ident, $name:literal, { $($key:literal: $arg:expr),* }, |$target:ident| $here:expr) => {
+        if let Some(link) = $host.remote_link() {
+            if let Some($target) = target_here($host, $window, &$repo).await? {
+                return blocking(move || $here).await;
+            }
+            let mut call = link.call($name);
+            call.path("repo", &$repo);
+            $(call.arg($key, &$arg);)*
+            return call.send().await;
+        }
+    };
+}
+
+/// The folder a call is about: the project repository `repo` names, else the project's
 /// primary repository (a folder holding several repositories is not one itself).
 fn root(host: &Host, window: &str, repo: Option<PathBuf>) -> IdeResult<PathBuf> {
     let project = host.project(window)?;
@@ -44,90 +86,115 @@ pub async fn gh_account_repos() -> IdeResult<GhAccountRepos> {
     blocking(|| Ok(ide_github::account_repositories())).await
 }
 
-#[command(trust = trusted)]
+#[command(trust = trusted, remote = local)]
 pub async fn gh_availability(host: &Host, window: &str, repo: Option<PathBuf>) -> IdeResult<GhAvailability> {
+    in_remote_window!(host, window, repo, "gh_availability", {}, |t| Ok(ide_github::availability_of(&t)));
     let project = host.project(window)?;
-    let root = root(host, window, repo)?;
+    let (root, accounts) = (root(host, window, repo)?, host.github.clone());
     blocking(move || {
-        crate::github_auth::apply_to_project(&project);
+        crate::github_auth::apply_to_project(&accounts, &project);
         Ok(ide_github::availability(&root))
     })
     .await
 }
 
-#[command(trust = trusted)]
+#[command(trust = trusted, remote = local)]
 pub async fn gh_pr_list(
     host: &Host,
     window: &str,
     repo: Option<PathBuf>,
     query: PrListQuery,
 ) -> IdeResult<Vec<PullRequestSummary>> {
+    in_remote_window!(host, window, repo, "gh_pr_list", { "query": query }, |t| ide_github::list(&t, &query));
     let root = root(host, window, repo)?;
-    blocking(move || ide_github::list(&root, &query)).await
+    blocking(move || ide_github::list(&Target::of(&root)?, &query)).await
 }
 
-#[command(trust = trusted)]
+#[command(trust = trusted, remote = local)]
 pub async fn gh_pr_view(
     host: &Host,
     window: &str,
     repo: Option<PathBuf>,
     number: u32,
 ) -> IdeResult<PullRequestDetails> {
+    in_remote_window!(host, window, repo, "gh_pr_view", { "number": number }, |t| ide_github::view(&t, number));
     let root = root(host, window, repo)?;
-    blocking(move || ide_github::view(&root, number)).await
+    blocking(move || ide_github::view(&Target::of(&root)?, number)).await
 }
 
-#[command(trust = trusted)]
+#[command(trust = trusted, remote = local)]
 pub async fn gh_pr_review_comments(
     host: &Host,
     window: &str,
     repo: Option<PathBuf>,
     number: u32,
 ) -> IdeResult<Vec<PrReviewComment>> {
+    in_remote_window!(host, window, repo, "gh_pr_review_comments", { "number": number }, |t| {
+        ide_github::review_comments(&t, number)
+    });
     let root = root(host, window, repo)?;
-    blocking(move || ide_github::review_comments(&root, number)).await
+    blocking(move || ide_github::review_comments(&Target::of(&root)?, number)).await
 }
 
+/// The threads of pull request `number` with their resolved state, the files marked as viewed, the pending
+/// review, and what the user may do.
+#[command(trust = trusted, remote = local)]
+pub async fn gh_pr_review_state(
+    host: &Host,
+    window: &str,
+    repo: Option<PathBuf>,
+    number: u32,
+) -> IdeResult<ReviewState> {
+    in_remote_window!(host, window, repo, "gh_pr_review_state", { "number": number }, |t| {
+        ide_github::review::state(&t, number)
+    });
+    let root = root(host, window, repo)?;
+    blocking(move || ide_github::review::state(&Target::of(&root)?, number)).await
+}
+
+/// Changes a review: resolves a thread, marks a file as viewed, adds to or submits a pending review, turns a
+/// draft into a pull request that is ready and back, turns auto-merge on and off. Returns the id of what it made.
+#[command(trust = trusted, remote = local)]
+pub async fn gh_pr_change(
+    host: &Host,
+    window: &str,
+    repo: Option<PathBuf>,
+    change: PrChange,
+) -> IdeResult<Option<String>> {
+    in_remote_window!(host, window, repo, "gh_pr_change", { "change": change }, |t| {
+        ide_github::review::change(&t, &change)
+    });
+    let root = root(host, window, repo)?;
+    blocking(move || ide_github::review::change(&Target::of(&root)?, &change)).await
+}
+
+/// The branch of pull request `number`, which [`gh_pr_checkout_head`] checks out.
+#[command(trust = trusted, remote = local)]
+pub async fn gh_pr_head(host: &Host, window: &str, repo: Option<PathBuf>, number: u32) -> IdeResult<PrHead> {
+    in_remote_window!(host, window, repo, "gh_pr_head", { "number": number }, |t| {
+        ide_github::pull_request_head(&t, number)
+    });
+    let root = root(host, window, repo)?;
+    blocking(move || ide_github::pull_request_head(&Target::of(&root)?, number)).await
+}
+
+/// The Git part of checking out a pull request: fetches the branch and switches to it.
 #[command(trust = trusted)]
-pub async fn gh_pr_checkout(
+pub async fn gh_pr_checkout_head(
     host: &Host,
     window: &str,
     repo: Option<PathBuf>,
     request: RequestId,
-    number: u32,
+    head: PrHead,
     on_output: Channel<String>,
 ) -> IdeResult<()> {
-    let root = root(host, window, repo)?;
-    let cancel = host.begin_request(request);
-    let dir = root.clone();
-    let result = blocking(move || {
-        ide_github::checkout(&dir, number, &cancel, &|line| {
-            let _ = on_output.send(line);
-        })
-    })
-    .await;
-    host.end_request(request);
-    vcs_changed(host, window, &root);
-    result
-}
-
-/// Creates a pull request from the current branch (pushing it first when asked); returns its URL.
-#[command(trust = trusted)]
-pub async fn gh_pr_create(
-    host: &Host,
-    window: &str,
-    repo: Option<PathBuf>,
-    request: RequestId,
-    pr: CreatePullRequest,
-    on_output: Channel<String>,
-) -> IdeResult<String> {
     let root = root(host, window, repo)?;
     let git = host.project(window)?.git_executable();
     let cancel = host.begin_request(request);
     let dir = root.clone();
     let result = blocking(move || {
         ide_vcs::with_git_executable(git.as_deref(), || {
-            ide_github::create(&dir, &pr, &cancel, &|line| {
+            ide_github::checkout_head(&dir, &head, &cancel, &|line| {
                 let _ = on_output.send(line);
             })
         })
@@ -138,7 +205,78 @@ pub async fn gh_pr_create(
     result
 }
 
+#[command(trust = trusted, remote = local)]
+pub async fn gh_pr_checkout(
+    host: &Host,
+    window: &str,
+    repo: Option<PathBuf>,
+    request: RequestId,
+    number: u32,
+    on_output: Channel<String>,
+) -> IdeResult<()> {
+    let head = gh_pr_head(host, window, repo.clone(), number).await?;
+    gh_pr_checkout_head(host, window, repo, request, head, on_output).await
+}
+
+/// The Git part of creating a pull request: where the current branch is on the server, pushed first when asked.
 #[command(trust = trusted)]
+pub async fn gh_pr_push_head(
+    host: &Host,
+    window: &str,
+    repo: Option<PathBuf>,
+    request: RequestId,
+    push: bool,
+    on_output: Channel<String>,
+) -> IdeResult<RepoBranch> {
+    let root = root(host, window, repo)?;
+    let git = host.project(window)?.git_executable();
+    let cancel = host.begin_request(request);
+    let dir = root.clone();
+    let result = blocking(move || {
+        ide_vcs::with_git_executable(git.as_deref(), || {
+            ide_github::push_head(&dir, push, &cancel, &|line| {
+                let _ = on_output.send(line);
+            })
+        })
+    })
+    .await;
+    host.end_request(request);
+    vcs_changed(host, window, &root);
+    result
+}
+
+/// Creates a pull request for `head`, which is on the server; returns its URL.
+#[command(trust = trusted, remote = local)]
+pub async fn gh_pr_create_from(
+    host: &Host,
+    window: &str,
+    repo: Option<PathBuf>,
+    pr: CreatePullRequest,
+    head: RepoBranch,
+) -> IdeResult<String> {
+    in_remote_window!(host, window, repo, "gh_pr_create_from", { "pr": pr, "head": head }, |t| {
+        ide_github::create(&t, &pr, &head)
+    });
+    let root = root(host, window, repo)?;
+    blocking(move || ide_github::create(&Target::of(&root)?, &pr, &head)).await
+}
+
+/// Creates a pull request from the current branch (pushing it first when asked); returns its URL.
+#[command(trust = trusted, remote = local)]
+pub async fn gh_pr_create(
+    host: &Host,
+    window: &str,
+    repo: Option<PathBuf>,
+    request: RequestId,
+    pr: CreatePullRequest,
+    on_output: Channel<String>,
+) -> IdeResult<String> {
+    pr.check()?;
+    let head = gh_pr_push_head(host, window, repo.clone(), request, pr.push, on_output).await?;
+    gh_pr_create_from(host, window, repo, pr, head).await
+}
+
+#[command(trust = trusted, remote = local)]
 pub async fn gh_pr_review(
     host: &Host,
     window: &str,
@@ -147,11 +285,14 @@ pub async fn gh_pr_review(
     event: ReviewEvent,
     body: String,
 ) -> IdeResult<()> {
+    in_remote_window!(host, window, repo, "gh_pr_review", { "number": number, "event": event, "body": body }, |t| {
+        ide_github::submit_review(&t, number, event, &body)
+    });
     let root = root(host, window, repo)?;
-    blocking(move || ide_github::submit_review(&root, number, event, &body)).await
+    blocking(move || ide_github::submit_review(&Target::of(&root)?, number, event, &body)).await
 }
 
-#[command(trust = trusted)]
+#[command(trust = trusted, remote = local)]
 pub async fn gh_pr_comment(
     host: &Host,
     window: &str,
@@ -159,13 +300,17 @@ pub async fn gh_pr_comment(
     number: u32,
     body: String,
 ) -> IdeResult<()> {
+    in_remote_window!(host, window, repo, "gh_pr_comment", { "number": number, "body": body }, |t| {
+        ide_github::add_comment(&t, number, &body)
+    });
     let root = root(host, window, repo)?;
-    blocking(move || ide_github::add_comment(&root, number, &body)).await
+    blocking(move || ide_github::add_comment(&Target::of(&root)?, number, &body)).await
 }
 
-/// A GitHub GraphQL / REST call through `gh api`; returns the response body.
-#[command(trust = trusted)]
+/// A GitHub GraphQL / REST call; returns the response body.
+#[command(trust = trusted, remote = local)]
 pub async fn gh_api(host: &Host, window: &str, repo: Option<PathBuf>, request: GhApiRequest) -> IdeResult<String> {
+    in_remote_window!(host, window, repo, "gh_api", { "request": request }, |t| ide_github::api_of(&t, &request));
     let root = root(host, window, repo)?;
     blocking(move || ide_github::api(&root, &request)).await
 }
@@ -206,13 +351,19 @@ ide_command::domain!(
     gh_account_repos,
     gh_api,
     gh_availability,
+    gh_pr_change,
     gh_pr_checkout,
+    gh_pr_checkout_head,
     gh_pr_comment,
     gh_pr_create,
+    gh_pr_create_from,
+    gh_pr_head,
     gh_pr_list,
     gh_pr_prepare_diff,
+    gh_pr_push_head,
     gh_pr_review,
     gh_pr_review_comments,
+    gh_pr_review_state,
     gh_pr_view,
 );
 
@@ -248,13 +399,19 @@ mod tests {
         for name in [
             "gh_api",
             "gh_availability",
+            "gh_pr_change",
             "gh_pr_checkout",
+            "gh_pr_checkout_head",
             "gh_pr_comment",
             "gh_pr_create",
+            "gh_pr_create_from",
+            "gh_pr_head",
             "gh_pr_list",
             "gh_pr_prepare_diff",
+            "gh_pr_push_head",
             "gh_pr_review",
             "gh_pr_review_comments",
+            "gh_pr_review_state",
             "gh_pr_view",
         ] {
             assert_eq!(dispatcher.trust(name), Some(TrustClass::Trusted), "{name}");

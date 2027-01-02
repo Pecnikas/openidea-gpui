@@ -71,7 +71,35 @@ struct Password {
     #[cfg(target_os = "linux")]
     transports: Vec<std::path::PathBuf>,
     scope: Scope,
-    secret: String,
+    secret: Secret,
+}
+
+/// The current secret of an account, read when Git asks: it may have been renewed since the command started.
+pub type Ask = Arc<dyn Fn() -> Option<String> + Send + Sync>;
+
+/// A server whose prompts a ticket answers ([`ScopedPassword::servers`]).
+#[derive(Clone)]
+pub struct ServerPassword {
+    /// `https://host[:port]/`.
+    pub prefix: String,
+    /// What to answer when Git LFS asks for the user name.
+    pub user: String,
+    pub password: Ask,
+}
+
+enum Secret {
+    Text(String),
+    Servers(Vec<ServerPassword>),
+}
+
+/// What a ticket says about a prompt.
+enum Scoped {
+    Answer(String),
+    /// Read after the lock on the tickets is released: it may have to renew the token first.
+    Ask(Ask),
+    Refused,
+    /// The prompt is for a server the ticket is not about.
+    OtherServer,
 }
 
 enum Scope {
@@ -79,25 +107,48 @@ enum Scope {
     Server(Vec<String>),
     /// Git's own prompt for one repository, answered once.
     Once(String),
+    /// The servers of [`Secret::Servers`].
+    Servers,
 }
 
 impl Password {
     /// The answer to Git's or Git LFS's HTTPS prompt for a repository under one of the prefixes.
-    fn answer(&self, prompt: &str) -> Option<String> {
+    fn answer(&self, prompt: &str) -> Scoped {
         let prompt = prompt.trim();
-        let prefixes = match &self.scope {
-            Scope::Once(exact) => return (prompt == exact).then(|| self.secret.clone()),
-            Scope::Server(prefixes) => prefixes,
+        match (&self.scope, &self.secret) {
+            (Scope::Once(exact), Secret::Text(secret)) if prompt == exact => Scoped::Answer(secret.clone()),
+            (Scope::Server(prefixes), Secret::Text(secret)) => {
+                Self::on_server(prefixes, secret, prompt).map_or(Scoped::Refused, Scoped::Answer)
+            }
+            (Scope::Servers, Secret::Servers(servers)) => Self::on_servers(servers, prompt),
+            _ => Scoped::Refused,
+        }
+    }
+
+    /// Any user name in the URL will do: these servers look at the token only.
+    fn on_servers(servers: &[ServerPassword], prompt: &str) -> Scoped {
+        let (password, url) = match (prompt_url("Password for ", prompt), prompt_url("Username for ", prompt)) {
+            (Some(url), _) => (true, url),
+            (_, Some(url)) => (false, url),
+            _ => return Scoped::OtherServer,
         };
-        // Git quotes the URL as 'url': and Git LFS as "url".
-        let url = |kind: &str| {
-            let rest = prompt.strip_prefix(kind)?;
-            rest.strip_prefix('\'')
-                .and_then(|r| r.strip_suffix("':"))
-                .or_else(|| rest.strip_prefix('"').and_then(|r| r.strip_suffix('"')))
+        let Some((scheme, rest)) = url.split_once("://") else { return Scoped::OtherServer };
+        let (authority, path) = rest.split_once('/').unwrap_or((rest, ""));
+        let host = authority.rsplit_once('@').map_or(authority, |(_, host)| host);
+        let server = format!("{scheme}://{host}/").to_ascii_lowercase();
+        let Some(found) = servers.iter().find(|s| s.prefix.eq_ignore_ascii_case(&server)) else {
+            return Scoped::OtherServer;
         };
+        if path.chars().any(char::is_control) {
+            return Scoped::Refused;
+        }
+        if password { Scoped::Ask(found.password.clone()) } else { Scoped::Answer(found.user.clone()) }
+    }
+
+    fn on_server(prefixes: &[String], secret: &str, prompt: &str) -> Option<String> {
+        let url = |kind: &str| prompt_url(kind, prompt);
         if let Some(url) = url("Password for ") {
-            return prefixes.iter().any(|prefix| under(prefix, url)).then(|| self.secret.clone());
+            return prefixes.iter().any(|prefix| under(prefix, url)).then(|| secret.to_owned());
         }
         // Git LFS asks for the user name when the URL has none.
         let (scheme, rest) = url("Username for ")?.split_once("://")?;
@@ -106,6 +157,14 @@ impl Password {
             under(prefix, &format!("{scheme}://{user}@{rest}")).then(|| user.to_owned())
         })
     }
+}
+
+/// The URL of a prompt: Git quotes it as 'url': and Git LFS as "url".
+fn prompt_url<'a>(kind: &str, prompt: &'a str) -> Option<&'a str> {
+    let rest = prompt.strip_prefix(kind)?;
+    rest.strip_prefix('\'')
+        .and_then(|r| r.strip_suffix("':"))
+        .or_else(|| rest.strip_prefix('"').and_then(|r| r.strip_suffix('"')))
 }
 
 fn under(prefix: &str, url: &str) -> bool {
@@ -133,7 +192,7 @@ impl ScopedPassword {
     ) -> Self {
         Self::insert(Password {
             scope: Scope::Server(prefixes),
-            secret,
+            secret: Secret::Text(secret),
             #[cfg(target_os = "linux")]
             transports,
         })
@@ -144,14 +203,32 @@ impl ScopedPassword {
     pub fn once(user_url: &str, secret: String, #[cfg(target_os = "linux")] transport: std::path::PathBuf) -> Self {
         Self::insert(Password {
             scope: Scope::Once(format!("Password for '{}':", user_url.trim_end_matches('/'))),
-            secret,
+            secret: Secret::Text(secret),
             #[cfg(target_os = "linux")]
             transports: vec![transport],
         })
     }
 
+    /// Passwords for the HTTPS prompts of several servers, whatever the repository. Prompts for any other
+    /// server are answered as if there were no ticket, so this can go along with every command of a project.
+    pub fn servers(
+        servers: Vec<ServerPassword>,
+        #[cfg(target_os = "linux")] transports: Vec<std::path::PathBuf>,
+    ) -> Self {
+        Self::insert(Password {
+            scope: Scope::Servers,
+            secret: Secret::Servers(servers),
+            #[cfg(target_os = "linux")]
+            transports,
+        })
+    }
+
     fn insert(password: Password) -> Self {
-        let ticket = uuid::Uuid::new_v4().to_string();
+        let open = matches!(password.scope, Scope::Servers);
+        let mut ticket = uuid::Uuid::new_v4().to_string();
+        if open {
+            ticket.push_str(ide_core::process::ASKPASS_SCOPE_OPEN);
+        }
         SCOPED.lock().insert(ticket.clone(), password);
         Self(ticket)
     }
@@ -162,7 +239,8 @@ impl ScopedPassword {
 
     /// Whether Git's `prompt` would get an answer now.
     pub fn answers(&self, prompt: &str) -> bool {
-        SCOPED.lock().get(&self.0).and_then(|p| p.answer(prompt)).is_some()
+        let passwords = SCOPED.lock();
+        passwords.get(&self.0).is_some_and(|p| matches!(p.answer(prompt), Scoped::Answer(_) | Scoped::Ask(_)))
     }
 }
 
@@ -172,14 +250,27 @@ impl Drop for ScopedPassword {
     }
 }
 
-fn scoped_answer(ticket: &str, prompt: &str) -> Option<String> {
-    let mut passwords = SCOPED.lock();
-    let password = passwords.get(ticket)?;
-    let answer = password.answer(prompt)?;
-    if matches!(password.scope, Scope::Once(_)) {
-        passwords.remove(ticket);
+fn scoped(ticket: &str, prompt: &str) -> Response {
+    let found = {
+        let mut passwords = SCOPED.lock();
+        let Some(password) = passwords.get(ticket) else { return Response::default() };
+        let found = password.answer(prompt);
+        if matches!((&password.scope, &found), (Scope::Once(_), Scoped::Answer(_))) {
+            passwords.remove(ticket);
+        }
+        found
+    };
+    match found {
+        Scoped::Answer(answer) => Response { answer: Some(answer), other_server: false },
+        Scoped::Ask(ask) => Response { answer: ask(), other_server: false },
+        Scoped::Refused => Response::default(),
+        Scoped::OtherServer => Response { answer: None, other_server: true },
     }
-    Some(answer)
+}
+
+#[cfg(test)]
+fn scoped_answer(ticket: &str, prompt: &str) -> Option<String> {
+    scoped(ticket, prompt).answer
 }
 
 #[derive(Serialize, Deserialize)]
@@ -196,9 +287,12 @@ struct Request {
     prompt: String,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct Response {
     answer: Option<String>,
+    /// The ticket is about other servers: the prompt goes the usual way.
+    #[serde(default)]
+    other_server: bool,
 }
 
 type Pending = Arc<Mutex<HashMap<u64, PendingPrompt>>>;
@@ -378,20 +472,16 @@ fn serve(
         return;
     }
     let Ok(req) = serde_json::from_str::<Request>(&line) else { return };
-    let answer = if req.token != token {
-        None
-    } else if let Some(scope) = req.scope {
+    #[cfg(not(target_os = "linux"))]
+    if let Some(scope) = req.scope.as_deref().filter(|_| req.token == token) {
         // No fallback to the user's saved passwords or UI for a mismatched operation.
-        #[cfg(not(target_os = "linux"))]
-        {
-            scoped_answer(&scope, &req.prompt)
-        }
-        #[cfg(target_os = "linux")]
-        {
-            // A TCP connection carries no authenticated peer PID.
-            let _ = scope;
-            None
-        }
+        let mut out = stream;
+        let _ = writeln!(out, "{}", serde_json::to_string(&scoped(scope, &req.prompt)).unwrap_or_default());
+        return;
+    }
+    let answer = if req.token != token || req.scope.is_some() {
+        // On Linux a ticket is not taken here: a TCP connection carries no authenticated peer PID.
+        None
     } else {
         let prompt = req.prompt.trim().to_owned();
         // A saved git HTTPS credential answers silently; a rejected one is
@@ -402,7 +492,11 @@ fn serve(
             && let Some(answer) = store.answer_saved_for(req.source, command_id, &prompt)
         {
             let mut out = stream;
-            let _ = writeln!(out, "{}", serde_json::to_string(&Response { answer: Some(answer) }).unwrap_or_default());
+            let _ = writeln!(
+                out,
+                "{}",
+                serde_json::to_string(&Response { answer: Some(answer), other_server: false }).unwrap_or_default()
+            );
             return;
         }
         if req.silent {
@@ -430,7 +524,7 @@ fn serve(
         }
     };
     let mut out = stream;
-    let _ = writeln!(out, "{}", serde_json::to_string(&Response { answer }).unwrap_or_default());
+    let _ = writeln!(out, "{}", serde_json::to_string(&Response { answer, other_server: false }).unwrap_or_default());
 }
 
 fn random_token() -> String {
@@ -461,25 +555,29 @@ pub fn run_helper() -> Option<i32> {
         _ => (AskpassSource::Ssh, first),
     };
     let scope = std::env::var(ASKPASS_SCOPE_ENV).ok();
+    let open = scope.as_deref().is_some_and(|s| s.ends_with(ide_core::process::ASKPASS_SCOPE_OPEN));
+    // Such a ticket goes along with every Git command of a project; `ssh` asks about keys, not servers.
+    let scope = scope.filter(|_| !open || source == AskpassSource::Git);
     // Set for git's children, `ssh` included: its key passphrase prompt belongs to that command.
     let command_id = std::env::var(COMMAND_ENV).ok().and_then(|id| id.parse().ok());
     // An ssh prompt other than a key passphrase of its own is never answered from what was saved.
     let command_id = command_id.filter(|_| source == AskpassSource::Git || crate::git_creds::is_key_prompt(&prompt));
     let silent = std::env::var(ASKPASS_SILENT_ENV).is_ok_and(|value| value == "1");
-    let ask = || -> std::io::Result<Option<String>> {
+    let send = |scope: Option<String>| -> std::io::Result<Response> {
         #[cfg(target_os = "linux")]
         if let Some(ticket) = scope.as_deref() {
             return linux::ask(port, ticket, &prompt);
         }
         let mut stream = TcpStream::connect(("127.0.0.1", port))?;
-        writeln!(
-            stream,
-            "{}",
-            serde_json::to_string(&Request { scope, command_id, source, silent, token, prompt }).unwrap_or_default()
-        )?;
+        let request = Request { scope, command_id, source, silent, token: token.clone(), prompt: prompt.clone() };
+        writeln!(stream, "{}", serde_json::to_string(&request).unwrap_or_default())?;
         let mut line = String::new();
         BufReader::new(stream).read_line(&mut line)?;
-        Ok(serde_json::from_str::<Response>(&line).ok().and_then(|r| r.answer))
+        Ok(serde_json::from_str::<Response>(&line).unwrap_or_default())
+    };
+    let ask = || match send(scope.clone())? {
+        Response { other_server: true, .. } if open => send(None).map(|r| r.answer),
+        response => Ok::<_, std::io::Error>(response.answer),
     };
     match ask() {
         Ok(Some(answer)) => {
@@ -575,6 +673,46 @@ mod tests {
         assert!(!guard.answers(&prompt));
     }
 
+    fn servers(token: Arc<Mutex<String>>) -> ScopedPassword {
+        let password: Ask = Arc::new(move || Some(token.lock().clone()).filter(|t| !t.is_empty()));
+        ScopedPassword::servers(
+            vec![ServerPassword { prefix: "https://github.com/".into(), user: "alice".into(), password }],
+            #[cfg(target_os = "linux")]
+            vec!["/test/git-remote-http".into()],
+        )
+    }
+
+    #[test]
+    fn a_ticket_for_servers_gives_the_current_password_and_leaves_other_servers_alone() {
+        let token = Arc::new(Mutex::new("first".to_owned()));
+        let guard = servers(token.clone());
+        let (_, ticket) = guard.env();
+        for url in ["https://alice@github.com/me/app.git", "https://someone@github.com/me/lib.git"] {
+            let answer = scoped(&ticket, &format!("Password for '{url}': "));
+            assert_eq!((answer.answer.as_deref(), answer.other_server), (Some("first"), false), "{url}");
+        }
+        *token.lock() = "renewed".into();
+        let prompt = "Password for 'https://alice@github.com/me/app.git': ";
+        assert_eq!(scoped_answer(&ticket, prompt).as_deref(), Some("renewed"));
+        let lfs = "Username for \"https://github.com/me/app.git\"";
+        assert_eq!(scoped_answer(&ticket, lfs).as_deref(), Some("alice"));
+        // Signed out: no other password of the user takes its place.
+        token.lock().clear();
+        let answer = scoped(&ticket, prompt);
+        assert!(answer.answer.is_none() && !answer.other_server);
+        for url in [
+            "https://alice@github.com.example/me/app.git",
+            "http://alice@github.com/me/app.git",
+            "https://github.com@example.org/me/app.git",
+            "https://alice@github.com:8443/me/app.git",
+        ] {
+            let answer = scoped(&ticket, &format!("Password for '{url}': "));
+            assert!(answer.answer.is_none() && answer.other_server, "{url}");
+        }
+        drop(guard);
+        assert!(scoped_answer(&ticket, lfs).is_none());
+    }
+
     #[test]
     fn scoped_requests_reach_only_the_intended_git_prompt() {
         let server = AskpassServer::start("helper".into(), Arc::new(|_| panic!("unexpected prompt"))).unwrap();
@@ -609,7 +747,7 @@ mod tests {
             // Even with the operation's ticket and the right prompt, a process
             // outside Git's HTTP transport cannot claim the password.
             assert_eq!(ask(&server.token, &prompt), None);
-            assert!(linux::ask(server.port, &ticket, &prompt).ok().flatten().is_none());
+            assert!(linux::ask(server.port, &ticket, &prompt).ok().and_then(|r| r.answer).is_none());
             assert_eq!(scoped_answer(&ticket, &prompt).as_deref(), Some("sample"));
         }
         drop(grant);

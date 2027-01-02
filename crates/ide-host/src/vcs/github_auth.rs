@@ -1,37 +1,42 @@
-//! Project-scoped GitHub CLI (`gh`) account selection for the IDE's GitHub operations.
+//! Which GitHub account a project uses for the IDE's GitHub operations.
 //!
-//! Each project may pin a GitHub login in `vcs.github.account` (`.openidea/settings.toml`) or
-//! leave it empty (`Automatic`). `Automatic` leaves `gh`'s own behaviour untouched—no `GH_TOKEN`
-//! is injected into [`ide_core::project_env`] and opening a project makes no GitHub API calls.
-//! When the user inspects GitHub settings or Pull Requests with multiple `gh` keyring accounts,
-//! OpenIDEA probes the repository remote (`owner/repo`) to suggest a matching non-active account
-//! ("Use <login> for this project"). Only when an account is explicitly chosen does OpenIDEA
-//! resolve its token into [`ide_core::project_env`] (for both `project.root` and `.worktrees`):
-//! the IDE's `gh` calls run with it and its git commands get a credential helper for GitHub that
-//! answers as that account. Processes of the project (runs, tests, terminals) get neither.
+//! Each project may pin a login in `vcs.github.account` (`.openidea/settings.toml`) or leave it empty
+//! (`Automatic`). An account signed in to in the IDE ([`GitHubAccounts`]) wins over one of the GitHub CLI with the
+//! same login. `Automatic` takes the IDE's account for the server of the repository, else it leaves `gh` to its own
+//! active account; opening a project makes no GitHub API calls either way. When the user inspects GitHub settings
+//! or Pull Requests with multiple `gh` keyring accounts, OpenIDEA probes the repository remote (`owner/repo`) to
+//! suggest a matching non-active account ("Use <login> for this project").
+//!
+//! The choice goes to [`ide_core::project_env`] (for both `project.root` and `.worktrees`) as a [`GitHubAccess`]
+//! that looks a token up for each call: the IDE's GitHub calls and git commands authenticate with it. Processes of
+//! the project (runs, tests, terminals) get nothing of it.
 
 use crate::Project;
+use crate::github_accounts::GitHubAccounts;
 use ide_agent::GhAuthAccount;
 use ide_core::cli_process::{CliTool, Decoding};
+use ide_core::project_env::{GitAccess, GitHubAccess, GitHubLogin, GitHubVia, TokenSource};
+use ide_core::{CancellationToken, IdeError, IdeResult, gh_token};
+use ide_github::GITHUB_COM;
+use ide_ssh::askpass::{ScopedPassword, ServerPassword};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::LazyLock;
+use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 
-const AMBIENT_GH_VARS: [&str; 3] = ["COPILOT_GITHUB_TOKEN", "GH_TOKEN", "GITHUB_TOKEN"];
 const GH_TOOL: CliTool = CliTool::new("gh", Decoding::Utf8Lossy);
-const LOCAL_TIMEOUT: Duration = Duration::from_secs(5);
 const PROBE_TIMEOUT: Duration = Duration::from_secs(6);
 const CACHE_TTL: Duration = Duration::from_secs(10 * 60);
 
-/// GitHub CLI accounts available on this machine and which one applies to the project.
+/// GitHub accounts available on this machine and which one applies to the project.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhProjectAccountStatus {
     pub gh_installed: bool,
+    /// Accounts of the GitHub CLI.
     pub accounts: Vec<GhAuthAccount>,
     /// Value of `vcs.github.account` (`""` = Automatic).
     pub configured_account: String,
@@ -68,20 +73,152 @@ fn clean_gh_command(program: &Path, args: &[&str]) -> Command {
         .env("CLICOLOR", "0");
     // Strip ambient tokens by setting empty then removing after `prepare`: `CliTool::run` calls
     // `ide_core::process::prepare`, which skips keys already present in `cmd.get_envs()`.
-    for key in AMBIENT_GH_VARS {
+    for key in gh_token::AMBIENT_TOKENS {
         cmd.env_remove(key);
     }
     cmd
 }
 
-fn gh_token_for_account(program: &Path, login: &str) -> Option<String> {
+/// The token of a GitHub CLI account on github.com, asked for anew each time; `None`: it is not signed in.
+fn gh_token_for_account(program: &Path, login: &str) -> IdeResult<Option<String>> {
     if !is_valid_github_login(login) {
-        return None;
+        return Ok(None);
     }
-    let cmd = clean_gh_command(program, &["auth", "token", "--hostname", "github.com", "--user", login]);
-    let out = GH_TOOL.run(cmd, LOCAL_TIMEOUT, None).ok().filter(|o| o.success)?;
-    let token = out.stdout.trim();
-    (!token.is_empty()).then(|| token.to_owned())
+    gh_token::read(program, GITHUB_COM, Some(login), gh_token::WAIT, &CancellationToken::new())
+}
+
+/// An account of the GitHub CLI on github.com.
+pub fn cli_login(program: PathBuf, login: &str) -> GitHubLogin {
+    let name = login.to_owned();
+    let token: TokenSource =
+        Arc::new(move |_| gh_token_for_account(&program, &name)?.ok_or_else(|| not_signed_in(&name)));
+    GitHubLogin { login: login.to_owned(), via: GitHubVia::Cli, token }
+}
+
+fn not_signed_in(login: &str) -> IdeError {
+    IdeError::unavailable(format!(
+        "The GitHub account {login} chosen for this project is not signed in. Sign in to it or choose another one in \
+         Git \u{203a} GitHub Accounts\u{2026}"
+    ))
+}
+
+/// The accounts for a project that chose `configured` (empty: Automatic).
+struct ProjectAccess {
+    accounts: Arc<GitHubAccounts>,
+    configured: String,
+    gh: Option<PathBuf>,
+}
+
+/// The accounts for a project that chose the login `configured` (empty: Automatic).
+pub fn access(accounts: &Arc<GitHubAccounts>, configured: &str) -> Arc<dyn GitHubAccess> {
+    let configured = configured.trim().to_owned();
+    Arc::new(ProjectAccess { accounts: accounts.clone(), configured, gh: find_gh_executable() })
+}
+
+impl ProjectAccess {
+    /// The IDE's account for `host`. The project's choice is a login on github.com; on another server it only
+    /// prefers the account with that name.
+    fn own(&self, host: &str) -> Option<crate::github_accounts::GitHubAccount> {
+        let chosen = Some(self.configured.as_str()).filter(|c| !c.is_empty());
+        let found = self.accounts.serving(host, chosen);
+        if chosen.is_none() || host.eq_ignore_ascii_case(GITHUB_COM) {
+            return found;
+        }
+        found.or_else(|| self.accounts.serving(host, None))
+    }
+}
+
+impl GitHubAccess for ProjectAccess {
+    fn key(&self) -> String {
+        format!(
+            "{:p} {} {}",
+            Arc::as_ptr(&self.accounts),
+            self.configured,
+            self.gh.as_deref().unwrap_or(Path::new("")).display()
+        )
+    }
+
+    fn login(&self, host: &str) -> IdeResult<Option<GitHubLogin>> {
+        if let Some(account) = self.own(host) {
+            return Ok(Some(self.accounts.login_of(&account)));
+        }
+        if self.configured.is_empty() || !host.eq_ignore_ascii_case(GITHUB_COM) {
+            return Ok(None);
+        }
+        match &self.gh {
+            Some(gh) => Ok(Some(cli_login(gh.clone(), &self.configured))),
+            None => Err(not_signed_in(&self.configured)),
+        }
+    }
+
+    fn git(&self) -> GitAccess {
+        let mut hosts: Vec<String> = self.accounts.accounts().iter().map(|a| a.host().to_owned()).collect();
+        hosts.push(GITHUB_COM.to_owned());
+        hosts.sort();
+        hosts.dedup();
+        let own: Vec<_> = hosts.iter().filter_map(|host| self.own(host)).collect();
+        let mut config = Vec::new();
+        if !self.configured.is_empty() && !own.iter().any(|a| a.host() == GITHUB_COM) {
+            config = match &self.gh {
+                Some(gh) => ide_vcs::github_credential_config(gh, &self.configured),
+                None => Vec::new(),
+            };
+            if config.is_empty() {
+                config = ide_vcs::github_unavailable_config();
+            }
+        }
+        git_access(&self.accounts, &own, config)
+    }
+}
+
+/// What lets one git command authenticate as `account` and nobody else of its server.
+pub fn git_as(accounts: &Arc<GitHubAccounts>, account: &crate::github_accounts::GitHubAccount) -> GitAccess {
+    git_access(accounts, std::slice::from_ref(account), Vec::new())
+}
+
+/// The tokens themselves stay out of git's environment: it gets a ticket that the askpass helper redeems when
+/// git's transport asks, and that ends with the command.
+fn git_access(
+    accounts: &Arc<GitHubAccounts>,
+    own: &[crate::github_accounts::GitHubAccount],
+    mut config: Vec<(String, String)>,
+) -> GitAccess {
+    let mut access = GitAccess::default();
+    if !own.is_empty() {
+        let mut servers = Vec::new();
+        for account in own {
+            let server = &account.server;
+            // An empty helper clears the user's own: it would answer as somebody else, and store this token.
+            config.push((format!("credential.{server}.helper"), String::new()));
+            config.push((format!("credential.{server}.useHttpPath"), "true".into()));
+            config.push((format!("credential.{server}.username"), account.login.clone()));
+            let token = accounts.login_of(account).token;
+            let password = Arc::new(move || {
+                token(None).inspect_err(|e| tracing::warn!("git gets no GitHub token: {}", e.message)).ok()
+            });
+            let prefix = format!("{server}/");
+            servers.push(ServerPassword { prefix, user: account.login.clone(), password });
+        }
+        #[cfg(target_os = "linux")]
+        let ticket = ScopedPassword::servers(servers, transports(own));
+        #[cfg(not(target_os = "linux"))]
+        let ticket = ScopedPassword::servers(servers);
+        let (key, value) = ticket.env();
+        access.env.push((key.into(), value.into()));
+        access.guard = Some(Box::new(ticket));
+    }
+    access.env.extend(ide_vcs::git_config_env(config).into_iter().map(|(k, v)| (k.into(), v.into())));
+    access
+}
+
+/// The programs that may redeem a ticket: git's HTTP transport and Git LFS.
+#[cfg(target_os = "linux")]
+fn transports(own: &[crate::github_accounts::GitHubAccount]) -> Vec<PathBuf> {
+    let plain = own.iter().any(|a| a.server.starts_with("http://"));
+    let http = [Some(true), plain.then_some(false)].into_iter().flatten();
+    http.filter_map(|https| ide_vcs::git_http_transport(https).inspect_err(|e| tracing::warn!("{}", e.message)).ok())
+        .chain(ide_vcs::git_lfs_program())
+        .collect()
 }
 
 /// Access level of an account for a specific `owner/repo` on `github.com`.
@@ -119,35 +256,9 @@ fn pick_best_account(candidates: &[(GhAuthAccount, RepoAccess)]) -> Option<(&GhA
     Some((best, auto_detected))
 }
 
-/// Parses `github.com` `(owner, repo)` from HTTPS, git, SSH or SCP-style remote URLs: any `user@`, an optional
-/// port, a `www.` or `ssh.` host prefix and any letter case.
+/// `(owner, repo)` of a github.com remote URL ([`ide_github::RepoId::of_remote`]).
 pub fn parse_github_owner_repo(url: &str) -> Option<(String, String)> {
-    let url = url.trim();
-    let (authority, path) = if let Some((scheme, rest)) = url.split_once("://") {
-        if !["https", "http", "ssh", "git"].contains(&scheme.to_ascii_lowercase().as_str()) {
-            return None;
-        }
-        rest.split_once('/')?
-    } else {
-        let at = url.find([':', '/'])?;
-        (&url[..at], &url[at + 1..])
-    };
-    let host = authority.rsplit_once('@').map_or(authority, |(_, h)| h);
-    let host =
-        host.split_once(':').map_or(host, |(h, port)| if port.bytes().all(|b| b.is_ascii_digit()) { h } else { host });
-    let host = host.to_ascii_lowercase();
-    let host = host.strip_prefix("www.").or_else(|| host.strip_prefix("ssh.")).unwrap_or(&host);
-    if host != "github.com" {
-        return None;
-    }
-    let path = path.trim_matches('/');
-    let (owner, rest) = path.split_once('/')?;
-    let repo = rest.split('/').next()?;
-    let repo = repo.strip_suffix(".git").unwrap_or(repo);
-    if owner.is_empty() || repo.is_empty() {
-        return None;
-    }
-    Some((owner.to_owned(), repo.to_owned()))
+    ide_github::RepoId::of_remote(url).filter(|id| id.host == GITHUB_COM).map(|id| (id.owner, id.name))
 }
 
 fn primary_github_repo(project: &Project) -> Option<(String, String)> {
@@ -193,7 +304,7 @@ fn auto_detect_account(program: &Path, accounts: &[GhAuthAccount], owner: &str, 
     }
 
     let tokens: Vec<(GhAuthAccount, Option<String>)> =
-        accounts.iter().map(|acc| (acc.clone(), gh_token_for_account(program, &acc.login))).collect();
+        accounts.iter().map(|acc| (acc.clone(), gh_token_for_account(program, &acc.login).ok().flatten())).collect();
     let results: Vec<(GhAuthAccount, RepoAccess)> = std::thread::scope(|s| {
         let handles: Vec<_> = tokens
             .into_iter()
@@ -217,110 +328,67 @@ fn auto_detect_account(program: &Path, accounts: &[GhAuthAccount], owner: &str, 
 }
 
 /// Resolves global status when no project is open.
-pub fn global_status(configured_account: String) -> GhProjectAccountStatus {
+pub fn global_status(own: &GitHubAccounts, configured_account: String) -> GhProjectAccountStatus {
     let configured_account = configured_account.trim().to_owned();
     let (gh_installed, accounts) = ide_agent::gh_authenticated_accounts();
-    let effective_account = if !configured_account.is_empty() {
-        accounts.iter().any(|a| a.login == configured_account).then(|| configured_account.clone())
-    } else {
-        accounts.iter().find(|a| a.active).or_else(|| accounts.first()).map(|a| a.login.clone())
-    };
+    let effective_account = effective(own, &accounts, &configured_account);
     GhProjectAccountStatus { gh_installed, accounts, configured_account, effective_account, suggested_account: None }
 }
 
-/// Applies the project's explicit `vcs.github.account` setting to [`ide_core::project_env`]
-/// without making any network requests. `Automatic` (`""`) clears any injected `GH_TOKEN` so
-/// processes use `gh`'s own behaviour.
-///
-/// Runs on several threads at once: every settings change starts one, and `gh` can take a while.
-pub fn apply_to_project(project: &Project) {
-    let configured = || {
-        (!project.light && project.is_trusted())
-            .then(|| project.settings.effective().vcs.github.account.trim().to_owned())
+/// The login github.com is called as.
+fn effective(own: &GitHubAccounts, accounts: &[GhAuthAccount], configured: &str) -> Option<String> {
+    let chosen = Some(configured).filter(|c| !c.is_empty());
+    if let Some(account) = own.serving(GITHUB_COM, chosen) {
+        return Some(account.login);
+    }
+    let found = match chosen {
+        Some(login) => accounts.iter().find(|a| a.login.eq_ignore_ascii_case(login)),
+        None => accounts.iter().find(|a| a.active).or_else(|| accounts.first()),
     };
-    apply_latest(
-        configured,
-        |account| {
-            let login = account.as_deref().filter(|login| !login.is_empty())?;
-            let program = find_gh_executable()?;
-            let token = gh_token_for_account(&program, login)?;
-            Some((token, ide_vcs::github_credential_env(&program, login)))
-        },
-        |account, found| match (account.as_deref(), found) {
-            (None, _) => remove_project_env(project),
-            (Some(""), _) => set_project_account(project, None),
-            (Some(_), Some(found)) => set_project_account(project, Some(found)),
-            (Some(_), None) => {
-                let git: Vec<_> =
-                    ide_vcs::github_unavailable_env().into_iter().map(|(k, v)| (k.into(), v.into())).collect();
-                ide_core::project_env::set_github_unavailable(&project.root, git.clone());
-                ide_core::project_env::set_github_unavailable(project.agents.worktrees_dir(), git);
-            }
-        },
-    );
+    found.map(|a| a.login.clone())
 }
 
-/// Held while a project's account is stored.
+/// Held while a project's account is stored: every settings change applies it on a thread of its own.
 static APPLYING: Mutex<()> = Mutex::new(());
 
-/// Stores what `resolve` finds for the `configured` value, unless that changed in the meantime: a slow
-/// answer for the previous account must not replace the newer one.
-fn apply_latest<T: PartialEq, R>(configured: impl Fn() -> T, resolve: impl Fn(&T) -> R, store: impl Fn(&T, R)) {
-    loop {
-        let value = configured();
-        let found = resolve(&value);
-        let _applying = APPLYING.lock();
-        if configured() == value {
-            return store(&value, found);
-        }
+/// Gives [`ide_core::project_env`] the accounts for the project's `vcs.github.account` setting, without asking
+/// `gh` or the network: each call looks its token up itself.
+pub fn apply_to_project(accounts: &Arc<GitHubAccounts>, project: &Project) {
+    let _applying = APPLYING.lock();
+    if project.light || !project.is_trusted() {
+        return remove_project_env(project);
     }
+    let access = access(accounts, &project.settings.effective().vcs.github.account);
+    ide_core::project_env::set_github_access(&project.root, Some(access.clone()));
+    ide_core::project_env::set_github_access(project.agents.worktrees_dir(), Some(access));
 }
 
 /// Applies the project's explicit account setting and returns the full account status,
 /// probing the project's GitHub remote to suggest a matching non-active `gh` account when
 /// `vcs.github.account` is `Automatic` (`""`) and multiple `gh` accounts are signed in.
-pub fn project_status(project: &Project) -> GhProjectAccountStatus {
+pub fn project_status(own: &Arc<GitHubAccounts>, project: &Project) -> GhProjectAccountStatus {
     let configured_account = project.settings.effective().vcs.github.account.trim().to_owned();
     if project.light || !project.is_trusted() {
         clear_project_env(project);
         return GhProjectAccountStatus { configured_account, ..GhProjectAccountStatus::default() };
     }
-    apply_to_project(project);
+    apply_to_project(own, project);
     let Some(program) = find_gh_executable() else {
-        return GhProjectAccountStatus { configured_account, ..GhProjectAccountStatus::default() };
+        let effective_account = effective(own, &[], &configured_account);
+        return GhProjectAccountStatus { configured_account, effective_account, ..GhProjectAccountStatus::default() };
     };
     let (gh_installed, accounts) = ide_agent::gh_authenticated_accounts();
-    let active_login = accounts.iter().find(|a| a.active).or_else(|| accounts.first()).map(|a| a.login.clone());
-
-    let effective_account = if !configured_account.is_empty() {
-        accounts
-            .iter()
-            .find(|a| a.login.eq_ignore_ascii_case(&configured_account))
-            .filter(|_| ide_core::project_env::github_token(&project.root).is_ok())
-            .map(|a| a.login.clone())
-    } else {
-        active_login
-    };
-
-    let suggested_account = if configured_account.is_empty() && accounts.len() >= 2 {
-        primary_github_repo(project)
-            .and_then(|(owner, repo)| auto_detect_account(&program, &accounts, &owner, &repo))
-            .and_then(|(login, non_active_match)| non_active_match.then_some(login))
-    } else {
-        None
-    };
+    let effective_account = effective(own, &accounts, &configured_account);
+    let suggested_account =
+        if configured_account.is_empty() && accounts.len() >= 2 && own.serving(GITHUB_COM, None).is_none() {
+            primary_github_repo(project)
+                .and_then(|(owner, repo)| auto_detect_account(&program, &accounts, &owner, &repo))
+                .and_then(|(login, non_active_match)| non_active_match.then_some(login))
+        } else {
+            None
+        };
 
     GhProjectAccountStatus { gh_installed, accounts, configured_account, effective_account, suggested_account }
-}
-
-fn set_project_account(project: &Project, account: Option<(String, Vec<(String, String)>)>) {
-    let (token, git) = match account {
-        Some((token, git)) => (Some(std::ffi::OsString::from(token)), git),
-        None => (None, Vec::new()),
-    };
-    let git: Vec<_> = git.into_iter().map(|(k, v)| (k.into(), v.into())).collect();
-    ide_core::project_env::set_github_account(&project.root, token.clone(), git.clone());
-    ide_core::project_env::set_github_account(project.agents.worktrees_dir(), token, git);
 }
 
 pub fn clear_project_env(project: &Project) {
@@ -336,22 +404,6 @@ fn remove_project_env(project: &Project) {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_slow_answer_for_the_previous_account_is_not_stored() {
-        let setting = Mutex::new("bob");
-        let stored = Mutex::new(Vec::new());
-        apply_latest(
-            || *setting.lock(),
-            |account| {
-                // Back to alice while `gh` still looks for bob.
-                *setting.lock() = "alice";
-                format!("token of {account}")
-            },
-            |_, token| stored.lock().push(token),
-        );
-        assert_eq!(*stored.lock(), ["token of alice"]);
-    }
 
     #[test]
     fn parses_github_owner_repo_across_https_ssh_and_scp_remotes() {

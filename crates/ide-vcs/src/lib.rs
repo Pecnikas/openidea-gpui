@@ -73,7 +73,9 @@ pub use model::status::{
     StagingPatchEntry, StagingPatchSide, VcsKind,
 };
 pub use remote::clone::{CloneOptions, clone, clone_with, clone_with_env};
-pub use remote::github_credential::{github_credential_env, github_unavailable_env, is_github_login};
+pub use remote::github_credential::{
+    git_config_env, github_credential_config, github_unavailable_config, is_github_login,
+};
 pub use remote::incoming::IncomingRefsReport;
 pub use remote::push_preview::{
     CommitPushTarget, DefaultPushTarget, PushInspection, PushSelection, PushTargetChoices, PushTargetState,

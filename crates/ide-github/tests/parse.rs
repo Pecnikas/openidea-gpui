@@ -100,38 +100,24 @@ fn list_arguments() {
 }
 
 #[test]
-fn api_arguments() {
+fn only_api_paths_and_host_names_are_called() {
     let req = GhApiRequest {
         method: "post".into(),
-        endpoint: "graphql".into(),
+        endpoint: "repos/{owner}/{repo}/labels".into(),
         body: Some("{}".into()),
         paginate: false,
-        host: None,
-    };
-    assert_eq!(api_args(&req).unwrap(), ["api", "--method", "POST", "graphql", "--input", "-"]);
-    let ghe = GhApiRequest { host: Some("ghe.example.com:8443".into()), ..req.clone() };
-    assert_eq!(
-        api_args(&ghe).unwrap(),
-        ["api", "--method", "POST", "graphql", "--hostname", "ghe.example.com:8443", "--input", "-"]
-    );
-    for bad in ["--x", "evil.example/x", "a b", ".x", "h:", "h:8x"] {
-        assert!(api_args(&GhApiRequest { host: Some(bad.into()), ..req.clone() }).is_err(), "{bad}");
-    }
-    let req = GhApiRequest {
-        method: "GET".into(),
-        endpoint: "repos/{owner}/{repo}/labels".into(),
-        body: None,
-        paginate: true,
         host: Some(" ".into()),
     };
-    assert_eq!(
-        api_args(&req).unwrap(),
-        ["api", "--method", "GET", "repos/{owner}/{repo}/labels", "--paginate", "--slurp"]
-    );
-    for bad in ["--hostname", "https://evil.example/x", ""] {
-        assert!(api_args(&GhApiRequest { endpoint: bad.into(), ..req.clone() }).is_err(), "{bad}");
+    assert!(req.check().is_ok() && req.host().is_none() && req.uses_repository());
+    let ghe = GhApiRequest { host: Some("ghe.example.com:8443".into()), ..req.clone() };
+    assert!(ghe.check().is_ok() && ghe.host() == Some("ghe.example.com:8443"));
+    for bad in ["--x", "evil.example/x", "a b", ".x", "h:", "h:8x"] {
+        assert!(GhApiRequest { host: Some(bad.into()), ..req.clone() }.check().is_err(), "{bad}");
     }
-    assert!(api_args(&GhApiRequest { method: "TRACE".into(), ..req }).is_err());
+    for bad in ["--hostname", "https://evil.example/x", ""] {
+        assert!(GhApiRequest { endpoint: bad.into(), ..req.clone() }.check().is_err(), "{bad}");
+    }
+    assert!(GhApiRequest { method: "TRACE".into(), ..req }.check().is_err());
 }
 
 #[test]

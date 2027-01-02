@@ -27,6 +27,21 @@ impl Repo {
         write::checkout(self, branch, create)
     }
 
+    /// Switches to the local branch `name` at `tip`, a commit that was fetched (a pull request's): creates the
+    /// branch there, or fast-forwards the one that exists. `upstream`, a remote (or URL) and the full name of a
+    /// ref there, is recorded for a branch that has none.
+    pub fn switch_to_fetched(&self, name: &str, tip: &str, upstream: (&str, &str)) -> IdeResult<()> {
+        let _scope = self.execution_scope();
+        write::switch_to_fetched(self, name, tip, upstream)
+    }
+
+    /// The name of the branch that is checked out; `None` when HEAD is detached.
+    pub fn current_branch(&self) -> IdeResult<Option<String>> {
+        let _scope = self.execution_scope();
+        let out = crate::cli::run_raw(self.root(), &["symbolic-ref", "-q", "--short", "HEAD"], None)?;
+        Ok((out.code == Some(0)).then(|| out.stdout_str().trim().to_owned()).filter(|name| !name.is_empty()))
+    }
+
     /// [`Repo::checkout`] as IDEA does it: local changes in the way are reported (or
     /// stashed / discarded per `options.mode`), and a remote branch whose local namesake
     /// is behind fast-forwards that branch, while one that is ahead is reported (or
