@@ -333,3 +333,40 @@ fn annotations_of_a_shallow_clone_say_so_until_the_full_history_is_fetched(cx: &
     wait(&mut rig, "the real author", |cx| author(cx).as_deref() == Some("First"));
     wait(&mut rig, "no notice", |cx| cx.debug_bounds("blame-shallow").is_none());
 }
+
+#[gpui_kit::test]
+fn dates_stay_in_one_line_with_a_larger_interface_font(cx: &mut TestAppContext) {
+    let mut heights = Vec::new();
+    for size in [13., 18.] {
+        let mut rig = common::rig_prepared(cx, &[("a.txt", b"one\n")], false, common::ui_font_size(size));
+        let dir = rig.project();
+        git_cli(&dir, &["init", "-q"]);
+        for args in [["config", "user.name", "Tester"], ["config", "user.email", "t@example.com"]] {
+            git_cli(&dir, &args);
+        }
+        git_cli(&dir, &["add", "-A"]);
+        git_cli(&dir, &["commit", "-q", "-m", "first commit"]);
+        rig.trust();
+        rig.cx.simulate_resize(gpui_kit::size(gpui_kit::px(1600.), gpui_kit::px(1200.)));
+        let view = open(&mut rig, "a.txt");
+        let blame = view.read_with(&rig.cx, |v, _| v.blame.clone());
+        rig.cx.update(|_, cx| blame.update(cx, |b, cx| b.toggle_annotate(cx)));
+        wait(&mut rig, "the date", |cx| cx.debug_bounds("blame-date-0").is_some());
+        let annotated = rig.cx.debug_bounds("blame-date-0").unwrap().size;
+
+        let git = rig.ws.read_with(&rig.cx, |w, cx| w.git_bar().read(cx).git().clone());
+        rig.cx.update(|_, cx| {
+            rig.ws.update(cx, |w, cx| w.show_tool(ide_gpui::shell::workspace::ToolId::Git, cx));
+            git.update(cx, |g, cx| g.show_history(&dir.join("a.txt"), cx));
+        });
+        wait(&mut rig, "the history", |cx| cx.debug_bounds("git-history-date-0").is_some());
+        let history = rig.cx.debug_bounds("git-history-date-0").unwrap().size;
+        heights.push((size, annotated, history));
+    }
+    let [(small, a, h), (large, b, i)] = heights[..] else { unreachable!() };
+    // The columns grow with the text: two lines in place of one would be more than twice as high.
+    for (before, after) in [(a, b), (h, i)] {
+        assert!(after.height < before.height * 1.9, "{before:?} became {after:?}");
+        assert_eq!((after.width / before.width * 100.).round(), (large / small * 100.0_f32).round());
+    }
+}

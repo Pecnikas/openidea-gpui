@@ -193,6 +193,16 @@ pub fn rig_prepared(
     rig_opened(cx, files, fake, true, prepare)
 }
 
+/// The interface font `size` points large, for `prepare` of `rig_prepared`.
+pub fn ui_font_size(size: f32) -> impl FnOnce(&std::path::Path) {
+    move |project| {
+        let config = project.parent().unwrap().join("config");
+        std::fs::create_dir_all(&config).unwrap();
+        let text = format!("[appearance]\nuseCustomFont = true\nuiFontSize = {size:?}\n");
+        std::fs::write(config.join("settings.toml"), text).unwrap();
+    }
+}
+
 /// A rig whose project nobody decided about yet: opening it asks whether to trust it.
 pub fn rig_undecided(cx: &mut TestAppContext, files: &[(&str, &[u8])]) -> Rig {
     rig_opened(cx, files, false, false, |_| {})
