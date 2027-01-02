@@ -138,10 +138,8 @@ fn source_of(f: &CoroutineFrame, frames: &[StackFrame], root: &Path) -> Option<P
                 return None;
             }
             let path = entry.path();
-            let name = entry.file_name();
-            let name = name.to_string_lossy();
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                if !name.starts_with('.') && !matches!(name.as_ref(), "build" | "target" | "out" | "node_modules") {
+                if ide_core::folders::is_searched_dir(root, &path) {
                     stack.push(path);
                 }
             } else if matches(&path) {
@@ -245,5 +243,16 @@ mod tests {
             source_of(&f, &[frame(1, "c", Some("/p/a/b/X.kt"))], Path::new("/nonexistent")),
             Some("/p/a/b/X.kt".into())
         );
+    }
+
+    #[test]
+    fn a_package_named_like_an_output_folder_is_searched() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("src/main/kotlin/a/build/X.kt");
+        std::fs::create_dir_all(source.parent().unwrap()).unwrap();
+        std::fs::write(&source, "package a.build\n").unwrap();
+        let (class_name, file) = ("a.build.X".into(), Some("X.kt".into()));
+        let f = CoroutineFrame { class_name, method: "m".into(), file, line: None };
+        assert_eq!(source_of(&f, &[], dir.path()), Some(source));
     }
 }

@@ -165,11 +165,7 @@ async fn unkeyed_literals(
         for usage in found.locations {
             let path = usage.path.to_path_buf();
             // As the server sees it: with the unsaved changes of an open file.
-            let documents = &host.project(window)?.documents;
-            let text = match documents.by_path(&path) {
-                Some(doc) => documents.snapshot(doc)?.text.to_string(),
-                None => crate::backend::read_text(host, &path)?,
-            };
+            let text = ide_host::ops::fs::fs_read_text(host, window, path.clone()).await?;
             let rope = gpui_kit::component::input::Rope::from(text.as_str());
             let offset = crate::code::lsp::offset_of(&rope, usage.range.start);
             match host.syntax().go_field_order_use(&text, offset, &order).ok_or_else(incomplete)? {

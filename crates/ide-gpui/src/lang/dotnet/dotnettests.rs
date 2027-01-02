@@ -3,6 +3,7 @@
 //! the report itself and deletes it when it is read; a Microsoft.Testing.Platform run writes one when its project has
 //! the TrxReport extension and the configuration passes `--report-trx`.
 
+use super::dotnetcmds::is_project;
 use crate::exec::links::FileTarget;
 use crate::testing::testtree::{Event, LineParser, Status};
 use ide_run::RunConfig;
@@ -34,10 +35,7 @@ fn testing_platform(dir: &Path) -> bool {
 
 /// The project file `args` name.
 fn project_arg(args: &[String]) -> Option<usize> {
-    args.iter().take_while(|a| *a != "--").position(|a| {
-        let extension = Path::new(a).extension().map(|e| e.to_string_lossy().to_lowercase());
-        extension.is_some_and(|e| matches!(e.as_str(), "csproj" | "fsproj" | "vbproj"))
-    })
+    args.iter().take_while(|a| *a != "--").position(|a| is_project(Path::new(a)))
 }
 
 /// `dotnet test` as Microsoft.Testing.Platform takes it: the project after `--project`, xUnit's own filter options, and

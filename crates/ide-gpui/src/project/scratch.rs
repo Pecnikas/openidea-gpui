@@ -1,4 +1,4 @@
-//! Scratch files (`features/scratch`): `scratch[_n].<ext>` in the user data folder of the host, listed under
+//! Scratch files: `scratch[_n].<ext>` in the user data folder of the host, listed under
 //! Scratches and Consoles in the project view. New Scratch File asks for the language first.
 
 use gpui_kit::actions;

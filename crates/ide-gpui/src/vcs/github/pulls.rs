@@ -1,4 +1,4 @@
-//! The Pull Requests tool window (`features/github/toolwindow`): the pull requests of the project's GitHub repository
+//! The Pull Requests tool window: the pull requests of the project's GitHub repository
 //! with state and search filters, a pull request's details (description, checks, reviewers, commits, changed files,
 //! conversation), its review diff with the comment threads in the diff tab, a submitted review, checkout, merge, and
 //! a new pull request from the current branch. Everything goes through `gh` as the project's account.
