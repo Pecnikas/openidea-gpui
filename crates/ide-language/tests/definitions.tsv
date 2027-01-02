@@ -53,7 +53,7 @@ html	html htm xhtml shtml html.tmpl	-	-	<!-- -->	OpenTag CloseTag SelfClosingTag
 http	http rest	-	#	-	-	-	-
 ignore	gitignore dockerignore	.gitignore .gitignore_global .worktreeinclude .dockerignore .npmignore .prettierignore .eslintignore .stylelintignore .hgignore .ignore .rgignore .fdignore .helmignore .vscodeignore .gcloudignore .slugignore .cfignore .bzrignore .containerignore Dockerfile*.dockerignore Dockerfile*.containerignore Containerfile*.dockerignore Containerfile*.containerignore	#	-	-	-	-
 ini	ini cfg conf cnf inf reg url desktop	.editorconfig .gitconfig .gitmodules .npmrc .yarnrc .pypirc .flake8 .pylintrc pylintrc setup.cfg tox.ini pytest.ini mypy.ini .coveragerc php.ini .hgrc hgrc credentials	;	-	-	-	-
-java	java	-	//	/* */	TypeArguments TypeParameters	jdtls: jdtls; java-analyzer: java-analyzer; kmp-lsp: kmp-lsp	java-debug: com.microsoft.java.debug.plugin.jar
+java	java	-	//	/* */	TypeArguments TypeParameters	jdtls: jdtls; kmp-lsp: kmp-lsp	java-debug: com.microsoft.java.debug.plugin.jar
 javascript	js mjs cjs	-	//	/* */	-	vtsls: vtsls --stdio; typescript-language-server: typescript-language-server --stdio; oxlint: oxlint --lsp; eslint: vscode-eslint-language-server --stdio; biome: biome lsp-proxy; tailwindcss-language-server: tailwindcss-language-server --stdio	js-debug: js-debug-adapter ${port} 127.0.0.1
 javascriptreact	jsx	-	//	/* */	JSXOpenTag JSXCloseTag JSXSelfClosingTag JSXFragmentTag	vtsls: vtsls --stdio; typescript-language-server: typescript-language-server --stdio; oxlint: oxlint --lsp; eslint: vscode-eslint-language-server --stdio; biome: biome lsp-proxy; tailwindcss-language-server: tailwindcss-language-server --stdio	js-debug: js-debug-adapter ${port} 127.0.0.1
 jinja	jinja jinja2 j2	-	-	{# #}	-	-	-
@@ -125,5 +125,5 @@ vue	vue	-	-	<!-- -->	OpenTag CloseTag SelfClosingTag	vue-language-server: vue-la
 wgsl	wgsl wesl	-	//	/* */	-	wgsl-analyzer: wgsl-analyzer	-
 xcconfig	xcconfig	-	//	-	-	-	-
 xml	xml xsd xsl xslt svg plist entitlements xcprivacy csproj fsproj vbproj esproj sqlproj vcxproj dcproj shproj proj slnx props targets nuspec xaml resx wsdl fxml iml jnlp rss atom xliff xlf storyboard xib tld pom	NuGet.Config Directory.Build.targets web.config app.config	-	<!-- -->	OpenTag CloseTag SelfClosingTag	lemminx: lemminx	-
-yaml	yaml yml	.clang-format .clang-tidy .clangd .gemrc pnpm-lock.yaml CITATION.cff	#	-	-	yaml-language-server: yaml-language-server --stdio; java-analyzer: java-analyzer	-
+yaml	yaml yml	.clang-format .clang-tidy .clangd .gemrc pnpm-lock.yaml CITATION.cff	#	-	-	yaml-language-server: yaml-language-server --stdio	-
 zig	zig zon	-	//	-	-	zls: zls	codelldb: codelldb --port ${port}

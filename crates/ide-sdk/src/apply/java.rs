@@ -184,6 +184,15 @@ org.eclipse.jdt.core.compiler.codegen.targetPlatform={jdt_ver}\n"
     }
 }
 
+/// Earlier versions offered java-analyzer as a second Java server, and it took over where settings turn JDT LS off.
+/// Whether that is what `s` says, rather than no Java server or another one; `installed` is whether its program is there.
+pub fn chose_java_analyzer(s: &Settings, installed: impl FnOnce() -> bool) -> bool {
+    let off = |name: &str| s.language_servers.get(name).is_some_and(|ls| !ls.enabled);
+    let own_server = || s.language_servers.values().any(|ls| ls.enabled && ls.languages.iter().any(|l| l == "java"));
+    let named = || s.language_servers.contains_key("java-analyzer") || s.tool_path("java-analyzer").is_some();
+    off("jdtls") && !off("java-analyzer") && !own_server() && (named() || installed())
+}
+
 /// Records the Project Structure libraries in a java-analyzer's configuration, which sends them
 /// with `java-analyzer/replaceLibraries`; jdtls takes them as `referencedLibraries`.
 pub fn configure_java_analyzer_libraries(cfg: &mut LanguageServerConfig, root: &Path, libraries: &[ProjectLibrary]) {

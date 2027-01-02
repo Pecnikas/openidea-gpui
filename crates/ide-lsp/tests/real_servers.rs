@@ -2653,8 +2653,9 @@ async fn java_analyzer_resolves_project_structure_libraries() {
     run(std::process::Command::new("jar").args(["--create", "--file", "vendor/vendor.jar", "-C", "classes", "."]));
 
     let mut java = LanguageRegistry::load(None).unwrap().get(&LanguageId::new("java")).unwrap();
-    java.language_servers.retain(|s| s.name == "java-analyzer");
-    java.language_servers[0].command = analyzer;
+    java.language_servers.truncate(1);
+    let server = &mut java.language_servers[0];
+    (server.name, server.command, server.initialization_options) = ("java-analyzer".into(), analyzer, None);
     let (mgr, _events) = manager(&root, LanguageRegistry::from_configs(vec![java]));
     let libraries = Arc::new(std::sync::Mutex::new(Vec::<ProjectLibrary>::new()));
     let (configured, project) = (libraries.clone(), root.clone());
