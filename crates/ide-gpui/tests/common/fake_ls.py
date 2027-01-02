@@ -163,8 +163,11 @@ def handle(req):
             send({"jsonrpc": "2.0", "id": req["id"], "error": {"code": -32603, "message": "Index unavailable"}})
         else:
             main = params["files"][0]["oldUri"].rsplit("/", 1)[0] + "/main.fk"
-            reply(req, {"changes": {main: [{"newText": "price", "range": {
-                "start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 16}}}]}})
+            changes = {main: [{"newText": "price", "range": {
+                "start": {"line": 0, "character": 4}, "end": {"line": 0, "character": 16}}}]}
+            if docs.get(moved, "").startswith("mod rename-retry"):
+                changes[moved] = changes[main]
+            reply(req, {"changes": changes})
     elif method == "java-analyzer/classFile":
         reply(req, {"uri": pathlib.Path(os.environ["FAKE_LS_CLASS"]).as_uri()})
     elif method == "java-analyzer/projectClasspath":
