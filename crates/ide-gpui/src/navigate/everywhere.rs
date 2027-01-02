@@ -128,7 +128,7 @@ const PLUGINS_COMMAND: &str = "/plugins";
 
 /// `/plugins` and `/plugins foo` list the installed plugins: what to look for in them.
 pub fn plugin_query(query: &str) -> Option<&str> {
-    let rest = query.strip_prefix(PLUGINS_COMMAND)?;
+    let rest = query.strip_prefix(PLUGINS_COMMAND).filter(|_| ide_host::plugins::enabled())?;
     (rest.is_empty() || rest.starts_with(' ')).then(|| rest.trim())
 }
 
@@ -146,7 +146,7 @@ pub fn command_list(query: &str) -> Vec<(String, &'static str)> {
     TABS.iter()
         .skip(1)
         .map(|(_, label)| (format!("/{}", label.to_lowercase()), *label))
-        .chain([(PLUGINS_COMMAND.to_owned(), "Plugins")])
+        .chain(ide_host::plugins::enabled().then(|| (PLUGINS_COMMAND.to_owned(), "Plugins")))
         .filter(|(name, _)| name.starts_with(&format!("/{word}")))
         .collect()
 }
@@ -1646,8 +1646,8 @@ mod tests {
     fn a_slash_lists_the_commands_that_start_with_the_word() {
         let names = |q: &str| super::command_list(q).into_iter().map(|c| c.0).collect::<Vec<_>>();
         assert_eq!(names("/fi"), ["/files"]);
-        assert_eq!(names("/").len(), 7);
-        assert_eq!(names("/plu"), ["/plugins"]);
+        assert_eq!(names("/").len(), 6);
+        assert!(names("/plu").is_empty(), "there are no plugins");
         assert!(names("/files x").is_empty() && names("src/a").is_empty() && names("/zz").is_empty());
     }
 

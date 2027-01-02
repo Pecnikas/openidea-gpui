@@ -274,9 +274,16 @@ impl Render for Workspace {
             .on_action(cx.listener(|this, _: &crate::lang::web::npm::npmversionsview::ExplainNpmVersions, _, cx| {
                 crate::lang::web::npm::npmversionsview::open(this, cx)
             }))
-            .on_action(cx.listener(|this, _: &crate::plugins::ShowPlugins, window, cx| {
-                this.open_plugins(window, cx);
-            }))
+            .when(ide_host::plugins::enabled(), |d| {
+                d.on_action(cx.listener(|this, _: &crate::plugins::ShowPlugins, window, cx| {
+                    this.open_plugins(window, cx);
+                }))
+                .on_action(cx.listener(
+                    |this, _: &crate::plugins::InstallPluginFromDisk, window, cx| {
+                        this.pick_plugin_source(false, window, cx)
+                    },
+                ))
+            })
             .on_action(cx.listener(|this, _: &crate::plugins::RunPluginCommand, _, cx| this.run_plugin_command(cx)))
             .on_action(cx.listener(|this, run: &crate::plugins::ui::RunCommand, window, cx| {
                 // A shortcut is bound for every window, the plugin may be off in this one's project.
@@ -287,9 +294,6 @@ impl Render for Workspace {
                     }
                     false => cx.propagate(),
                 }
-            }))
-            .on_action(cx.listener(|this, _: &crate::plugins::InstallPluginFromDisk, window, cx| {
-                this.pick_plugin_source(false, window, cx)
             }))
             .on_action(cx.listener(|this, _: &crate::plugins::ImportIntellijTheme, window, cx| {
                 this.pick_plugin_source(true, window, cx)

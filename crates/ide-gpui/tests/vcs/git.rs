@@ -996,6 +996,7 @@ fn the_resolver_walks_the_conflicts_and_resolves_them_in_bulk_with_undo(cx: &mut
 #[gpui_kit::test]
 fn the_merge_editor_of_a_plugin_resolves_a_file_when_settings_choose_it(cx: &mut TestAppContext) {
     use ide_workspace::settings::SettingsScope::Global;
+    ide_host::plugins::enable_for_tests();
     let mut rig = rig(cx);
     let (git, dir) = conflicted_repo(&mut rig);
     let plugins = rig.ws.read_with(&rig.cx, |w, _| w.backend().plugins()).unwrap();

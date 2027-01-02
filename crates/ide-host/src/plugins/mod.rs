@@ -33,6 +33,7 @@ pub mod remote;
 pub mod remote_host;
 mod report;
 mod run;
+mod switch;
 mod types;
 mod ui;
 
@@ -62,6 +63,7 @@ pub use icons::{
     MAX_PLUGIN_ICON, map_asset as icon_theme_map_asset, plugin_icon, sanitize_svg, svg_prefix as icon_theme_svg_prefix,
 };
 pub(crate) use inlay_hints::merge as merge_inlay_hints;
+pub use install::active_dir as installed_package_dir;
 pub use install_set::ConsentedPackage;
 pub use market::{
     DownloadWatch, INDEX_FILE as MARKET_INDEX_FILE, MarketPlugin, OFFICIAL_INDEX as OFFICIAL_MARKET_INDEX,
@@ -73,6 +75,7 @@ pub use providers::{ProviderKind, RenamePolicyCheck, set_editor_providers};
 pub(crate) use providers::{RenameEdits, editor_plugin_host, editor_providers as editor_providers_for};
 pub use screenshots::{PluginScreenshot, plugin_screenshots, write_bundle as write_screenshot_bundle};
 pub(crate) use semantic_tokens::merge as merge_semantic_tokens;
+pub use switch::{PLUGINS_ENABLED, enable_for_tests, enabled, enabled_at_start};
 pub use theme::{POINT_ID as THEMES, ThemeDef, ThemeKind};
 pub use types::*;
 
