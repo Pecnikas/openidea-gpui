@@ -463,8 +463,8 @@ fn cache_root(host: &Host) -> PathBuf {
 
 /// Whether `path` is a .NET assembly (a native DLL or EXE opens in the hex view instead).
 #[command(trust = always)]
-pub async fn assembly_probe(path: PathBuf) -> IdeResult<bool> {
-    blocking(move || Ok(is_assembly(&path))).await
+pub async fn assembly_probe(host: &Host, path: PathBuf) -> IdeResult<bool> {
+    host.blocking(move || Ok(is_assembly(&path))).await
 }
 
 /// The types of the assembly at `path`. Cancel with `cancel_request(request)`.

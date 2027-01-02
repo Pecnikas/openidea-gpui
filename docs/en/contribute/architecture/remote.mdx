@@ -96,6 +96,8 @@ The WSL and container transports run programs with arguments directly (`wsl.exe 
 
 Declare it with `#[command(trust = …)]` on its implementation in `ide-host::ops::<domain>` and list it in that module's `domain!` (a new module also goes into `ide_command::domains!` in `crates/ide-host/src/ops/mod.rs`; the crate docs of `ide-command` describe every option). The server's `Dispatcher` gets its handler from that one declaration.
 
+The implementation takes `host: &Host`: a command without it always runs on the desktop, as nothing tells it of the server. Those that should are in `crates/ide-host/tests/command_runs_here.txt`, each with its reason, and a test compares that list with the declarations.
+
 ## Testing
 
 - `crates/ide-host/tests/remote/rpc.rs`, `remote_env.rs`, `remote_plugins.rs`: the protocol and server behaviour.
