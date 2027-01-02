@@ -145,6 +145,28 @@ pub fn method_rows(outline: &Outline) -> Vec<u32> {
     rows
 }
 
+/// The colours `look` gives the brackets of `text`, which [`brackets`] finds.
+pub(crate) fn coloured_brackets(
+    text: &str,
+    look: Look,
+    p: &crate::ui::theme::Palette,
+    skip: impl Fn(usize) -> bool,
+    angle: impl Fn(usize) -> bool,
+) -> Vec<TextDecoration> {
+    if !look.brackets || text.len() > MAX_SCAN {
+        return Vec::new();
+    }
+    let colors = p.brackets();
+    brackets(text, look.kinds, skip, angle)
+        .into_iter()
+        .map(|b| {
+            let color = b.depth.map_or(p.danger, |d| colors[d % look.colors]);
+            let style = gpui_kit::HighlightStyle { color: Some(color), ..Default::default() };
+            TextDecoration::new(b.at..b.at + 1, style)
+        })
+        .collect()
+}
+
 /// Paints the options into `view` when the text, the theme, the outline or the options changed.
 pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
     let look = view.decor.look;
@@ -160,23 +182,15 @@ pub fn tick(view: &mut DocView, cx: &mut Context<DocView>) {
         s.set_indent_guide_colors(guides, cx);
         s.set_indent_level_fills(fills, cx);
     });
-    let colors = p.brackets();
-    let marks = if look.brackets {
-        let state = view.state.read(cx);
-        let text = state.text();
-        if text.len() <= MAX_SCAN {
-            let text = text.to_string();
-            brackets(&text, look.kinds, |at| state.in_string_or_comment(at), |at| state.is_angle_delimiter(at))
-                .into_iter()
-                .map(|b| {
-                    let color = b.depth.map_or(p.danger, |d| colors[d % look.colors]);
-                    let style = gpui_kit::HighlightStyle { color: Some(color), ..Default::default() };
-                    TextDecoration::new(b.at..b.at + 1, style)
-                })
-                .collect()
-        } else {
-            Vec::new()
-        }
+    let state = view.state.read(cx);
+    let marks = if state.text().len() <= MAX_SCAN && look.brackets {
+        coloured_brackets(
+            &state.text().to_string(),
+            look,
+            &p,
+            |at| state.in_string_or_comment(at),
+            |at| state.is_angle_delimiter(at),
+        )
     } else {
         Vec::new()
     };

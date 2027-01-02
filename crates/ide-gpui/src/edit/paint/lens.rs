@@ -101,18 +101,35 @@ pub struct Lens {
     /// The text revision and the declarations the latest pass was asked with.
     asked: RefCell<Option<(u64, Vec<TargetKey>)>>,
     task: Option<Task<()>>,
+    /// What a diff viewer keeps free in this view: its notes, and the rows that put its two sides level.
+    pub(crate) kept: Rc<RefCell<Vec<Spacer>>>,
+    /// The folds that the diff viewer names in a row of its own.
+    pub(crate) chipless: crate::edit::editor::setup::Chipless,
 }
 
-/// The rows kept free between the lines: the lenses', and above them the ones of an agent's edits under review.
-struct Spacers(Rc<RefCell<Vec<Row>>>, Rc<RefCell<crate::ai::agent::changes::review::hunks::Shown>>);
+type Shown = Rc<RefCell<crate::ai::agent::changes::review::hunks::Shown>>;
+
+/// The rows kept free between the lines: a diff viewer's, the lenses', and above them the ones of an agent's edits
+/// under review.
+struct Spacers(Rc<RefCell<Vec<Row>>>, Shown, Rc<RefCell<Vec<Spacer>>>);
+
+/// The rows the view keeps free for itself: the lenses' and those of an agent's edits.
+pub(crate) fn own_spacers(view: &DocView, cx: &App) -> Vec<Spacer> {
+    rows_of(&view.lens.rows, &view.review.shown(), 0..usize::MAX, cx)
+}
+
+fn rows_of(rows: &RefCell<Vec<Row>>, shown: &Shown, lines: Range<usize>, cx: &App) -> Vec<Spacer> {
+    let mut out = shown.borrow().spacers(&lines, cx);
+    let mut rows: Vec<usize> = rows.borrow().iter().map(|r| r.anchor as usize).filter(|r| lines.contains(r)).collect();
+    rows.dedup();
+    out.extend(rows.into_iter().map(|r| Spacer::above(r, 1)));
+    out
+}
 
 impl SpacerProvider for Spacers {
     fn spacers(&self, lines: Range<usize>, cx: &App) -> Vec<Spacer> {
-        let mut out = self.1.borrow().spacers(&lines, cx);
-        let mut rows: Vec<usize> =
-            self.0.borrow().iter().map(|r| r.anchor as usize).filter(|r| lines.contains(r)).collect();
-        rows.dedup();
-        out.extend(rows.into_iter().map(|r| Spacer::above(r, 1)));
+        let mut out: Vec<Spacer> = self.2.borrow().iter().filter(|s| lines.contains(&s.line())).cloned().collect();
+        out.extend(rows_of(&self.0, &self.1, lines, cx));
         out
     }
 }
@@ -124,7 +141,7 @@ impl Lens {
         review: Rc<RefCell<crate::ai::agent::changes::review::hunks::Shown>>,
         cx: &mut Context<EditorState>,
     ) {
-        state.set_spacer_provider(Some(Rc::new(Spacers(self.rows.clone(), review))), cx);
+        state.set_spacer_provider(Some(Rc::new(Spacers(self.rows.clone(), review, self.kept.clone()))), cx);
     }
 
     pub fn shift(&mut self, e: RowEdit) {

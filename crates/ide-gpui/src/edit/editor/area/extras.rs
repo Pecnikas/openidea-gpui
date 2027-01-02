@@ -21,9 +21,20 @@ impl EditorArea {
         self.cur().diff.as_ref()
     }
 
-    /// Shows `tab` as the diff tab of the focused group, in place of the one it had.
+    /// Shows `tab` as the diff tab of the focused group, in place of the one it had. One with a comment that was written
+    /// and not posted stays, as a tab of its own.
     pub fn open_diff(&mut self, tab: Entity<DiffTab>, cx: &mut Context<Self>) {
+        let old = self.cur().diff.clone().filter(|old| *old != tab && old.read(cx).has_unsent_comment(cx));
         let g = self.cur_mut();
+        if let Some(old) = old {
+            g.extras.push(ExtraTab {
+                key: format!("diff-with-comment:{}", old.entity_id()),
+                title: old.read(cx).tab_name().into(),
+                icon: "diff",
+                view: old.into(),
+                mark: None,
+            });
+        }
         (g.diff, g.diff_front, g.diff_doc) = (Some(tab), true, None);
         g.extra_front = None;
         self.changed(cx);
@@ -121,17 +132,8 @@ impl EditorArea {
     pub fn close_extra_asking(&mut self, key: &str, window: &mut Window, cx: &mut Context<Self>) {
         let diff = self.extra(key).and_then(|v| v.downcast::<DiffTab>().ok());
         if diff.is_some_and(|d| d.read(cx).has_unsent_comment(cx)) {
-            let (area, key) = (cx.entity(), key.to_owned());
-            let prompt = Prompt {
-                title: crate::app::locale::text("Discard the comment?").into(),
-                body: "The text you wrote was not posted.".into(),
-                input: None,
-                choices: vec![
-                    Choice::new("Discard", move |_, _, cx| area.update(cx, |a, cx| a.close_extra(&key, cx))).danger(),
-                    Choice::cancel(),
-                ],
-            };
-            return self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+            let key = key.to_owned();
+            return self.ask_to_discard(move |a, cx| a.close_extra(&key, cx), window, cx);
         }
         let notebook = self.extra(key).and_then(|v| v.downcast::<crate::lang::py::notebook::NotebookView>().ok());
         let Some(notebook) = notebook.filter(|n| n.read(cx).is_dirty(cx)) else { return self.close_extra(key, cx) };
@@ -194,6 +196,12 @@ impl EditorArea {
         self.groups.get(self.at(self.focus)?).and_then(|g| Some((g.diff.clone()?, g.diff_front)))
     }
 
+    /// The line and the column (from 1) of the caret in the diff in front.
+    pub fn diff_caret(&self, cx: &App) -> Option<(usize, usize)> {
+        let g = self.cur();
+        g.diff.as_ref().filter(|_| g.diff_front && g.extra_front.is_none())?.read(cx).caret(cx)
+    }
+
     /// The files whose uncommitted changes a diff tab shows, in any group.
     pub fn local_diffs(&self, cx: &App) -> Vec<PathBuf> {
         self.groups
@@ -209,6 +217,35 @@ impl EditorArea {
         for id in groups {
             self.close_diff(id, cx);
         }
+    }
+
+    /// Asks before a comment that was written and not posted goes with its diff.
+    fn ask_to_discard(
+        &mut self,
+        close: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let area = cx.entity();
+        let prompt = Prompt {
+            title: crate::app::locale::text("Discard the comment?").into(),
+            body: "The text you wrote was not posted.".into(),
+            input: None,
+            choices: vec![
+                Choice::new("Discard", move |_, _, cx| area.update(cx, |a, cx| close(a, cx))).danger(),
+                Choice::cancel(),
+            ],
+        };
+        self.overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+    }
+
+    /// Closes the diff of a group; one with a comment that was not posted asks first.
+    pub fn close_diff_asking(&mut self, gid: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let diff = self.at(gid).and_then(|gi| self.groups[gi].diff.as_ref());
+        if diff.is_some_and(|d| d.read(cx).has_unsent_comment(cx)) {
+            return self.ask_to_discard(move |a, cx| a.close_diff(gid, cx), window, cx);
+        }
+        self.close_diff(gid, cx);
     }
 
     pub fn close_diff(&mut self, gid: usize, cx: &mut Context<Self>) {

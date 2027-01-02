@@ -1,6 +1,6 @@
-//! Review comment threads of a pull request in the diff tab: each thread shows beneath its line, an outdated one (its
-//! line is gone from the diff) under the file header; a thread takes a reply, and the add button beside a line starts a
-//! new comment there. Posting is up to the owner of the review (the Pull Requests window, or the plugin that opened the
+//! Review comment threads of a pull request in the diff tab: each thread stands beneath its line, in rows that the editor
+//! keeps free, an outdated one (its line is gone from the diff) above the first line; a thread takes a reply, and the add
+//! button beside a line, or a drag from it over several, starts a new comment there. Posting is up to the owner of the review (the Pull Requests window, or the plugin that opened the
 //! diff), which hands the threads back once it has them.
 
 use super::DiffTab;
@@ -8,8 +8,8 @@ use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::diff::{DiffAnnotation, DiffLinePosition, DiffLineRange, DiffSide};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::diff::{DiffLinePosition, DiffSide};
+use gpui_kit::component::input::{EditorState, Input, InputState, Spacer};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::IdeResult;
@@ -112,7 +112,23 @@ pub enum ReviewPost {
 
 pub type Poster = Rc<dyn Fn(ReviewPost, &mut App) -> Task<IdeResult<()>>>;
 
-type AnnotationRenderer = Rc<dyn Fn(&DiffAnnotation, &mut Window, &mut App) -> AnyElement>;
+/// The rows a note takes until it was drawn once.
+const ROWS_AT_FIRST: usize = 4;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum NoteKey {
+    Thread(u64),
+    Outdated,
+    Draft,
+}
+
+/// The lines of an editor the pointer picks for a comment: where the button was pressed, and where it is now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct Picked {
+    editor: EntityId,
+    from: Option<usize>,
+    row: usize,
+}
 
 pub struct Review {
     threads: Vec<ReviewThread>,
@@ -126,6 +142,8 @@ pub struct Review {
     visited: Option<u64>,
     posting: bool,
     error: Option<String>,
+    /// How high each note is, as last drawn.
+    heights: HashMap<NoteKey, Pixels>,
 }
 
 /// A new comment being written beneath a line.
@@ -143,6 +161,11 @@ impl Review {
 
     pub fn draft(&self) -> Option<&DiffLinePosition> {
         self.draft.as_ref().map(|d| &d.at)
+    }
+
+    /// Whether lines take new comments.
+    pub fn can_comment(&self) -> bool {
+        self.can_comment
     }
 
     pub fn is_posting(&self) -> bool {
@@ -175,7 +198,9 @@ impl DiffTab {
             visited: None,
             posting: false,
             error: None,
+            heights: HashMap::new(),
         });
+        self.recollapse = true;
         cx.notify();
     }
 
@@ -194,6 +219,7 @@ impl DiffTab {
                 }
             }
             review.threads = threads;
+            self.recollapse = true;
             cx.notify();
         }
     }
@@ -257,6 +283,7 @@ impl DiffTab {
             let input = written.filter(|i| !i.read(cx).value().trim().is_empty());
             review.draft = Some(Draft { at, start, input });
             review.error = None;
+            self.recollapse = true;
             cx.notify();
         }
     }
@@ -368,14 +395,65 @@ impl DiffTab {
         cx.notify();
     }
 
-    /// The annotations of the review, its fields made on the way, and how each is drawn.
-    pub(super) fn review_annotations(
-        &mut self,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Option<(Vec<DiffAnnotation>, AnnotationRenderer)> {
-        let state = self.state.clone();
-        let review = self.review.as_mut()?;
+    /// The notes of the shown file: the line each stands below (0-based), or none for what stands above the first line.
+    fn notes(&self) -> Vec<(NoteKey, Option<(DiffSide, usize)>)> {
+        let (Some(review), Some((old, new))) = (&self.review, &self.sides) else { return Vec::new() };
+        let count = |text: &str| text.split_inclusive('\n').count();
+        let lines = [count(old), count(new)];
+        let there = |side: DiffSide, line: u32| {
+            let line = (line as usize).checked_sub(1)?;
+            (line < lines[super::merged::index(side)]).then_some((side, line))
+        };
+        let mut out = Vec::new();
+        let mut outdated = false;
+        for thread in review.threads.iter().filter(|t| t.path == self.rel) {
+            match thread.line.and_then(|line| there(thread.side, line)) {
+                Some(at) => out.push((NoteKey::Thread(thread.id), Some(at))),
+                None => outdated = true,
+            }
+        }
+        if let Some(draft) = review.draft.as_ref().filter(|d| d.at.path().as_str() == self.rel)
+            && let Some(at) = there(draft.at.side(), draft.at.line() as u32)
+        {
+            out.push((NoteKey::Draft, Some(at)));
+        }
+        if outdated {
+            out.insert(0, (NoteKey::Outdated, None));
+        }
+        out
+    }
+
+    /// The lines of the newer version that have a note, or are level with one: they are not collapsed.
+    pub(super) fn noted_lines(&self) -> Vec<usize> {
+        let at = self.notes().into_iter().filter_map(|(_, at)| at);
+        at.map(|(side, line)| match side {
+            DiffSide::Modified => line,
+            DiffSide::Original => super::level(&self.hunks, line, false),
+        })
+        .collect()
+    }
+
+    fn rows_of_note(&self, key: NoteKey) -> usize {
+        let height = self.review.as_ref().and_then(|r| r.heights.get(&key));
+        let line = crate::shell::viewopts::code_line_height();
+        height.map_or(ROWS_AT_FIRST, |h| (*h / line).ceil() as usize)
+    }
+
+    /// The rows kept free for the notes of a side, or of both in the unified viewer; `row` is the editor's row of a line.
+    pub(super) fn note_rows(&self, only: Option<DiffSide>, row: &dyn Fn(DiffSide, usize) -> usize) -> Vec<Spacer> {
+        self.notes()
+            .into_iter()
+            .filter(|(_, at)| only.is_none_or(|only| at.map_or(DiffSide::Modified, |(side, _)| side) == only))
+            .map(|(key, at)| {
+                let rows = self.rows_of_note(key);
+                at.map_or(Spacer::above(0, rows), |(side, line)| Spacer::below(row(side, line), rows))
+            })
+            .collect()
+    }
+
+    /// The fields of the review: a reply for each thread, and the new comment, which takes the keyboard.
+    fn make_fields(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(review) = self.review.as_mut() else { return };
         for thread in review.threads.iter().filter(|t| t.can_reply) {
             review.replies.entry(thread.id).or_insert_with(|| {
                 cx.new(|cx| InputState::new(window, cx).placeholder(crate::app::locale::text("Reply\u{2026}")))
@@ -388,60 +466,237 @@ impl DiffTab {
             window.focus(&focus, cx);
             *input = Some(field);
         }
-        let mut annotations = Vec::new();
-        let mut notes: HashMap<ElementId, Note> = HashMap::new();
-        let mut outdated: HashMap<String, Vec<ReviewThread>> = HashMap::new();
-        let diff = state.read(cx);
-        for thread in &review.threads {
-            let at = thread.line.map(|l| DiffLinePosition::new(thread.path.clone(), thread.side, l as usize));
-            match at.filter(|at| diff.has_line(at)) {
-                Some(at) => {
-                    let id = ElementId::NamedInteger("review-thread".into(), thread.id);
-                    annotations.push(DiffAnnotation::line(id.clone(), at));
-                    let editing = review.editing.as_ref().filter(|(edited, _)| *edited == thread.id);
-                    let input = editing.map(|(_, input)| input).or_else(|| review.replies.get(&thread.id)).cloned();
-                    notes.insert(id, Note::Thread(thread.clone(), input));
-                }
-                None if diff.files().iter().any(|f| f.path() == thread.path.as_str()) => {
-                    outdated.entry(thread.path.clone()).or_default().push(thread.clone())
-                }
-                None => {}
-            }
-        }
-        for (n, (path, threads)) in outdated.into_iter().enumerate() {
-            let id = ElementId::NamedInteger("review-outdated".into(), n as u64);
-            annotations.push(DiffAnnotation::file(id.clone(), path));
-            notes.insert(id, Note::Outdated(threads));
-        }
-        if let Some(Draft { at, input, .. }) = &review.draft {
-            let id = ElementId::Name("review-draft".into());
-            annotations.push(DiffAnnotation::line(id.clone(), at.clone()));
-            notes.insert(id, Note::Draft(input.clone()));
-        }
-        let (me, posting, error) = (cx.entity().downgrade(), review.posting, review.error.clone());
-        let render = move |a: &DiffAnnotation, _: &mut Window, cx: &mut App| -> AnyElement {
-            match notes.get(a.id()) {
-                Some(note) => render_note(note, me.clone(), posting, error.clone(), cx),
-                None => Empty.into_any_element(),
-            }
-        };
-        Some((annotations, Rc::new(render)))
     }
 
-    /// The add button beside a line starts a comment at the end of the selected lines.
-    pub(super) fn on_add_comment(
-        &self,
-        cx: &Context<Self>,
-    ) -> Option<impl Fn(&DiffLineRange, &mut Window, &mut App) + 'static> {
-        self.review.as_ref().filter(|r| r.can_comment)?;
-        let me = cx.entity().downgrade();
-        Some(move |range: &DiffLineRange, _: &mut Window, cx: &mut App| {
-            let at = DiffLinePosition::new(range.path().clone(), range.end_side(), range.end());
-            // Lines picked across both sides have no common numbering: the comment is about the last one.
-            let start = if range.side() == range.end_side() { range.start().min(range.end()) } else { range.end() };
-            me.update(cx, |t, cx| t.start_comment_from(start as u32, at, cx)).ok();
+    fn note(&self, key: NoteKey) -> Option<Note> {
+        let review = self.review.as_ref()?;
+        Some(match key {
+            NoteKey::Thread(id) => {
+                let thread = review.threads.iter().find(|t| t.id == id)?;
+                let editing = review.editing.as_ref().filter(|(edited, _)| *edited == id).map(|(_, input)| input);
+                Note::Thread(thread.clone(), editing.or_else(|| review.replies.get(&id)).cloned())
+            }
+            NoteKey::Outdated => {
+                let placed = self.notes();
+                let shown = |t: &ReviewThread| placed.iter().any(|(key, _)| *key == NoteKey::Thread(t.id));
+                let gone = review.threads.iter().filter(|t| t.path == self.rel && !shown(t));
+                Note::Outdated(gone.cloned().collect())
+            }
+            NoteKey::Draft => Note::Draft(review.draft.as_ref()?.input.clone()),
         })
     }
+
+    /// The notes that stand in the editor `state` of `side` (none: the unified viewer), and the button that adds one.
+    pub(super) fn notes_over(
+        &mut self,
+        state: &Entity<EditorState>,
+        side: Option<DiffSide>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        self.make_fields(window, cx);
+        let Some(review) = &self.review else { return Vec::new() };
+        let line = f32::from(crate::shell::viewopts::code_line_height());
+        let places = self.unified_shown().map(|u| u.places.clone());
+        let row = |at: (DiffSide, usize)| places.as_ref().map_or(at.1, |places| places.borrow().row_of(at.0, at.1));
+        let s = state.read(cx);
+        let (view, left) = (f32::from(s.input_bounds().size.height), s.text_origin_offset().unwrap_or_default());
+        let inset = self.inset(state, cx);
+        let mut out = Vec::new();
+        // Notes below one line stand below each other, after the row of a collapsed part.
+        let mut taken: HashMap<usize, usize> = HashMap::new();
+        for spacer in self.collapsed_rows(|h| match side {
+            Some(DiffSide::Original) => h.old.start,
+            _ => row((DiffSide::Modified, h.new.start)),
+        }) {
+            *taken.entry(spacer.line()).or_default() += spacer.rows();
+        }
+        for (key, at) in self.notes() {
+            if side.is_some_and(|side| at.map_or(DiffSide::Modified, |(own, _)| own) != side) {
+                continue;
+            }
+            let rows = self.rows_of_note(key) as f32 * line;
+            let top = match at {
+                Some(at) => {
+                    let row = row(at);
+                    let before = taken.entry(row).or_default();
+                    let top = super::panes::bottom_of(s, row) + inset + *before as f32 * line;
+                    *before += self.rows_of_note(key);
+                    top
+                }
+                None => super::panes::top_of(s, 0) + inset - rows,
+            };
+            if view > 0. && (top > view || top + rows < 0.) {
+                continue;
+            }
+            let Some(note) = self.note(key) else { continue };
+            let (me, measured) = (cx.entity().downgrade(), cx.entity().downgrade());
+            let (posting, error) = (review.posting, review.error.clone());
+            out.push((key, top, rows, note, me, measured, posting, error));
+        }
+        let mut drawn: Vec<AnyElement> = Vec::new();
+        for (key, top, rows, note, me, measured, posting, error) in out {
+            let measure = canvas(
+                move |bounds, _, cx| {
+                    let height = bounds.size.height;
+                    let measured = measured.clone();
+                    cx.defer(move |cx| {
+                        measured.update(cx, |t, cx| t.note_drawn(key, height, cx)).ok();
+                    });
+                },
+                |_, _, _, _| (),
+            );
+            let body = div()
+                .relative()
+                .child(render_note(&note, me, posting, error, cx))
+                .child(measure.absolute().top_0().left_0().size_full());
+            // All of its rows are its own: the colour of a change around it does not show between them.
+            let place = div().absolute().top(px(top)).left(left).right_0().min_h(px(rows));
+            drawn.push(place.bg(theme::code_background(cx)).block_mouse_except_scroll().child(body).into_any_element());
+        }
+        drawn.extend(self.add_button(state, side, cx));
+        drawn
+    }
+
+    fn note_drawn(&mut self, key: NoteKey, height: Pixels, cx: &mut Context<Self>) {
+        let Some(review) = self.review.as_mut() else { return };
+        if review.heights.insert(key, height) != Some(height) {
+            cx.notify();
+        }
+    }
+
+    fn takes_comments(&self) -> bool {
+        self.review.as_ref().is_some_and(|r| r.can_comment)
+    }
+
+    /// The version and the line (0-based) of a row in the editor of `side`.
+    fn place_of(&self, side: Option<DiffSide>, row: usize) -> Option<(DiffSide, usize)> {
+        let Some(side) = side else { return self.unified_shown()?.places.borrow().place(row) };
+        let (old, new) = self.sides.as_ref()?;
+        let text = if side == DiffSide::Original { old } else { new };
+        (row < text.split_inclusive('\n').count()).then_some((side, row))
+    }
+
+    /// The pointer moved over an editor: the add button goes with it, and with the button down it picks lines.
+    pub(super) fn hovered(
+        &mut self,
+        state: &Entity<EditorState>,
+        side: Option<DiffSide>,
+        e: &MouseMoveEvent,
+        cx: &mut Context<Self>,
+    ) {
+        if !self.takes_comments() {
+            return;
+        }
+        let row = state.read(cx).hit_test(e.position).filter(|hit| !hit.spacer).and_then(|hit| hit.row);
+        let editor = state.entity_id();
+        let held = self.picked.filter(|p| p.editor == editor && e.pressed_button == Some(MouseButton::Left));
+        let from = held.and_then(|p| p.from);
+        let now = match row.filter(|row| self.place_of(side, *row).is_some()) {
+            Some(row) => Some(Picked { editor, from, row }),
+            None => held,
+        };
+        if now != self.picked {
+            self.picked = now;
+            cx.notify();
+        }
+    }
+
+    /// The button went up: the comment is about the lines it was drawn over, or about the selected ones around it.
+    pub(super) fn lines_picked(&mut self, state: &Entity<EditorState>, side: Option<DiffSide>, cx: &mut Context<Self>) {
+        let Some(Picked { from: Some(from), row, editor }) = self.picked else { return };
+        self.picked = Some(Picked { editor, from: None, row });
+        if editor != state.entity_id() {
+            return cx.notify();
+        }
+        let (mut first, mut last) = (from.min(row), from.max(row));
+        if first == last {
+            let rows = selected_rows(state, cx);
+            if rows.contains(&first) {
+                (first, last) = (rows.start, rows.end - 1);
+            }
+        }
+        self.comment_on_rows(side, first, last, cx);
+    }
+
+    fn comment_on_rows(&mut self, side: Option<DiffSide>, first: usize, last: usize, cx: &mut Context<Self>) {
+        let (Some((from, start)), Some((to, line))) = (self.place_of(side, first), self.place_of(side, last)) else {
+            return;
+        };
+        // Lines picked across both sides have no common numbering: the comment is about the last one.
+        let start = if from == to { start } else { line };
+        self.start_comment_from(start as u32 + 1, DiffLinePosition::new(self.rel.clone(), to, line + 1), cx);
+    }
+
+    /// Starts a comment on the line of the caret, or on the selected lines.
+    pub fn comment_at_caret(&mut self, cx: &mut Context<Self>) {
+        if !self.takes_comments() {
+            return cx.propagate();
+        }
+        let Some(state) = self.front(cx) else { return };
+        let side = self.shown().map(|p| if p.left.state == state { DiffSide::Original } else { DiffSide::Modified });
+        let rows = selected_rows(&state, cx);
+        self.comment_on_rows(side, rows.start, rows.end - 1, cx);
+    }
+
+    fn add_button(
+        &self,
+        state: &Entity<EditorState>,
+        side: Option<DiffSide>,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(picked) = self.picked.filter(|p| p.editor == state.entity_id() && self.takes_comments()) else {
+            return Vec::new();
+        };
+        let p = *theme::palette(cx);
+        let s = state.read(cx);
+        let line = f32::from(crate::shell::viewopts::code_line_height());
+        let inset = self.inset(state, cx);
+        let top = super::panes::top_of(s, picked.row) + inset;
+        let drawn = picked.from.filter(|from| *from != picked.row).map(|from| {
+            let (first, last) = (from.min(picked.row), from.max(picked.row));
+            let (top, bottom) = (super::panes::top_of(s, first), super::panes::bottom_of(s, last));
+            let band = div().absolute().left_0().right_0().top(px(top + inset)).h(px(bottom - top));
+            band.bg(p.accent.opacity(0.12)).into_any_element()
+        });
+        let (released, outside) = (state.clone(), state.clone());
+        let button = div()
+            .absolute()
+            .left(px(1.))
+            .top(px(top + line / 2. - 10.))
+            .child(
+                crate::edit::find::icon_button("diff-add-comment", "plus", "Add Comment".into(), false, cx)
+                    .debug_selector(|| "diff-add-comment".to_owned())
+                    .bg(p.popup)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|t, _, _, cx| {
+                            cx.stop_propagation();
+                            if let Some(picked) = &mut t.picked {
+                                picked.from = Some(picked.row);
+                            }
+                        }),
+                    )
+                    .on_mouse_up(MouseButton::Left, cx.listener(move |t, _, _, cx| t.lines_picked(&released, side, cx)))
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(move |t, _, _, cx| t.lines_picked(&outside, side, cx)),
+                    ),
+            )
+            .into_any_element();
+        drawn.into_iter().chain([button]).collect()
+    }
+}
+
+/// The rows of the selection, or that of the caret. A selection that ends before the first character of a line does not
+/// have that line.
+pub(super) fn selected_rows(state: &Entity<EditorState>, cx: &App) -> std::ops::Range<usize> {
+    use gpui_kit::component::input::RopeExt as _;
+    let s = state.read(cx);
+    let (range, text) = (s.selected_range(), s.text());
+    let (first, last) = (text.offset_to_point(range.start), text.offset_to_point(range.end));
+    let end = if last.column == 0 && last.row > first.row { last.row } else { last.row + 1 };
+    first.row..end
 }
 
 /// The lines of a thread on several.

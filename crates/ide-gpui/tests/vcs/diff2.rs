@@ -3,7 +3,7 @@
 use crate::common;
 
 use common::{Rig, git_cli, git_conflict, rig};
-use gpui_kit::{Entity, Modifiers, TestAppContext};
+use gpui_kit::{Entity, Focusable as _, Modifiers, TestAppContext};
 use ide_gpui::vcs::difftab::{DiffTab, Highlight, Ignore, Options};
 use ide_gpui::vcs::git::{Git, RepoState};
 use std::path::{Path, PathBuf};
@@ -167,7 +167,7 @@ fn next_difference_goes_on_to_the_next_file_on_a_second_press(cx: &mut TestAppCo
     let index = |rig: &Rig| tab.read_with(&rig.cx, |t, _| t.file_index());
     // Past the only change of the file.
     for _ in 0..3 {
-        if !tab.read_with(&rig.cx, |t, cx| t.state().read(cx).has_change(true)) {
+        if !tab.read_with(&rig.cx, |t, cx| t.has_change(true, cx)) {
             break;
         }
         click(&mut rig, "diff-next");
@@ -676,7 +676,14 @@ fn a_diff_of_a_commit_has_no_editable_side(cx: &mut TestAppContext) {
     loaded(&mut rig, &tab, "the commit diff");
     rig.cx.run_until_parked();
     assert!(!tab.read_with(&rig.cx, |t, _| t.editable() || t.doc().is_some()));
-    assert!(rig.cx.debug_bounds("diff-editor").is_none());
+    let right = tab.read_with(&rig.cx, |t, cx| t.right(cx).expect("the newer version"));
+    let text = right.read_with(&rig.cx, |s, _| s.text().to_string());
+    rig.cx.update(|window, cx| {
+        let focus = right.read(cx).focus_handle(cx);
+        window.focus(&focus, cx);
+    });
+    rig.cx.simulate_input("typed");
+    assert_eq!(right.read_with(&rig.cx, |s, _| s.text().to_string()), text, "read-only");
 }
 
 fn answer(rig: &mut Rig, choice: &'static str) {
@@ -890,16 +897,16 @@ fn the_unified_viewer_follows_an_edit_after_the_editors_were_shown(cx: &mut Test
 fn the_unified_viewer_hands_the_editor_back_to_the_tab(cx: &mut TestAppContext) {
     use gpui_kit::component::diff::DiffMode;
     let mut rig = rig(cx);
-    let (_git, dir, a, tab) = editing(&mut rig);
+    let (_git, _, a, tab) = editing(&mut rig);
     let active =
-        |rig: &Rig| rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).active().unwrap().read(cx).path.clone());
-    assert_eq!(active(&rig), a);
+        |rig: &Rig| rig.ws.read_with(&rig.cx, |w, cx| w.editors().read(cx).active().map(|v| v.read(cx).path.clone()));
+    assert_eq!(active(&rig).as_ref(), Some(&a));
     rig.cx.update(|_, cx| tab.update(cx, |t, cx| t.set_mode(DiffMode::Unified, cx)));
     rig.cx.run_until_parked();
-    assert_eq!(active(&rig), dir.join("b.txt"), "the group's tab, not the hidden editor");
+    assert_eq!(active(&rig), None, "neither the hidden editor nor the tab behind the diff");
     rig.cx.update(|_, cx| tab.update(cx, |t, cx| t.set_mode(DiffMode::Split, cx)));
     rig.cx.run_until_parked();
-    assert_eq!(active(&rig), a);
+    assert_eq!(active(&rig), Some(a));
 }
 
 #[gpui_kit::test]
@@ -929,7 +936,7 @@ fn the_commit_diff_of_an_added_file_paints_its_text_on_the_right_in_both_modes(c
             rig.cx.run_until_parked();
             rig.cx.update(|window, _| window.refresh());
         }
-        let painted = tab.read_with(&rig.cx, |t, cx| t.state().read(cx).painted_lines(DiffSide::Modified));
+        let painted = tab.read_with(&rig.cx, |t, cx| t.painted_lines(DiffSide::Modified, cx));
         assert_eq!(painted, ["package money", "func Add(a, b int) int { return a + b }"], "{mode:?}");
     }
 }
@@ -950,8 +957,8 @@ fn a_side_by_side_diff_paints_its_text_on_the_first_frames_after_the_load(cx: &m
         tab.read_with(cx, |t, cx| !t.is_loading() && !t.state().read(cx).files().is_empty())
     });
     rig.cx.run_until_parked();
-    let (mode, painted) = tab
-        .read_with(&rig.cx, |t, cx| (t.state().read(cx).mode(), t.state().read(cx).painted_lines(DiffSide::Modified)));
+    let (mode, painted) =
+        tab.read_with(&rig.cx, |t, cx| (t.state().read(cx).mode(), t.painted_lines(DiffSide::Modified, cx)));
     assert_eq!(mode, DiffMode::Split);
     assert_eq!(painted, ["package money", "func Add(a, b int) int { return a + b }"]);
 }
