@@ -15,7 +15,6 @@ encoding_rs.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 regex.workspace = true
-specta.workspace = true
 toml.workspace = true
 toml_edit.workspace = true
 tokio.workspace = true

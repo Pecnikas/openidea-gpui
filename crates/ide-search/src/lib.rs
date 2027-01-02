@@ -34,11 +34,10 @@ pub use words::{WordFiles, WordQuery, files_with_word};
 use grep_matcher::{Captures, Matcher};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 use template::Template;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchQuery {
     pub pattern: String,
@@ -54,23 +53,20 @@ pub struct SearchQuery {
     pub max_matches: u32,
     /// Where in the code a match may lie (IDEA's search context filter).
     #[serde(default)]
-    #[specta(optional)]
     pub context: SearchContext,
     /// Also search what `.gitignore` / `.ignore` / `info/exclude` leave out (the caller then
     /// adds none of the project's exclusions either).
     #[serde(default)]
-    #[specta(optional)]
     pub include_excluded: bool,
     /// Leave out files over [`MAX_CODE_INSIGHT_FILE_BYTES`], as IDEA's TODO and word indexes do:
     /// a background scan never reads a log or a database dump.
     #[serde(default)]
-    #[specta(optional)]
     pub skip_large_files: bool,
 }
 
 /// IDEA's search context: matches anywhere, only in, or outside comments and
 /// string literals. Files whose language has no syntax tree contain neither.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SearchContext {
     #[default]
@@ -142,7 +138,7 @@ pub const MAX_LITERALS_TEXT_BYTES: usize = 16 * 1024 * 1024;
 /// [`MAX_LITERALS_TEXT_BYTES`].
 pub type Literals<'a> = &'a (dyn Fn(&Path, &str) -> Option<Vec<LiteralRange>> + Sync);
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum SearchScope {
     Project,
@@ -174,7 +170,7 @@ impl SearchScope {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ProjectFileSet {
     /// "Project Files": everything not excluded.
@@ -188,7 +184,7 @@ pub enum ProjectFileSet {
 /// Keeps a file (by `/`-separated project-relative path, for display, and its own path) in the search.
 pub type PathFilter<'a> = &'a (dyn Fn(&str, &Path) -> bool + Sync);
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LineMatch {
     /// 0-based line.
@@ -202,12 +198,11 @@ pub struct LineMatch {
     pub text_offset: u32,
     /// When the last match goes on after `text`: a checksum of what it has there.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    #[specta(optional)]
     pub rest: Option<u32>,
 }
 
 /// All matches in one file; streamed to the UI as they are found.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileMatches {
     pub path: ide_core::IpcPath,
@@ -215,7 +210,7 @@ pub struct FileMatches {
     pub matches: Vec<LineMatch>,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchSummary {
     pub files: u32,

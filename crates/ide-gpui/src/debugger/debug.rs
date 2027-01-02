@@ -97,11 +97,15 @@ async fn stop_and_wait(host: &ide_host::Host, window: &str, ids: &[DebugSessionI
         if tokio::time::Instant::now() >= end {
             return Err(IdeError::unavailable("the previous session did not stop in time"));
         }
-        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        tokio::time::sleep(ENDED_POLL).await;
     }
     Ok(())
 }
 
+/// The time between two looks at whether a session or a process has ended.
+const ENDED_POLL: std::time::Duration = std::time::Duration::from_millis(50);
+/// How long a program that blocks the build gets to end before it is killed.
+const DEBUGGEE_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
 const STOP_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// How long the program of an ended session may take to exit before a new session of it kills it, as long as after a
@@ -698,7 +702,7 @@ impl Debugger {
         self.missing.as_ref()
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn end_session_for_test(&mut self, name: &str, config: ide_run::RunConfig, cx: &mut Context<Self>) {
         self.finished = Some(Finished {
             name: name.into(),
@@ -710,7 +714,7 @@ impl Debugger {
         cx.notify();
     }
 
-    #[cfg(any(test, feature = "test-support"))]
+    #[doc(hidden)]
     pub fn started_for_test(&mut self, id: DebugSessionId, config: ide_run::RunConfig, cx: &mut Context<Self>) {
         self.started(Ok(Started::Session(id, None, None)), Some(config), cx);
     }

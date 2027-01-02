@@ -17,7 +17,6 @@ jiff = { workspace = true }
 lsp-types.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-specta.workspace = true
 tokio = { workspace = true, features = ["net"] }
 parking_lot.workspace = true
 tracing.workspace = true

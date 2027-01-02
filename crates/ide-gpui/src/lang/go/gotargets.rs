@@ -1,4 +1,4 @@
-//! Go run targets (web: `features/run/goTargets.ts`): `Test`, `Benchmark`, `Fuzz` and `Example` functions,
+//! Go run targets: `Test`, `Benchmark`, `Fuzz` and `Example` functions,
 //! `t.Run` subtests with literal names and table-driven cases, and `main`. Comments and literal contents
 //! are tokens of their own, so braces and words inside them never count.
 
@@ -696,7 +696,8 @@ pub fn flavour(target: &Target) -> Flavour {
     }
 }
 
-fn escape(s: &str) -> String {
+/// `s` as a pattern that matches it in `go test -run`.
+pub(super) fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
     for c in s.chars() {
         if ".*+?^${}()|[]\\".contains(c) {

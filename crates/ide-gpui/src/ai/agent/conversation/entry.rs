@@ -228,7 +228,7 @@ impl AgentPanel {
                         )
                         .children(command.clone().filter(|c| !title.contains(c.as_str())).map(|c| {
                             div()
-                                .font_family(theme::CODE_FONT)
+                                .font_family(theme::code_family())
                                 .text_size(metrics::fs_small())
                                 .text_color(p.fg_secondary)
                                 .child(format!("$ {c}"))
@@ -270,7 +270,7 @@ impl AgentPanel {
                                 div()
                                     .id(SharedString::from(toggle.clone()))
                                     .debug_selector(move || toggle)
-                                    .font_family(theme::CODE_FONT)
+                                    .font_family(theme::code_family())
                                     .text_size(metrics::fs_small())
                                     .text_color(p.fg_secondary)
                                     .child(o)
@@ -412,20 +412,21 @@ impl AgentPanel {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let p = *theme::palette(cx);
-        let card = div()
-            .flex()
-            .flex_col()
-            .gap_1()
-            .px_2()
-            .py_1p5()
-            .rounded(metrics::control_radius())
-            .border_1()
-            .border_color(if chosen.is_none() { p.feedback_warning_border } else { p.border })
-            .when(chosen.is_none(), |d| d.bg(p.feedback_warning))
-            .child(div().text_color(p.fg_strong).child(title.to_owned()))
-            .children(
-                command.map(|c| div().font_family(theme::CODE_FONT).text_size(metrics::fs_small()).child(c.to_owned())),
-            );
+        let card =
+            div()
+                .flex()
+                .flex_col()
+                .gap_1()
+                .px_2()
+                .py_1p5()
+                .rounded(metrics::control_radius())
+                .border_1()
+                .border_color(if chosen.is_none() { p.feedback_warning_border } else { p.border })
+                .when(chosen.is_none(), |d| d.bg(p.feedback_warning))
+                .child(div().text_color(p.fg_strong).child(title.to_owned()))
+                .children(command.map(|c| {
+                    div().font_family(theme::code_family()).text_size(metrics::fs_small()).child(c.to_owned())
+                }));
         let card = match chosen {
             Some(answer) => card.child(
                 div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(format!("Answered: {answer}")),

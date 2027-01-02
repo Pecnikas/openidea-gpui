@@ -257,7 +257,7 @@ pub fn unpack(archive: &Path, dest: &Path) -> Result<Unpacked, String> {
     Ok(Unpacked { files, signature })
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Index {
     pub format: u32,
@@ -273,7 +273,7 @@ pub struct Index {
     pub moved: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Publisher {
     /// Owns plugin ids `<id>.…`.
@@ -282,7 +282,7 @@ pub struct Publisher {
     pub keys: Vec<KeyEntry>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct KeyEntry {
     /// Ed25519 public key, base64.
@@ -304,7 +304,7 @@ impl KeyEntry {
 /// A publisher's earlier key vouching for a newer one: plugins installed from
 /// packages signed with the earlier key update to ones signed with the newer
 /// key without asking the user.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Endorsement {
     /// The endorsing key, base64.
@@ -314,7 +314,7 @@ pub struct Endorsement {
 }
 
 /// A plugin's own icon (`icon`, `icon-dark` of its manifest): sanitised SVG markup.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginIcon {
     pub light: String,
@@ -323,7 +323,7 @@ pub struct PluginIcon {
 
 /// A plugin version's screenshots: a zip the IDE reads when the listing is opened, so the
 /// index stays small and nothing is requested from the author's site.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScreenshotBundle {
     /// Relative to the index, or an absolute URL.
@@ -333,7 +333,7 @@ pub struct ScreenshotBundle {
     pub images: Vec<IndexScreenshot>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexScreenshot {
     /// Its name in the bundle.
@@ -345,7 +345,7 @@ pub struct IndexScreenshot {
 }
 
 /// A published plugin version.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexEntry {
     pub id: String,
@@ -416,7 +416,7 @@ pub struct IndexEntry {
 
 /// A plugin a listed version depends on. Unlike the manifest's declaration it
 /// accepts unknown fields: a later index may say more about it.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexDependency {
     pub id: String,
@@ -463,7 +463,7 @@ fn collapse_duplicate_requirement(engine: &str) -> &str {
 }
 
 /// A plugin (all versions when `versions` is empty) that must not run.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Revocation {
     pub id: String,

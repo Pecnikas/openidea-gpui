@@ -1,5 +1,5 @@
-//! node:test, Mocha and Jasmine results: the reporter and hooks in `data/` (from the web version), loaded
-//! through `NODE_OPTIONS`, print a record per finished test (`@@openidea:test@@{…}`, web `records.ts`). The test
+//! node:test, Mocha and Jasmine results: the reporter and hooks in `data/`, loaded
+//! through `NODE_OPTIONS`, print a record per finished test (`@@openidea:test@@{…}`). The test
 //! tree reads the records; the console hides them. Jest and Vitest print their own JSON report instead
 //! ([`ReportParser`]).
 
@@ -330,7 +330,7 @@ mod tests {
         assert!(RecordsParser.feed("@@openidea:test@@{not json").is_empty());
     }
 
-    /// Needs `node` 20 or newer, as the tests in `tests/javascript.rs`.
+    /// Needs `node` 20 or newer, as the tests in `tests/lang/javascript.rs`.
     #[test]
     fn a_failing_todo_test_of_node_is_not_a_failure() {
         let dir = tempfile::tempdir().unwrap();

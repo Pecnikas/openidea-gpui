@@ -4,6 +4,7 @@
 
 use ide_core::{Pos, Range, TextEdit};
 use ide_lsp::types::CompletionItem;
+use ide_text::pos_of;
 
 /// Prefixes Python accepts before a string quote (lowercase).
 const PREFIXES: [&str; 13] = ["r", "u", "b", "f", "t", "br", "rb", "fr", "rf", "tr", "rt", "ur", "ru"];
@@ -174,11 +175,6 @@ pub struct Request {
     prefix: (Range, String),
     /// Where the missing `}` goes: after the name at the caret.
     pub close: Option<Pos>,
-}
-
-fn pos_of(text: &str, at: usize) -> Pos {
-    let start = text[..at].rfind('\n').map_or(0, |i| i + 1);
-    Pos::new(text[..start].matches('\n').count() as u32, text[start..at].encode_utf16().count() as u32)
 }
 
 /// The string at byte `at` of `text` when the caret is in a `{` expression of it that an f-string would evaluate.

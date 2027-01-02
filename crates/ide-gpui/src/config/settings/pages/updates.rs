@@ -10,7 +10,7 @@ use std::time::Duration;
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// The repository the releases are published in.
-const REPOSITORY: &str = "Pecnikas/openidea-gpui";
+const REPOSITORY: &str = ide_core::repository_name!();
 /// How long GitHub may take to answer.
 const ANSWER_LIMIT: Duration = Duration::from_secs(15);
 /// Largest release description that is read.

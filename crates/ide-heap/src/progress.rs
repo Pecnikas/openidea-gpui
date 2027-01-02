@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::HeapError;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum HeapPhase {
     Reading,

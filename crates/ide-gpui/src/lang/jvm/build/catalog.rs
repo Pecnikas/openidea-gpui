@@ -1,7 +1,8 @@
-//! Gradle version catalogs (`gradle/libs.versions.toml`, catalogs declared in settings), as the web's
-//! `versionCatalog.ts`: in a build script, Go to Declaration on `libs.ktor.client` opens that alias in the TOML file.
+//! Gradle version catalogs (`gradle/libs.versions.toml`, catalogs declared in settings): in a
+//! build script, Go to Declaration on `libs.ktor.client` opens that alias in the TOML file.
 //! Read from the files themselves, no Gradle run.
 
+use ide_text::{line_end, line_start};
 use regex::Regex;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
@@ -272,8 +273,8 @@ pub fn complete(script: &Path, root: &Path, text: &str, pos: usize) -> Option<(R
     if !has_accessors(script, root) {
         return None;
     }
-    let start = text[..pos].rfind('\n').map_or(0, |i| i + 1);
-    let end = text[pos..].find('\n').map_or(text.len(), |i| pos + i);
+    let start = line_start(text, pos);
+    let end = line_end(text, pos);
     let line = &text[start..end];
     let before = &line[..pos - start];
     if before.contains("//") || before.matches('"').count() % 2 == 1 || before.matches('\'').count() % 2 == 1 {
