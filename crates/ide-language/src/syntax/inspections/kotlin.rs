@@ -1098,9 +1098,7 @@ mod tests {
         }
         assert_eq!(
             fixed(&format!("@file:JvmName(\"Utils\") {code}")),
-            [format!(
-                "@file:JvmName(\"Utils\")\n\nimport kotlinx.coroutines.delay\n\n suspend fun f() {{ delay(1) }}\n"
-            )]
+            ["@file:JvmName(\"Utils\")\n\nimport kotlinx.coroutines.delay\n\n suspend fun f() { delay(1) }\n"]
         );
         assert_eq!(
             fixed(&format!("@file:JvmName(\"Utils\")\n\npackage shop\n\n{code}")),
