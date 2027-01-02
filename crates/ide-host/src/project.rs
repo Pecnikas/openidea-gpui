@@ -60,6 +60,8 @@ impl std::ops::Deref for Project {
 #[doc(hidden)]
 pub struct ProjectFields {
     pub(crate) trusted: Arc<AtomicBool>,
+    /// The user's decisions, for the folders a workspace file names.
+    trust: Arc<crate::trust::TrustStore>,
     pub(crate) files_events_active: Arc<AtomicBool>,
     /// Cancelled synchronously when this project incarnation begins closing.
     pub(crate) closed: CancellationToken,
@@ -344,7 +346,8 @@ impl Host {
         );
         let internal_dirs = host_internal_dirs(&self.config_dir, &self.data_dir, &self.local_data_dir);
         excludes.extend(internal_exclude_globs(&root, &internal_dirs));
-        let extra_roots = content_roots(&settings.effective(), &root, &build_cache, trusted.load(Ordering::Acquire));
+        let reach = Reach { trusted: trusted.load(Ordering::Acquire), store: &self.trust };
+        let extra_roots = content_roots(&settings.effective(), &root, &build_cache, reach);
         mark("roots");
 
         // The project's own registry: File Types associations may be project-scoped.
@@ -819,6 +822,7 @@ impl Host {
             let runtime = self.runtime.clone();
             let lsp = lsp.clone();
             let trusted = trusted.clone();
+            let trust_store = self.trust.clone();
             let build_cache = build_cache.clone();
             let notify_watch_exhausted = notify_watch_exhausted.clone();
             let watcher_weak = watcher_weak.clone();
@@ -1024,7 +1028,12 @@ impl Host {
                             index.set_scope(
                                 index_roots(
                                     &root,
-                                    content_roots(&effective, &root, &build_cache, trusted.load(Ordering::Acquire)),
+                                    content_roots(
+                                        &effective,
+                                        &root,
+                                        &build_cache,
+                                        Reach { trusted: trusted.load(Ordering::Acquire), store: &trust_store },
+                                    ),
                                     &effective,
                                     &members,
                                 ),
@@ -1072,7 +1081,7 @@ impl Host {
                             &settings,
                             &sink,
                             &build_cache,
-                            trusted.load(Ordering::Acquire),
+                            Reach { trusted: trusted.load(Ordering::Acquire), store: &trust_store },
                             &repos_retried,
                         );
                     }
@@ -1107,6 +1116,7 @@ impl Host {
                             let (backends, providers, lock, trust) =
                                 (backends.clone(), vcs_providers.clone(), backend_scan.clone(), trusted.clone());
                             let (unresolved, markers) = (unresolved_markers.clone(), markers.clone());
+                            let store = trust_store.clone();
                             let (root, settings, sink, cache) =
                                 (root.clone(), settings.clone(), sink.clone(), build_cache.clone());
                             let rescan = move || {
@@ -1115,6 +1125,7 @@ impl Host {
                                     providers: &providers,
                                     lock: &lock,
                                     trusted: &trust,
+                                    store: &store,
                                 };
                                 scan.run(&root, &settings, &sink, &cache);
                                 // Still no root there: not asked again until its marker changes.
@@ -1237,7 +1248,7 @@ impl Host {
             let (build_cache, git_metadata) = (build_cache.clone(), git_metadata.clone());
             let (backends, providers, trust) = (backends.clone(), vcs_providers.clone(), trusted.clone());
             let (scan, retried) = (backend_scan.clone(), repos_retried.clone());
-            let trusted = trusted.load(Ordering::Acquire);
+            let (trusted, store) = (trusted.load(Ordering::Acquire), self.trust.clone());
             std::thread::Builder::new().name("openidea-vcs-roots".into()).spawn(move || {
                 scan_repositories(
                     &root,
@@ -1246,11 +1257,16 @@ impl Host {
                     &settings,
                     &sink,
                     &build_cache,
-                    trusted,
+                    Reach { trusted, store: &store },
                     &retried,
                 );
-                let backend_scan =
-                    BackendScan { backends: &backends, providers: &providers, lock: &scan, trusted: &trust };
+                let backend_scan = BackendScan {
+                    backends: &backends,
+                    providers: &providers,
+                    lock: &scan,
+                    trusted: &trust,
+                    store: &store,
+                };
                 backend_scan.run(&root, &settings, &sink, &build_cache);
             })?;
         }
@@ -1350,6 +1366,7 @@ impl Host {
             internal_dirs,
             library_files: Default::default(),
             framework_roots,
+            trust: self.trust.clone(),
             member_trust: RwLock::new(initial_member_trust),
             cache_dir: self.local_data_dir.join("cache").join(&project_key),
             java_launches: Default::default(),
@@ -1848,6 +1865,7 @@ impl Host {
             internal_dirs: host_internal_dirs(&self.config_dir, &self.data_dir, &self.local_data_dir),
             library_files: Default::default(),
             framework_roots: Arc::default(),
+            trust: self.trust.clone(),
             member_trust: RwLock::default(),
             cache_dir: self.local_data_dir.join("cache").join(&project_key),
             java_launches: Default::default(),
@@ -2110,10 +2128,11 @@ fn scan_repositories(
     settings: &SettingsStore,
     sink: &SharedSink,
     build_cache: &Path,
-    trusted: bool,
+    reach: Reach,
     retried: &AtomicBool,
 ) {
-    match discover_repositories(root, settings, build_cache, trusted) {
+    let trusted = reach.trusted;
+    match discover_repositories(root, settings, build_cache, reach) {
         Ok(found) => {
             // A Retry dropped repositories without updating the metadata watches.
             let retried = retried.swap(false, Ordering::AcqRel);
@@ -2136,13 +2155,13 @@ fn scan_repositories(
 /// The repository containing `root` and those nested below it or below a content root,
 /// with the project's Directory Mappings applied.
 /// The project-open scan and the watcher's rescan share these skip rules.
-fn discover_repositories(root: &Path, settings: &SettingsStore, build_cache: &Path, trusted: bool) -> IdeResult<Repos> {
+fn discover_repositories(root: &Path, settings: &SettingsStore, build_cache: &Path, reach: Reach) -> IdeResult<Repos> {
     let settings = settings.effective();
     // Git integration off: the project has no repositories, so nothing runs git for it.
     if !settings.vcs.git.enabled {
         return Ok(Repos::default());
     }
-    let found = detect_repositories(root, &settings, build_cache, trusted)?;
+    let found = detect_repositories(root, &settings, build_cache, reach)?;
     let mappings = &settings.vcs.mappings;
     if mappings.is_empty() {
         return Ok(found);
@@ -2155,10 +2174,10 @@ fn detect_repositories(
     root: &Path,
     settings: &ide_core::settings::Settings,
     build_cache: &Path,
-    trusted: bool,
+    reach: Reach,
 ) -> IdeResult<Repos> {
     let mut roots = vec![root.to_path_buf()];
-    roots.extend(content_roots(settings, root, build_cache, trusted));
+    roots.extend(content_roots(settings, root, build_cache, reach));
     Repos::discover_roots(&roots, &repository_scan_skips(root, settings))
 }
 
@@ -2244,6 +2263,7 @@ struct BackendScan<'a> {
     providers: &'a [Arc<dyn BackendProvider>],
     lock: &'a Mutex<()>,
     trusted: &'a AtomicBool,
+    store: &'a crate::trust::TrustStore,
 }
 
 impl BackendScan<'_> {
@@ -2259,7 +2279,7 @@ impl BackendScan<'_> {
         if trusted && !self.providers.is_empty() {
             let settings = settings.effective();
             let mut folders = vec![root.to_path_buf()];
-            folders.extend(content_roots(&settings, root, build_cache, trusted));
+            folders.extend(content_roots(&settings, root, build_cache, Reach { trusted, store: self.store }));
             let markers: Vec<&str> = self.providers.iter().filter_map(|p| p.marker()).collect();
             let skip = repository_scan_skips(root, &settings);
             for folder in &folders {
@@ -2317,7 +2337,7 @@ impl Project {
     /// The repository roots detection finds, before Directory Mappings exclude or add any.
     pub fn detected_repository_roots(&self) -> IdeResult<Vec<PathBuf>> {
         let settings = self.settings.effective();
-        Ok(detect_repositories(&self.root, &settings, &self.build_cache_dir(), self.is_trusted())?.roots())
+        Ok(detect_repositories(&self.root, &settings, &self.build_cache_dir(), self.reach())?.roots())
     }
 
     pub fn refresh_repositories(&self) {
@@ -2335,7 +2355,7 @@ impl Project {
             &self.settings,
             &self.sink,
             &self.build_cache_dir(),
-            self.is_trusted(),
+            self.reach(),
             &self.repos_retried,
         );
     }
@@ -2377,6 +2397,7 @@ impl Project {
             providers: &self.vcs_providers,
             lock: &self.backend_scan,
             trusted: &self.trusted,
+            store: &self.trust,
         };
         scan.run(&self.root, &self.settings, &self.sink, &self.build_cache_dir());
     }
@@ -2991,7 +3012,17 @@ impl Project {
 
     /// Project Structure content roots besides the project folder (existing directories).
     pub fn content_roots(&self) -> Vec<PathBuf> {
-        content_roots(&self.settings.effective(), &self.root, &self.build_cache_dir(), self.is_trusted())
+        content_roots(&self.settings.effective(), &self.root, &self.build_cache_dir(), self.reach())
+    }
+
+    pub(crate) fn reach(&self) -> Reach<'_> {
+        Reach { trusted: self.is_trusted(), store: &self.trust }
+    }
+
+    /// Whether the index and the watchers go by other content roots than the project has now: what the user trusts
+    /// decides which folders a workspace file brings in.
+    pub(crate) fn roots_moved(&self) -> bool {
+        *self.framework_roots.read() != language_server_roots(&self.root, self.content_roots())
     }
 
     /// Applies Settings › File Types; open documents whose language changed are
@@ -3290,16 +3321,54 @@ fn nested_member_globs(root: &Path, members: &BTreeMap<PathBuf, Vec<String>>) ->
     out
 }
 
-/// The member roots of a workspace container, or the projects attached to `root`
+/// Whether a window may run things, and the user's decisions, for a folder that is not its project's.
+#[derive(Clone, Copy)]
+pub(crate) struct Reach<'a> {
+    pub trusted: bool,
+    pub store: &'a crate::trust::TrustStore,
+}
+
+/// The workspace file of `root`, as far as the user stands behind it. The file comes with the folder: until the user
+/// trusts that, it brings in only what is inside it and the projects they trust anyway.
+pub(crate) fn workspace_of(root: &Path, reach: Reach) -> Option<ide_workspace::workspace::Workspace> {
+    let mut workspace = ide_workspace::workspace::Workspace::load(root).ok().flatten()?;
+    if !reach.trusted && !reach.store.trusted(root).unwrap_or(false) {
+        let real = dunce::canonicalize(root).unwrap_or_else(|_| root.to_path_buf());
+        workspace.projects.retain(|project| {
+            dunce::canonicalize(project).is_ok_and(|p| p.starts_with(&real))
+                || reach.store.trusted(project).unwrap_or(false)
+        });
+    }
+    Some(workspace)
+}
+
+/// The member roots of a workspace container, or the projects attached to the project
 /// (empty for a plain project): how the editor and the language servers resolve a file's own
 /// project in a project window group. Also the roots the plugin surface may
 /// reach into — see `plugins::api`.
-pub(crate) fn workspace_member_roots(root: &Path) -> Vec<PathBuf> {
-    ide_workspace::workspace::Workspace::load(root)
-        .ok()
-        .flatten()
-        .map(|w| w.projects.into_iter().filter(|p| p != root).collect())
-        .unwrap_or_default()
+pub(crate) fn workspace_member_roots(project: &Project) -> Vec<PathBuf> {
+    member_roots_in(project, &project.root)
+}
+
+/// [`workspace_member_roots`] of `root`, the folder of `project` or of one of its members.
+pub(crate) fn member_roots_in(project: &Project, root: &Path) -> Vec<PathBuf> {
+    let workspace = workspace_of(root, project.reach());
+    workspace.map(|w| w.projects.into_iter().filter(|p| p != root).collect()).unwrap_or_default()
+}
+
+/// [`workspace_member_roots`] of a folder whose window the caller found trusted, where the file counts as it is.
+pub(crate) fn member_roots_of_trusted(root: &Path) -> Vec<PathBuf> {
+    let workspace = ide_workspace::workspace::Workspace::load(root).ok().flatten();
+    workspace.map(|w| w.projects.into_iter().filter(|p| p != root).collect()).unwrap_or_default()
+}
+
+#[cfg(test)]
+impl Reach<'static> {
+    /// Without any decision of the user.
+    fn undecided(trusted: bool) -> Self {
+        let dir = tempfile::tempdir().expect("a folder").keep();
+        Self { trusted, store: Box::leak(Box::new(crate::trust::TrustStore::load(&dir, &dir))) }
+    }
 }
 
 /// Workspace members in manifest order, or the attached projects outside the project and
@@ -3311,9 +3380,10 @@ fn content_roots(
     settings: &ide_core::settings::Settings,
     root: &Path,
     build_cache: &Path,
-    trusted: bool,
+    reach: Reach,
 ) -> Vec<PathBuf> {
-    if let Ok(Some(workspace)) = ide_workspace::workspace::Workspace::load(root) {
+    let trusted = reach.trusted;
+    if let Some(workspace) = workspace_of(root, reach) {
         if workspace.is_container(root) {
             return workspace.projects;
         }
@@ -3447,7 +3517,7 @@ pub(crate) fn navigation_roots(project: &Project, from: &Path) -> Vec<PathBuf> {
 
 fn navigation_roots_uncached(project: &Project, from: &Path) -> Vec<PathBuf> {
     let settings = project.settings.effective();
-    let workspace = ide_workspace::workspace::Workspace::load(&project.root).ok().flatten();
+    let workspace = workspace_of(&project.root, project.reach());
     let own = workspace
         .as_ref()
         .and_then(|w| w.projects.iter().filter(|p| from.starts_with(p)).max_by_key(|p| p.components().count()).cloned())
@@ -3465,7 +3535,7 @@ fn navigation_roots_uncached(project: &Project, from: &Path) -> Vec<PathBuf> {
         }
     }
     if workspace.is_none() {
-        for root in content_roots(&settings, &project.root, &project.build_cache_dir(), project.is_trusted()) {
+        for root in content_roots(&settings, &project.root, &project.build_cache_dir(), project.reach()) {
             if !roots.contains(&root) {
                 roots.push(root);
             }
@@ -4833,11 +4903,11 @@ mod maven_linkage_tests {
         }
         let mut settings = ide_core::settings::Settings::default();
         settings.languages.java.maven.linked_projects = vec!["../B/pom.xml".into()];
-        assert_eq!(super::content_roots(&settings, &a, &base.join("cache"), true), vec![b]);
+        assert_eq!(super::content_roots(&settings, &a, &base.join("cache"), super::Reach::undecided(true)), vec![b]);
         // External links must not replace jdtls's scan of the opened root with a build-file list.
         assert_eq!(super::jdtls_maven_import(&a, &settings), (Vec::new(), None));
         settings.languages.java.maven.linked_projects.clear();
-        assert!(super::content_roots(&settings, &a, &base.join("cache"), true).is_empty());
+        assert!(super::content_roots(&settings, &a, &base.join("cache"), super::Reach::undecided(true)).is_empty());
     }
 
     #[test]
@@ -5661,7 +5731,7 @@ mod content_roots_tests {
         settings.project_structure.content_roots = vec![shared.to_string_lossy().into_owned()];
         settings.project_structure.dependencies =
             vec![dep.to_string_lossy().into_owned(), root.to_string_lossy().into_owned()];
-        let roots = content_roots(&settings, &root, &tmp.path().join("build"), true);
+        let roots = content_roots(&settings, &root, &tmp.path().join("build"), super::Reach::undecided(true));
         assert_eq!(roots, vec![shared, dep]);
     }
 
@@ -5716,12 +5786,18 @@ mod content_roots_tests {
         }
         let settings = ide_core::settings::Settings::default();
         let build = ws.join("build");
-        assert!(super::language_server_roots(&root, content_roots(&settings, &root, &build, false)).is_empty());
+        assert!(
+            super::language_server_roots(
+                &root,
+                content_roots(&settings, &root, &build, super::Reach::undecided(false))
+            )
+            .is_empty()
+        );
 
         ide_workspace::workspace::Workspace::attach(&root, "app", vec![root.clone(), nested.clone(), other.clone()])
             .unwrap();
         // The index walks the nested project as part of the root ...
-        let roots = content_roots(&settings, &root, &build, false);
+        let roots = content_roots(&settings, &root, &build, super::Reach::undecided(true));
         assert_eq!(roots, vec![other.clone()]);
         // ... while its files go to a language server of its own.
         assert_eq!(super::language_server_roots(&root, roots), vec![other, nested]);
@@ -5987,7 +6063,9 @@ mod repository_scan_tests {
         let mut settings = Settings::default();
         settings.project_structure.excluded = vec!["research/clones/".into(), "vendored".into()];
 
-        let found = detect_repositories(&root, &settings, &tmp.path().join("cache"), true).unwrap().roots();
+        let found = detect_repositories(&root, &settings, &tmp.path().join("cache"), super::Reach::undecided(true))
+            .unwrap()
+            .roots();
         assert!(found.contains(&root) && found.contains(&sibling), "{found:?}");
         assert!(found.contains(&submodule), "declared submodule: {found:?}");
         assert!(!found.contains(&clone) && !found.contains(&lib), "repositories in an excluded folder: {found:?}");
