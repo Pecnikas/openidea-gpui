@@ -4,7 +4,7 @@ Each release's section here becomes its notes on the GitHub Releases page (`.git
 
 ## [Unreleased]
 
-Dart and Flutter, browser and device UI tests, and SQL in strings of more languages.
+Dart and Flutter, iOS tools, browser and device UI tests, and SQL in strings of more languages.
 
 ### Dart and Flutter
 
@@ -22,6 +22,17 @@ Dart and Flutter, browser and device UI tests, and SQL in strings of more langua
 
 - The calls of Espresso and Kaspresso and the steps of a scenario are coloured without a language server. New live templates for both and for Compose UI Test.
 
+### iOS and Swift
+
+- iOS Tools window: the lanes of fastlane, the pods of CocoaPods and the Swift packages of a project in one tree, with their versions, what needs them, and the commands to run, install, update, check for updates and reset.
+- fastlane lanes are run configurations with an icon in the `Fastfile`, where completion offers actions, their options and your own lanes.
+- Tests of Xcode projects (XCTest, XCUITest, Swift Testing) run one by one from the editor on macOS. The output of a UI test links its screenshots and says what to do about common failures.
+- Debug a single test of an Xcode project from its icon: the debugger is attached before the test runs.
+- Quick specs have run icons for each group and example.
+- Swift attributes, macros, regular expressions and string interpolation are coloured without a language server, as are lanes, pods, packages and versions in `Fastfile`, `Podfile`, podspecs, `Package.swift` and `Package.resolved`, and `.xcconfig`, `.strings` and `project.pbxproj`.
+- Live templates for Swift, its tests and fastlane.
+- Pod Install and Pod Update use Bundler only when the `Gemfile` names CocoaPods.
+
 ### Python
 
 - SQLAlchemy and SQLModel: SQL in `text()` and the like is highlighted and completed, and Go to Declaration works on the strings of `ForeignKey` and `relationship`.
@@ -35,6 +46,13 @@ Dart and Flutter, browser and device UI tests, and SQL in strings of more langua
 - Starlark, GLSL, Metal, Handlebars and Liquid files are recognised, as are `.arb`, `bun.lock`, `pubspec.lock` and `.njk`.
 - Typos in comments, strings and names are marked, as Settings always said. Alt+Enter offers corrections and the dictionaries.
 
+### Diffs and reviews
+
+- Every diff is made of editors: paired brackets, the editor's colours, search, folding, hover, Go to Declaration, Implementation(s), Find Usages and gutter arrows work in commits, branches, staged changes, Local History, shelves, compared texts and pull requests, side by side and unified. On a changed line, Go to Declaration looks in the other files of the change and in the project index.
+- F7 and Shift+F7, next and previous file, Jump to Source and a context menu in every diff; the sides stay level; Collapse Unchanged Fragments works in both viewers; selected lines can be staged; a comparison with a branch or revision can be edited; three compared files have colours and can be selected.
+- Changed lines are blue, deleted ones grey and added ones green in every diff. Commits and pull requests used red and green.
+- A review comment that was not posted is kept when another diff opens.
+
 ### The app
 
 - Linux and Windows have the main menu, behind a button in the title bar or Alt+\, and every system has Help › About OpenIDEA.
@@ -43,7 +61,7 @@ Dart and Flutter, browser and device UI tests, and SQL in strings of more langua
 - Two servers that ask for a password at the same time get an answer each; one used to cancel the other.
 - Ctrl+C works in the terminal also when a program that ignores it started OpenIDEA.
 - Agents get the problems that only an editor finds also for files that are not open.
-- A justfile recipe with required parameters asks for them, and a tool that is missing comes with the address of its install page.
+- A justfile recipe with required parameters asks for them, and a tool that is missing comes with the address of its install page. `import glob` is read.
 - JSON Lines: Open Record in Scratch File lays a record out.
 - Rename in place: Select All selects the name.
 - `Cargo.toml`: names of crates complete in `[patch.crates-io]`.

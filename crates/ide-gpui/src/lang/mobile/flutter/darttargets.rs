@@ -109,24 +109,32 @@ pub fn targets(text: &str, rel: &str) -> Vec<Target> {
     if !test_file {
         return out;
     }
-    let mut open: Vec<(usize, String)> = Vec::new();
+    // The groups around a call: how deep each is, its name, and where the text after its first line starts.
+    let mut open: Vec<(usize, String, usize)> = Vec::new();
     for call in CALL.captures_iter(text) {
         let whole = call.get(0).map_or(0..0, |m| m.range());
         let indent = indent_of(&call[1]);
-        while open.last().is_some_and(|(at, _)| *at >= indent) {
+        // A line that is no deeper and begins with a bracket ends a group, also before a loop with tests of its own.
+        let ended = |group: usize, from: usize| {
+            text.get(from..whole.start).unwrap_or_default().lines().any(|line| {
+                let code = line.trim_start();
+                code.starts_with(['}', ')']) && indent_of(&line[..line.len() - code.len()]) <= group
+            })
+        };
+        while open.last().is_some_and(|(at, _, from)| *at >= indent || ended(*at, *from)) {
             open.pop();
         }
         let after = skip_comments(&text[whole.end..]);
         // `goldenTest` may name its test by an argument.
         let Some(parts) = title(after.strip_prefix("description:").unwrap_or(after)) else { continue };
         let name: String = parts.into_iter().map(|p| p.unwrap_or_else(|| "\0".into())).collect();
-        let path: Vec<String> = open.iter().map(|(_, n)| n.clone()).chain([name.clone()]).collect();
+        let path: Vec<String> = open.iter().map(|(_, n, _)| n.clone()).chain([name.clone()]).collect();
         let suite = &call[2] == "group";
         let kind = if suite { Kind::Suite } else { Kind::Test };
         let start = whole.start + text[whole.clone()].len() - text[whole.clone()].trim_start().len();
         out.push(Target { row: row_of(start), kind, name: shown(&path), path });
         if suite {
-            open.push((indent, name));
+            open.push((indent, name, text[whole.end..].find('\n').map_or(text.len(), |i| whole.end + i + 1)));
         }
     }
     out

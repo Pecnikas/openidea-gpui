@@ -131,18 +131,25 @@ The editor gutter marks added, modified and deleted lines compared with HEAD. Cl
 
 ## Diff viewer
 
-Diffs open in an editor tab.
+Diffs open in an editor tab, and each side is an editor: it has the file's colours, pairs brackets at the caret, folds, finds text and can be selected and copied from. This holds for local changes, staged changes, commits, branches, revisions, Local History, shelves, pull requests and compared files.
 
-| Action                     | macOS         | Windows/Linux              |
-| -------------------------- | ------------- | -------------------------- |
-| Next / previous difference | `F7` / `⇧F7`  | `F7` / `Shift+F7`          |
-| Next / previous file       | `⌃⇧→` / `⌃⇧←` | `Alt+Shift+Right` / `Left` |
-| Accept left side           | `⌃⌘→`         | `Ctrl+Alt+R`               |
-| Accept right side          | `⌃⌘←`         | `Ctrl+Alt+A`               |
-| Jump to source             | `F4` or `⌘↓`  | `F4`                       |
-| Diff settings              | `⇧⌘D`         | `Ctrl+Shift+D`             |
+| Action                     | macOS              | Windows/Linux              |
+| -------------------------- | ------------------ | -------------------------- |
+| Next / previous difference | `F7` / `⇧F7`       | `F7` / `Shift+F7`          |
+| Next / previous file       | `⌃⇧→` / `⌃⇧←`      | `Alt+Shift+Right` / `Left` |
+| Accept left side           | `⌃⌘→`              | `Ctrl+Alt+R`               |
+| Jump to source             | `F4`               | `F4`                       |
+| Other pane                 | `⌃⇧⇥`              | `Ctrl+Shift+Tab`           |
+| Diff options               | `⇧⌘D`              | `Ctrl+Shift+D`             |
+| Find in the pane           | `⌘F`               | `Ctrl+F`                   |
 
-The toolbar switches between **Side-by-side Viewer** and **Unified Viewer**, and sets whitespace handling (**Do not ignore**, **Trim whitespaces**, **Ignore whitespaces**, **Ignore whitespaces and empty lines**), highlighting (words, lines or none), **Collapse Unchanged Fragments**, **Synchronize Scrolling** and **Align Changes**. When the right side is your working file you can edit it, use **Revert Change**, or **Stage Change (git add hunk)**. Gutter arrows apply a change from one side to the other.
+In a diff `F7` goes to the next difference also while a debugger is stopped. Past the last one, a second press goes on to the next file of the change. The context menu lists what works at the caret.
+
+The toolbar switches between **Side-by-side Viewer** and **Unified Viewer**. **Collapse Unchanged Fragments** folds the lines far from a change; click **N unchanged lines** to open a part. Blank rows keep the two sides level. **Diff Options** sets **Ignore Differences** (none, **Trim whitespaces** or **Ignore whitespaces**), **Highlighting Differences** (lines, words or characters), **Synchronize Scrolling**, **Show Whitespaces** and **Soft-Wrap**.
+
+When the right side is your working file you can edit it: in local changes, in a comparison with a branch or revision, and for one revision in Local History. The arrows between the sides put the text of the left side back (**Revert Change**), and **+** or **−** stages or unstages a change. **Stage Selected Lines** in the toolbar takes only the lines you selected.
+
+**Go to Declaration**, **Implementation(s)**, **Super Method**, **Type Declaration**, **Find Usages**, **Show Usages**, **Quick Documentation** and the gutter arrows work in every diff. A language server reads the files on disk, so its answers are exact on lines that your working tree has too. On a changed or removed line, **Go to Declaration** looks the name up in the other files of the change, which opens in the diff, and in the project index; the other commands say that the line is not in the working tree.
 
 Other ways to compare:
 

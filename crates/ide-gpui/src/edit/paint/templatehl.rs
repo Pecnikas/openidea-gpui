@@ -39,6 +39,9 @@ pub fn factory(language: &str) -> Option<InputHighlighterFactory> {
         "properties" => ("properties", "text", crate::edit::paint::linehl::properties),
         "codeowners" => ("codeowners", "text", crate::edit::paint::linehl::codeowners),
         "ignore" => ("ignore", "text", crate::edit::paint::linehl::ignore),
+        "xcconfig" => ("xcconfig", "text", crate::edit::paint::linehl::xcconfig),
+        "strings" => ("strings", "text", crate::edit::paint::linehl::strings),
+        "pbxproj" => ("pbxproj", "text", crate::edit::paint::linehl::pbxproj),
         REQUIREMENTS => (REQUIREMENTS, "text", crate::edit::paint::linehl::requirements),
         _ => return None,
     };

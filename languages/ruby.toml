@@ -1,7 +1,7 @@
 id = "ruby"
 name = "Ruby"
 extensions = ["rb", "rake", "gemspec", "ru", "rbi", "jbuilder", "podspec"]
-filenames = ["Gemfile", "Rakefile", "Podfile", "Vagrantfile", "Brewfile", "Guardfile", "Fastfile", "Appfile", "Capfile", "Dangerfile", "Steepfile", ".irbrc", ".pryrc"]
+filenames = ["Gemfile", "Rakefile", "Podfile", "Vagrantfile", "Brewfile", "Guardfile", "Fastfile", "Appfile", "Matchfile", "Gymfile", "Scanfile", "Deliverfile", "Snapfile", "Pluginfile", "Precheckfile", "Trainerfile", "Screengrabfile", "Supplyfile", "Capfile", "Dangerfile", "Steepfile", ".irbrc", ".pryrc"]
 first-line = "^#!.*\\bruby\\b"
 line-comment = "#"
 block-comment = ["=begin", "=end"]

@@ -8,3 +8,5 @@ Kinds: class interface struct enum enum_member trait function method constructor
 field property variable constant module namespace package type macro event operator
 key heading impl extension. A `function` directly inside a type becomes a `method`.
 When several patterns capture the same node, the earliest pattern wins.
+
+`swift/editor.scm` is added to the grammar's own highlights query for the editor (`src/syntax/editor.rs`).

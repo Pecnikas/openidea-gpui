@@ -4298,6 +4298,13 @@ fn comments_on_a_change_go_into_one_message(cx: &mut TestAppContext) {
     let file = a.rig.project().join("a.txt");
     let text = std::fs::read_to_string(&file).unwrap();
     std::fs::write(&file, format!("above\n{text}")).unwrap();
+    // The diff has the document of the file open, which takes the new text over from the disk.
+    rig::until(a.cx(), "the text from the disk", |cx| {
+        ws.read_with(cx, |w, cx| {
+            let tabs = w.editors().read(cx).tabs();
+            tabs.iter().filter(|t| t.read(cx).path == file).all(|t| t.read(cx).text(cx).starts_with("above"))
+        })
+    });
     let tab = open(&mut a);
     assert_eq!((comments(&a)[0].start, comments(&a)[0].end), (2, 2));
 

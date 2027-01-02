@@ -707,3 +707,64 @@ fn the_time_to_read_a_file_grows_with_its_length_only() {
         assert!(long < short * 32, "{manifest:?}: {short:?} for an eighth, {long:?} for all");
     }
 }
+
+#[test]
+fn the_files_of_ios_tools_show_their_packages_versions_and_lanes() {
+    let podfile = "platform :ios, '15.0'\ntarget 'App' do\n  pod 'Net', '~> 5.8', :git => 'https://e.com/n.git'\nend\n";
+    assert_eq!(
+        parts(Manifest::Podfile, podfile),
+        [
+            "Keyword platform",
+            "Version 15.0",
+            "Keyword target",
+            "Keyword pod",
+            "Package Net",
+            "Range ~>",
+            "Version 5.8",
+            "Argument :git",
+            "Source https://e.com/n.git",
+        ]
+    );
+    survives(Manifest::Podfile, podfile);
+    let fastfile =
+        "lane :beta do |options|\n  gym(scheme: \"A\", x: ENV[\"T\"])\n  helper\nend\nprivate_lane :helper do\nend\n";
+    assert_eq!(
+        parts(Manifest::Fastfile, fastfile),
+        [
+            "Keyword lane",
+            "Program :beta",
+            "Marked gym",
+            "Argument scheme",
+            "Argument x",
+            "Variable T",
+            "Program helper",
+            "Keyword private_lane",
+            "Program :helper",
+        ]
+    );
+    survives(Manifest::Fastfile, fastfile);
+    assert_eq!(parts(Manifest::FastlaneSettings, "scheme(\"A\")\nclean true\n"), ["Argument scheme", "Argument clean"]);
+    let manifest = "let p = Package(name: \"A\", dependencies: [\n  .package(url: \"https://g.com/a/Kit.git\", from: \"1.3.0\"),\n  .package(url: \"https://g.com/b\", \"1.0\"..<\"2.0\"),\n  .package(path: \"../Core\"),\n])\n";
+    assert_eq!(
+        parts(Manifest::PackageSwift, manifest),
+        [
+            "Group https://g.com/a/",
+            "Package Kit",
+            "Group .git",
+            "Version 1.3.0",
+            "Group https://g.com/",
+            "Package b",
+            "Version 1.0",
+            "Version 2.0",
+            "Group ../",
+            "Package Core",
+        ]
+    );
+    survives(Manifest::PackageSwift, manifest);
+    let resolved = r#"{"originHash":"ab","pins":[{"identity":"kit","location":"https://g.com/Kit","state":{"revision":"cd","version":"1.3.1"}}],"version":3}"#;
+    assert_eq!(
+        parts(Manifest::PackageResolved, resolved),
+        ["Muted ab", "Package kit", "Source https://g.com/Kit", "Muted cd", "Version 1.3.1"]
+    );
+    survives(Manifest::PackageResolved, resolved);
+}

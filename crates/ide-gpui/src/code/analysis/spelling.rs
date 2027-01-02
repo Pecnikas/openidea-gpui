@@ -5,7 +5,7 @@ use crate::backend::BackendEvent;
 use crate::code::analysis::CHECK_DELAY;
 use crate::code::analysis::inspections::{is_on, is_shown, profile_of};
 use crate::code::edits::{Carried, perform, stamp};
-use crate::code::lsp::offset_of;
+use crate::code::lsp::{Intel, offset_of};
 use crate::edit::editor::DocView;
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
@@ -13,6 +13,7 @@ use ide_core::{Diagnostic, IdeEvent, IdeResult, RequestId, Severity};
 use ide_host::Host;
 use ide_workspace::settings::SettingsScope;
 use std::ops::Range;
+use std::path::Path;
 use std::sync::Arc;
 
 pub const PRODUCER: &str = "spelling";
@@ -29,7 +30,9 @@ pub struct Check {
     found: (u64, Vec<ide_spell::Typo>),
 }
 
-pub fn install(state: &Entity<EditorState>, cx: &mut Context<DocView>) {
+pub fn install(path: &Path, intel: &Entity<Intel>, state: &Entity<EditorState>, cx: &mut Context<DocView>) {
+    // The typos go with the editor.
+    crate::lang::py::pydantic::track(path.to_path_buf(), PRODUCER, intel.clone(), cx);
     let fixes = Fixes { view: cx.weak_entity() };
     state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(std::rc::Rc::new(fixes)));
 }
@@ -105,7 +108,8 @@ pub fn on_event(view: &mut DocView, event: &BackendEvent, cx: &mut Context<DocVi
 
 /// Adds `word` to the project's dictionary, or to that of the application when no project is open.
 async fn save(host: Arc<Host>, window: Arc<str>, word: String) -> IdeResult<()> {
-    let project = host.project(&window).ok().filter(|p| !p.light);
+    // The words of a project on another machine are not read here, so a word goes to this machine's dictionary.
+    let project = crate::backend::local_project(&host, &window).filter(|p| !p.light);
     let (scope, key, mut words) = match &project {
         Some(p) => (SettingsScope::Project, "spelling.projectWords", p.settings.effective().spelling.project_words),
         None => (SettingsScope::Global, "spelling.ideWords", host.global_settings.effective().spelling.ide_words),

@@ -1,7 +1,7 @@
 //! The files a justfile is made of: what it imports counts as written in it, a `mod` is a justfile of its own.
 
-use super::Read;
-use super::parser::{File, Module, Name, parse};
+use super::Disk;
+use super::parser::{File, Import, Module, Name, parse};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::path::{Component, Path, PathBuf};
@@ -9,6 +9,8 @@ use std::rc::Rc;
 
 /// Files read for one question: more are not looked at.
 const MAX_FILES: usize = 100;
+/// Folders that a pattern looks into.
+const MAX_LISTED: usize = 200;
 /// Folders above a file in which its justfile is looked for.
 const MAX_FOLDERS: usize = 6;
 
@@ -21,7 +23,7 @@ pub struct Source {
 
 /// The files just reads, each parsed once.
 pub struct Sources<'a> {
-    read: &'a Read<'a>,
+    disk: &'a Disk<'a>,
     parsed: RefCell<HashMap<PathBuf, Option<Rc<Source>>>>,
 }
 
@@ -77,12 +79,12 @@ fn is_root(path: &Path) -> bool {
 }
 
 impl<'a> Sources<'a> {
-    /// Files are read with `read`, `path` itself is `text`.
-    pub fn new(path: &Path, text: &str, read: &'a Read<'a>) -> (Self, Rc<Source>) {
+    /// Files come from `disk`, `path` itself is `text`.
+    pub fn new(path: &Path, text: &str, disk: &'a Disk<'a>) -> (Self, Rc<Source>) {
         let path = clean(path);
         let source = Rc::new(Source { path: path.clone(), text: text.to_owned(), file: parse(text) });
         let parsed = RefCell::new(HashMap::from([(path, Some(source.clone()))]));
-        (Self { read, parsed }, source)
+        (Self { disk, parsed }, source)
     }
 
     pub fn get(&self, path: &Path) -> Option<Rc<Source>> {
@@ -92,7 +94,7 @@ impl<'a> Sources<'a> {
         if self.parsed.borrow().values().flatten().count() >= MAX_FILES {
             return None;
         }
-        let source = (self.read)(path).map(|text| {
+        let source = (self.disk.read)(path).map(|text| {
             let file = parse(&text);
             Rc::new(Source { path: path.to_owned(), text, file })
         });
@@ -107,18 +109,67 @@ impl<'a> Sources<'a> {
         while let Some(source) = scope.files.get(at).cloned() {
             at += 1;
             for import in &source.file.imports {
-                let Some(path) = import.path.as_deref().filter(|_| !import.glob) else {
-                    scope.open = true;
-                    continue;
-                };
-                match self.get(&beside(&source.path, path)) {
-                    Some(found) if scope.files.iter().all(|f| f.path != found.path) => scope.files.push(found),
-                    Some(_) => {}
-                    None => scope.open |= !import.optional,
+                let (found, all) = self.imported(&source, import);
+                scope.open |= !all && (!import.optional || import.path.is_none());
+                for file in found {
+                    if scope.files.iter().all(|f| f.path != file.path) {
+                        scope.files.push(file);
+                    }
                 }
             }
         }
         scope
+    }
+
+    /// The files that `import` of the file `from` names, and whether these are all.
+    pub fn imported(&self, from: &Source, import: &Import) -> (Vec<Rc<Source>>, bool) {
+        let Some(path) = &import.path else { return (Vec::new(), false) };
+        let path = beside(&from.path, path);
+        let paths = if import.glob { self.matching(&path) } else { vec![path] };
+        let found: Vec<_> = paths.iter().filter_map(|path| self.get(path)).collect();
+        let all = !paths.is_empty() && found.len() == paths.len();
+        (found, all)
+    }
+
+    /// The files a pattern stands for, by name: `*`, `?` and `[…]` within a name, `**` for folders at any depth.
+    fn matching(&self, pattern: &Path) -> Vec<PathBuf> {
+        let mut left = MAX_LISTED;
+        let mut names = |folder: &Path| {
+            left = left.saturating_sub(1);
+            if left == 0 { Vec::new() } else { (self.disk.list)(folder) }
+        };
+        let mut found = vec![PathBuf::new()];
+        let mut parts = pattern.components().peekable();
+        while let Some(part) = parts.next() {
+            let text = part.as_os_str().to_string_lossy();
+            if !matches!(part, Component::Normal(_)) || !text.contains(['*', '?', '[']) {
+                found.iter_mut().for_each(|path| path.push(part));
+                continue;
+            }
+            if text == "**" {
+                let mut at = 0;
+                while let Some(folder) = found.get(at).cloned() {
+                    at += 1;
+                    let inner = names(&folder);
+                    found.extend(inner.iter().filter_map(|n| n.strip_suffix('/')).map(|n| folder.join(n)));
+                }
+                continue;
+            }
+            // Braces are no pattern to just.
+            let text = text.replace('{', "[{]").replace('}', "[}]");
+            let Ok(glob) = globset::Glob::new(&text) else { return Vec::new() };
+            let (glob, last) = (glob.compile_matcher(), parts.peek().is_none());
+            let fits = |name: &String| {
+                let folder = name.strip_suffix('/');
+                (folder.is_some() != last && glob.is_match(folder.unwrap_or(name)))
+                    .then(|| folder.unwrap_or(name).to_owned())
+            };
+            found = found
+                .iter()
+                .flat_map(|folder| names(folder).iter().filter_map(fits).map(|n| folder.join(n)).collect::<Vec<_>>())
+                .collect();
+        }
+        found
     }
 
     pub fn module(&self, from: &Source, module: &Module) -> Target {
