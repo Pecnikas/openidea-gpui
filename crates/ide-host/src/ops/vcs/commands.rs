@@ -1305,6 +1305,10 @@ pub async fn vcs_commit_large_files(
     request: RequestId,
 ) -> IdeResult<Vec<LargeCommitFile>> {
     let project = host.project(window)?;
+    // The warning is a setting of Git: the working copy of another system has no files to warn about.
+    if project.backend_at(Some(&repo)).is_some() {
+        return Ok(Vec::new());
+    }
     let cancel = host.begin_project_read_request(window, request);
     let result = blocking(move || {
         project.with_repo_at(Some(&repo), |r| {
