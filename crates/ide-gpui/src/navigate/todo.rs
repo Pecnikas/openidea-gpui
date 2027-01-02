@@ -973,7 +973,7 @@ impl Render for TodoPanel {
                     })),
             );
         let menus = [self.options_menu(cx), self.row_menu(cx)];
-        let root = self.backend.host.project(&self.backend.window).ok().map(|p| p.root.clone());
+        let root = self.backend.host.project_root(&self.backend.window).ok();
         let dirs = if self.by_directory { by_directory(files) } else { vec![(None, files)] };
         let deeper = if self.by_directory { px(16.) } else { px(0.) };
         let mut rows = Vec::new();

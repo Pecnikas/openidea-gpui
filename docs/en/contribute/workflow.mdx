@@ -79,7 +79,7 @@ A test that needs a program, a server or a file the machine may lack asks for it
 - after `cargo nextest run`, `scripts/skip-report.sh` lists the skipped tests by need;
 - for `cargo test`, name the log: `OPENIDEA_SKIP_LOG=$PWD/skips.jsonl cargo test -p ide-svn; scripts/skip-report.sh skips.jsonl`.
 
-`OPENIDEA_TEST_HAS=svn,jdk` promises needs: a test that misses one of them fails. `*`, or `OPENIDEA_TEST_NO_SKIP=1`, promises all. The jobs of CI promise what they install.
+`OPENIDEA_TEST_HAS=svn,jdk` promises needs: a test that misses one of them fails. `*`, or `OPENIDEA_TEST_NO_SKIP=1`, promises all. The jobs of CI promise what they install: `.github/scripts/install-test-tools.sh` has both the list and the tools.
 
 The integration tests of `ide-host` and `ide-gpui` are a few test binaries each, one for each folder of the crate's `tests/` with a `main.rs`; `crates/ide-gpui/tests/areas.txt` says which source folders they belong to. A new test file goes into the folder of its area, with a `mod` line in that `main.rs`; the test `test_modules` of `ide-core` fails for a file without one. Run them with cargo-nextest, such as `cargo nextest run -p ide-host`: it starts a process for each test, and some of them change environment variables or what a process has one of. For one file: `cargo nextest run -p ide-host --test vcs svn::`.
 

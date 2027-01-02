@@ -28,13 +28,13 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
                 && let [fix] = found.as_slice()
                 && fix.kind.as_deref() == Some("quickfix")
             {
-                let project = host.project(&w)?;
-                let snapshot = project.documents.snapshot(doc)?;
+                let snapshot = ide_host::ops::doc::doc_snapshot(&host, &w, doc).await?;
+                let servers = ide_host::ops::lsp::lsp_servers(&host, &w)?;
                 if snapshot.language.0 != "rust"
                     || snapshot.version != 0
                     || snapshot.dirty
                     || snapshot.read_only
-                    || !project.lsp.servers().iter().any(|s| s.id == fix.server && s.name == "rust-analyzer")
+                    || !servers.iter().any(|s| s.id == fix.server && s.name == "rust-analyzer")
                     || !rust_imports::unused_import(&found, &diagnostics, &snapshot.path.0, &snapshot.text)
                 {
                     return Ok(false);
@@ -91,11 +91,8 @@ fn fix_eslint_problems(view: &mut DocView, window: &mut Window, cx: &mut Context
                 Err(e) if e.kind == ide_core::error::ErrorKind::Unavailable => {}
                 Err(e) => return Err(e),
             }
-            let project = host.project(&w)?;
-            let attached = project.lsp.document_servers(doc);
-            let status = project
-                .lsp
-                .servers()
+            let attached = ide_host::ops::lsp::lsp_document_servers(&host, &w, doc)?;
+            let status = ide_host::ops::lsp::lsp_servers(&host, &w)?
                 .into_iter()
                 .find(|s| s.name == "eslint" && attached.contains(&s.id))
                 .map(|s| s.status);

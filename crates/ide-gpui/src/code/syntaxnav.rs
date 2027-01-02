@@ -16,7 +16,7 @@ pub const NOTE: &str = "Based on syntax (language server not ready)";
 /// The same where a C or C++ server runs and does not know the name, as without a compilation database.
 pub const INDEX_NOTE: &str = "Based on syntax and the project index";
 
-const SYMBOLS: usize = 500;
+const SYMBOLS: u32 = 500;
 /// At most this many same-named candidates are read for their package.
 const PACKAGE_READS: usize = 20;
 
@@ -88,9 +88,7 @@ fn compatible(from: &Path, target: &Path) -> bool {
 
 /// The declarations of `name` in the project index that `path` may mean: its own first, then files like it.
 async fn indexed(host: &Host, window: &str, path: &Path, name: &str, role: Role) -> Vec<SymbolMatch> {
-    let Ok(project) = host.project(window) else { return Vec::new() };
-    let wanted = name.to_owned();
-    let look = tokio::task::spawn_blocking(move || project.index.symbols_named(&wanted, None, SYMBOLS));
+    let look = ide_host::ops::nav::nav_symbols_named(host, window, name.to_owned(), SYMBOLS);
     let mut found = look.await.unwrap_or_default();
     found.retain(|s| s.name == name && fits(s.kind, role) && compatible(path, &s.path));
     let rank = |s: &SymbolMatch| match s.path.as_ref() == path {
