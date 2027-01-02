@@ -4,10 +4,9 @@
 use super::DbTool;
 use ide_core::{IdeError, IdeResult};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::Path;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbDumpFormat {
     /// SQL text, restored with `psql`.
@@ -18,7 +17,7 @@ pub enum DbDumpFormat {
     Tar,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbDumpStatements {
     Copy,
@@ -26,7 +25,7 @@ pub enum DbDumpStatements {
     ColumnInserts,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DbDumpContent {
     All,
@@ -35,7 +34,7 @@ pub enum DbDumpContent {
 }
 
 /// Name lists hold `pg_dump` patterns (`*`, `?`, quoted names).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbPgDumpOptions {
     pub format: DbDumpFormat,
@@ -54,7 +53,7 @@ pub struct DbPgDumpOptions {
     pub jobs: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbPgRestoreOptions {
     pub content: DbDumpContent,
@@ -71,7 +70,7 @@ pub struct DbPgRestoreOptions {
     pub jobs: u32,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbPsqlOptions {
     pub single_transaction: bool,
@@ -79,7 +78,7 @@ pub struct DbPsqlOptions {
 }
 
 /// Switches that `mysqldump` turns on by default (`--opt`) only take a flag when turned off.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbMysqldumpOptions {
     /// Empty: every database.
@@ -103,7 +102,7 @@ pub struct DbMysqldumpOptions {
     pub masking_policies: Option<bool>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DbMysqlOptions {
     /// Empty: the databases the dump names.
@@ -113,7 +112,7 @@ pub struct DbMysqlOptions {
 }
 
 /// A run of a client tool: which one, the file it writes or reads, and its options.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "tool", rename_all = "camelCase")]
 pub enum DbToolJob {
     PgDump {

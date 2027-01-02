@@ -51,7 +51,7 @@ use crate::ui::prompt::{Choice, Level, Prompt};
 pub use commit::lists::{add_list, list_of, move_files, move_to_named, remove_list};
 use commit::lists::{key_history, keyed_file, load_json};
 pub use commit::run::CommitRequest;
-use commit::run::{HookOutput, plan_ticked};
+use commit::run::{CommitNotes, plan_ticked};
 use commit::track;
 use diff::Shown;
 pub use diff::{DiffView, Hunk};
@@ -316,6 +316,8 @@ impl Git {
         self.auto_list = None;
         self.repo = RepoState::Unknown;
         self.changes.clear();
+        (self.stashes, self.stash_error) = (Vec::new(), None);
+        (self.shelves, self.shelf_error) = (Vec::new(), None);
         self.lists = ChangelistState::initial();
         self.history = key_history(&self.backend, self.key.as_deref());
         self.favorites = self.key.as_deref().and_then(|r| load_json(&keyed_file(&self.backend, r, "branch-favorites")));

@@ -6,13 +6,12 @@ use ide_command::command;
 use ide_core::{IdeResult, IpcPath, Location, Pos, Range};
 use ide_language::{GrpcService, grpc_services};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::path::{Path, PathBuf};
 
 const MAX_FILE: u64 = 2_000_000;
 
 /// A line of a Kotlin or `.proto` file and the other side of what it declares.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RpcLink {
     pub line: u32,

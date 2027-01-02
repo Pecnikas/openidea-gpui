@@ -1,7 +1,7 @@
 #!/bin/bash
 # Usage: .github/scripts/cargo-test-each.sh [--shard <k>/<n>|alone[:<k>/<n>]] [--alone <target>] [--skips <file> | --only <file>] <package>... [-- <test binary args>]
 # Runs the tests of each package (the library's unit tests, every integration test, then the doctests) a batch
-# of test binaries at a time and deletes them after their run. ide-host and ide-gpui have hundreds of test
+# of test binaries at a time and deletes them after their run. The workspace has about 200 test
 # binaries, of some hundred MB to 1 GB each; all of them at once need more disk than a GitHub-hosted runner
 # has. One cargo call builds a batch, so that its binaries link side by side; the free disk space says how many
 # make a batch ($TEST_BATCH: a fixed number), the memory how many link at once. Keeps going after a failure and
@@ -10,7 +10,7 @@
 # unit tests, else the test file's name); `#` starts a comment.
 # --only runs just those names, for the macOS job that covers the Linux exclusions.
 # --targets "<package>:<target>[:<module>] ..." instead of packages runs just those targets of them, or modules.
-# The integration tests of ide-host are a few binaries with a module for each file. Their tests change environment
+# The integration tests of ide-host and ide-gpui are a few binaries with a module for each file. Their tests change environment
 # variables and what a process has one of, so such a package runs under nextest, which starts a process for each.
 # --shard k/n runs every n-th test target, starting with the k-th, so n jobs share the targets.
 # --alone <package>:<target> names a target too long to share a shard: `--shard k/n` leaves it out and
@@ -160,7 +160,8 @@ build() { # <package> <cargo flags...>
   local pkg=$1
   shift
   cargo test --locked -p "$pkg" "$@" --no-run --message-format=json-render-diagnostics |
-    jq -r 'select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'
+    # A compiler or its cache may print a line of its own between the JSON; jq would stop there, and cargo with it.
+    jq -rR 'fromjson? | select(.reason == "compiler-artifact" and .executable != null and .profile.test) | .executable'
 }
 
 delete() { # <executables, one per line>
@@ -184,8 +185,8 @@ start_tests() { # <package> <cargo flags...> -- <test binary args...>
     cargo nextest run --locked --profile ci --no-tests pass --test-threads "$test_threads" \
       -p "$pkg" "${flags[@]}" -- "$@" 2> >(tee "$errors" >&2) && return
     sleep 1 # for tee, which nothing waits for: a process a test left behind may hold its input open
-    mapfile -t names < <(sed 's/\x1b\[[0-9;]*m//g' "$errors" |
-      sed -nE "s/^.*(FAIL|TIMEOUT|ABORT|SIG[A-Z]+|FLAKY[^]]*) +\[[^]]*\] +(\([^)]*\) +)?($pkg(::[^ ]+)?) +([^ ]+)$/\3 \5/p" | sort -u)
+    # Without the status: `ide-host::vcs svn::commits`.
+    mapfile -t names < <("$(dirname "$0")/failed-tests.sh" "$errors" | sed -E 's/^.* ([^ ]+ +[^ ]+)$/\1/' | sort -u)
   else
     cargo test --locked -p "$pkg" --no-fail-fast "${flags[@]}" -- "$@" 2> >(tee "$errors" >&2) && return
     sleep 1
@@ -245,7 +246,13 @@ run() { # <package> <target> <cargo target flags...>
   fi
   if [ ${#skip[@]} -eq 0 ] && [ ${#modules[@]} -eq 0 ] && [ "$parts" -eq 1 ]; then
     batch+=("$*")
-    if $first_batch; then most=2; else most=$(batch_size); fi
+    if $first_batch; then
+      most=2
+      # The compiler takes 8 GB for its unit tests and 5 GB for the library.
+      [ "$pkg" != ide-gpui ] || [ "$memory" -ge 24 ] || most=1
+    else
+      most=$(batch_size)
+    fi
     [ ${#batch[@]} -lt "$most" ] || run_batch "$pkg"
     return
   fi

@@ -12,13 +12,12 @@
 
 use crate::native::claude::history;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::HashMap;
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 /// A session on this machine that no task holds yet.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExternalSession {
     /// The [`crate::AgentProvider`] id that owns it (`claude`, `codex`, `copilot`).

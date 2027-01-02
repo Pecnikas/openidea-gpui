@@ -11,13 +11,9 @@ fn row(id: String, text: String, checked: bool, cx: &App) -> Stateful<Div> {
 impl StatusBar {
     pub(super) fn popup(&self, item: Item, cx: &mut Context<Self>) -> Option<AnyElement> {
         match item {
-            Item::Memory
-            | Item::Vim
-            | Item::Remote
-            | Item::Caret
-            | Item::ReadOnly
-            | Item::Branch
-            | Item::SourceSet => None,
+            Item::Memory | Item::Vim | Item::Remote | Item::Caret | Item::ReadOnly | Item::Branch | Item::SourceSet => {
+                None
+            }
             Item::Servers => self.servers_popup(cx),
             Item::LineEnding => self.line_endings_popup(cx),
             Item::Encoding => self.encodings_popup(cx),
@@ -180,9 +176,9 @@ impl StatusBar {
         let popup = self
             .frame(320., cx)
             .key_context("QuickOpen")
-            .on_action(cx.listener(|this, _: &crate::navigate::quick::QuickUp, _, cx| this.step_schema(-1, cx)))
-            .on_action(cx.listener(|this, _: &crate::navigate::quick::QuickDown, _, cx| this.step_schema(1, cx)))
-            .on_action(cx.listener(|this, _: &crate::navigate::quick::QuickClose, _, cx| this.close(cx)))
+            .on_action(cx.listener(|this, _: &crate::ui::chooser::QuickUp, _, cx| this.step_schema(-1, cx)))
+            .on_action(cx.listener(|this, _: &crate::ui::chooser::QuickDown, _, cx| this.step_schema(1, cx)))
+            .on_action(cx.listener(|this, _: &crate::ui::chooser::QuickClose, _, cx| this.close(cx)))
             .child(div().px(px(8.)).py(px(4.)).text_color(p.fg_muted).child("JSON Schema"))
             .child(div().px(px(8.)).pb(px(4.)).child(Input::new(&self.search)))
             .children(list)

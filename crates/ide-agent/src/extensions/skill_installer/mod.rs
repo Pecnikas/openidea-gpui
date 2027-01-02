@@ -26,7 +26,6 @@ pub use source::{
     GitHubHttpFetcher, GitTree, GitTreeEntry, ParsedSource, RepoRef, SkillSourceFetcher, parse_source, source_fetcher,
     use_local_source,
 };
-use specta::Type;
 use std::path::{Path, PathBuf};
 pub(super) use write::write_staged_subtree;
 
@@ -50,7 +49,7 @@ const SCRIPT_EXTENSIONS: &[&str] = &[
     "dll", "so", "dylib", "wasm",
 ];
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSkillCandidate {
     /// Target folder name (`<name>` under `.agents/skills/<name>`).
@@ -61,7 +60,7 @@ pub struct RemoteSkillCandidate {
     pub total_bytes: u64,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSkillBrowseResult {
     pub owner: String,
@@ -72,7 +71,7 @@ pub struct RemoteSkillBrowseResult {
     pub skills: Vec<RemoteSkillCandidate>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteSkillPreview {
     pub owner: String,
@@ -89,7 +88,7 @@ pub struct RemoteSkillPreview {
     pub already_installed_workspace: bool,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct InstallRemoteSkillRequest {
     pub owner: String,

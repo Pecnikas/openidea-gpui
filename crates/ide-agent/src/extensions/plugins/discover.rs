@@ -1,6 +1,6 @@
 //! Finding the plugins installed in each harness's own store.
 
-use super::{MANIFEST_CANDIDATES, MARKETPLACE_MANIFEST_PATHS, SKIP_DIRS, lookup_plugin_bool, stable_plugin_id};
+use super::{MANIFEST_CANDIDATES, MARKETPLACE_MANIFEST_PATHS, lookup_plugin_bool, stable_plugin_id};
 use crate::extensions::plugins::files::sorted_dirs;
 use crate::extensions::plugins::inspect::{inspect_plugin_dir, parse_jsonc};
 use crate::extensions::plugins::json_edit::read_json_object;
@@ -566,7 +566,7 @@ fn monorepo_plugin_subdirs(root: &Path, max_depth: usize) -> Vec<PathBuf> {
     let mut out = Vec::new();
     for dir in sorted_dirs(root) {
         let Some(name) = dir.file_name().and_then(|s| s.to_str()) else { continue };
-        if SKIP_DIRS.contains(&name) || name == ".openidea" {
+        if crate::extensions::SKIP_MONOREPO_DIRS.contains(&name) {
             continue;
         }
         if [".claude/plugins", ".github/plugins", ".codex/plugins", ".cursor/plugins", ".gemini/extensions"]

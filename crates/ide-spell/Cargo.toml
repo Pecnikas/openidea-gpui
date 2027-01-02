@@ -12,7 +12,6 @@ tracing.workspace = true
 # Pure-Rust Hunspell-compatible checker (MPL-2.0).
 spellbook = "0.4"
 serde.workspace = true
-specta.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true

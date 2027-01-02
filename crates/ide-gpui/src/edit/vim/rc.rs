@@ -2,7 +2,7 @@
 //! `let mapleader` / `maplocalleader`, `if` blocks (`rcscript.rs`) and IdeaVim's `<Action>(id)` / `:action id` mappings. `set` knows `ignorecase` and
 //! `smartcase`; other options and everything else are reported as ignored, never run.
 
-use super::engine::{MapMode, Mapping, Rhs, SearchCase, parse_keys};
+use ide_edit::vim::engine::{MapMode, Mapping, Rhs, SearchCase, parse_keys};
 use regex::Regex;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -101,7 +101,7 @@ pub fn parse(text: &str) -> Parsed {
             ignore(r, n, line);
         }
     };
-    super::rcscript::run(text, std::env::consts::OS, &mut reader, run, ignore);
+    ide_edit::vim::rcscript::run(text, std::env::consts::OS, &mut reader, run, ignore);
     reader.out
 }
 

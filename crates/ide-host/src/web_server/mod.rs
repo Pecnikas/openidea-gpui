@@ -1591,6 +1591,51 @@ mod tests {
         server.shutdown().await;
     }
 
+    /// The form of the sign-in page.
+    #[tokio::test]
+    async fn signing_in_gives_the_cookie_for_the_right_token_only() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let tmp = tempfile::tempdir().unwrap();
+        let web_dir = tmp.path().join("dist");
+        std::fs::create_dir_all(&web_dir).unwrap();
+        std::fs::write(web_dir.join("index.html"), "<!doctype html><html><head></head><body>ok</body></html>").unwrap();
+        let config = WebServerConfig {
+            host: "127.0.0.1".into(),
+            port: 0,
+            base_path: None,
+            web_dir,
+            project: None,
+            trust_project: true,
+            auth_token: Some("secret-token-123".into()),
+            allowed_hosts: Vec::new(),
+        };
+        let server = start(config, tmp.path().join("home")).await.unwrap();
+        let addr = server.addr;
+        let sign_in = async |body: &str| {
+            let mut stream = tokio::net::TcpStream::connect(addr).await.unwrap();
+            let request = format!(
+                "POST /api/auth HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+                body.len()
+            );
+            stream.write_all(request.as_bytes()).await.unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).await.unwrap();
+            answer
+        };
+        for wrong in ["", "{}", r#"{"token":""}"#, r#"{"token":"secret-token-12"}"#, r#"{"token":1}"#, "token=other"] {
+            let answer = sign_in(wrong).await;
+            assert!(answer.starts_with("HTTP/1.1 401"), "{wrong}: {answer}");
+            assert!(!answer.to_ascii_lowercase().contains("set-cookie"), "{wrong}: {answer}");
+            assert!(!answer.contains("secret-token-123"), "{wrong}: {answer}");
+        }
+        for right in [r#"{"token":"secret-token-123"}"#, "token=secret-token-123"] {
+            let answer = sign_in(right).await;
+            assert!(answer.starts_with("HTTP/1.1 200"), "{right}: {answer}");
+            assert!(answer.contains("openidea_token=secret-token-123"), "{right}: {answer}");
+        }
+        server.shutdown().await;
+    }
+
     #[tokio::test]
     async fn compresses_large_js_assets_with_gzip() {
         use flate2::read::GzDecoder;

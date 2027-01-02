@@ -12,13 +12,12 @@ use crate::xml::Element;
 use ide_core::maven_config::interpolate;
 use ide_core::{Pos, Range};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 
 use std::path::{Path, PathBuf};
 
 /// What a go-to-declaration in a POM found, and where.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PomGoto {
     /// Absolute path of the file with the declaration: the POM itself, or a parent
@@ -32,7 +31,7 @@ pub struct PomGoto {
 }
 
 /// The kind of declaration a POM go-to-declaration found.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PomGotoKind {
     /// A `<properties>` entry of the POM or one of its parents.
@@ -46,7 +45,7 @@ pub enum PomGotoKind {
 }
 
 /// A dependency or plugin whose version comes from a management declaration.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PomManagedDeclaration {
     /// 0-based line of the `<dependency>` or `<plugin>` declaration.

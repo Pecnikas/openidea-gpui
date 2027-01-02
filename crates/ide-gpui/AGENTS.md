@@ -14,8 +14,12 @@ before a visible change. It must look and behave like the rest of the IDE.
 - Features for agents and MCP are restrained, predictable and reversible.
 - A new layout or navigation, or a changed default, needs a maintainer's decision first (`needs-decision`).
 
-The unit tests of this crate need over 8 GB to compile. Prefer a test in `tests/`, and run one file:
-`xvfb-run cargo test -p ide-gpui --test <file> <name>` (without `xvfb-run` on macOS and Windows).
+The unit tests of this crate need about 11 GB to compile. Build them by themselves (`cargo test -p ide-gpui --lib`): a plain
+`cargo test -p ide-gpui` compiles the library and its unit tests at the same time. Prefer a test in `tests/`. Each
+folder there is one test binary, its `main.rs` names the files, and `tests/areas.txt` says which folders of `src/` it is
+for. Run one file, or one test of it:
+`xvfb-run cargo nextest run -p ide-gpui --test <folder> <file>::<name>` (without `xvfb-run` on macOS and Windows). Not
+with `cargo test`: the tests of a binary need a process each.
 
 ## Where a module goes
 
