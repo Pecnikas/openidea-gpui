@@ -8,8 +8,53 @@ use serde_json::Number;
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
-/// Values copied for the aliases of one document: a few lines of nested aliases can stand for billions.
+/// Values copied for the aliases of one file: a few lines of nested aliases can stand for billions.
 const MAX_ALIASED: usize = 50_000;
+/// Bytes of the strings and keys in them.
+const MAX_ALIASED_BYTES: usize = 4 << 20;
+
+/// What was copied out of the tree so far, in all documents of a file.
+#[derive(Clone, Copy, Default)]
+struct Copied {
+    values: usize,
+    bytes: usize,
+}
+
+impl Copied {
+    fn of(node: &Node) -> Self {
+        let mut out = Self { values: 1, bytes: 0 };
+        match &node.data {
+            Data::String(text) => out.bytes += text.len(),
+            Data::Array(items) => items.iter().for_each(|n| out.add(Self::of(n))),
+            Data::Object(entries) => entries.iter().for_each(|e| {
+                out.bytes += e.key.len();
+                out.add(Self::of(&e.value));
+            }),
+            _ => {}
+        }
+        out
+    }
+
+    fn add(&mut self, other: Self) {
+        self.values += other.values;
+        self.bytes += other.bytes;
+    }
+
+    /// Whether it is within the limits for aliases with `more` on top.
+    fn fits(self, more: usize) -> bool {
+        self.values <= MAX_ALIASED + more && self.bytes <= MAX_ALIASED_BYTES + more
+    }
+}
+
+/// The copies made for a file.
+#[derive(Default)]
+struct Copies {
+    aliased: Copied,
+    /// An anchor in another one is kept with both.
+    anchored: Copied,
+    /// The bytes of the file: what its anchors take when none is in another.
+    size: usize,
+}
 
 /// saphyr counts characters.
 struct Offsets<'t> {
@@ -63,7 +108,7 @@ struct Builder<'t> {
     used: HashSet<usize>,
     /// Where the `&` of the anchors of scalars are.
     marks: HashMap<usize, usize>,
-    aliased: usize,
+    copies: &'t mut Copies,
     documents: Vec<Node>,
     problems: Vec<Problem>,
 }
@@ -73,10 +118,11 @@ pub fn parse(text: &str) -> (Vec<Node>, Vec<Problem>) {
     let mut documents = Vec::new();
     let mut problems = Vec::new();
     let mut from = 0;
+    let mut copies = Copies { size: text.len(), ..Copies::default() };
     // The parser stops at a mistake: go on at the next document.
     loop {
         let part = &text[from..];
-        let failed = parse_part(part, from, &mut documents, &mut problems);
+        let failed = parse_part(part, from, &mut copies, &mut documents, &mut problems);
         let Some(at) = failed.filter(|_| problems.len() < crate::json::MAX_PROBLEMS) else { break };
         // The mistake may be found at the `---` itself.
         let search = floor(text, at.saturating_sub(4).max(from + 1));
@@ -145,7 +191,13 @@ fn brackets_joined(text: &str) -> Cow<'_, str> {
 }
 
 /// Where it stopped, if it did.
-fn parse_part(text: &str, base: usize, documents: &mut Vec<Node>, problems: &mut Vec<Problem>) -> Option<usize> {
+fn parse_part(
+    text: &str,
+    base: usize,
+    copies: &mut Copies,
+    documents: &mut Vec<Node>,
+    problems: &mut Vec<Problem>,
+) -> Option<usize> {
     let joined = readable(text);
     let original = text;
     let text = joined.as_ref();
@@ -155,7 +207,7 @@ fn parse_part(text: &str, base: usize, documents: &mut Vec<Node>, problems: &mut
         anchors: HashMap::new(),
         used: HashSet::new(),
         marks: HashMap::new(),
-        aliased: 0,
+        copies,
         documents: Vec::new(),
         problems: Vec::new(),
     };
@@ -268,14 +320,6 @@ fn plain(text: &str) -> Data {
     number.map_or_else(|| Data::String(text.to_owned()), Data::Number)
 }
 
-fn count(node: &Node) -> usize {
-    1 + match &node.data {
-        Data::Array(items) => items.iter().map(count).sum(),
-        Data::Object(entries) => entries.iter().map(|e| count(&e.value)).sum(),
-        _ => 0,
-    }
-}
-
 /// Every value of an alias is where the alias stands.
 fn place_at(node: &mut Node, span: &Span) {
     node.span = span.clone();
@@ -312,19 +356,21 @@ impl Builder<'_> {
             Event::DocumentStart(_) => {
                 self.anchors.clear();
                 self.used.clear();
-                self.aliased = 0;
             }
             Event::Alias(id) => {
                 self.used.insert(id);
                 let node = match self.anchors.get(&id) {
                     Some(node) => {
-                        self.aliased += count(node);
-                        if self.aliased > MAX_ALIASED {
-                            Node::new(span, Data::Missing)
-                        } else {
+                        // Once it is too much, no other alias is measured.
+                        if self.copies.aliased.fits(0) {
+                            self.copies.aliased.add(Copied::of(node));
+                        }
+                        if self.copies.aliased.fits(0) {
                             let mut node = node.clone();
                             place_at(&mut node, &span);
                             node
+                        } else {
+                            Node::new(span, Data::Missing)
                         }
                     }
                     None => Node::new(span, Data::Missing),
@@ -385,8 +431,12 @@ impl Builder<'_> {
     }
 
     fn add(&mut self, node: Node, anchor: usize, raw: Option<String>) {
-        if anchor > 0 {
-            self.anchors.insert(anchor, node.clone());
+        let copies = &mut *self.copies;
+        if anchor > 0 && copies.anchored.fits(copies.size) {
+            copies.anchored.add(Copied::of(&node));
+            if copies.anchored.fits(copies.size) {
+                self.anchors.insert(anchor, node.clone());
+            }
         }
         match self.frames.last_mut() {
             None => self.documents.push(node),
