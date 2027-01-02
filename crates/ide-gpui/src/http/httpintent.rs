@@ -2,9 +2,9 @@
 //! in an `.http` file, the parameters of a request on lines of their own.
 
 use crate::backend::Backend;
+use crate::code::edits::{Carried, EditActions, stamp};
 use crate::edit::editor::{DocEvent, DocView};
 use crate::http::regex;
-use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState, RopeExt as _};
 use gpui_kit::*;
 use ide_core::LanguageId;
@@ -348,7 +348,7 @@ pub struct Separate {
     pub indent: String,
 }
 
-impl CodeActionProvider for Separate {
+impl EditActions for Separate {
     fn id(&self) -> SharedString {
         "http-separate-parameters".into()
     }
@@ -378,18 +378,6 @@ impl CodeActionProvider for Separate {
             };
             Ok(separations(&text, range.start, &indent).into_iter().map(action).collect())
         })
-    }
-
-    fn perform_code_action(
-        &self,
-        state: Entity<EditorState>,
-        action: lsp_types::CodeAction,
-        _: bool,
-        window: &mut Window,
-        cx: &mut App,
-    ) -> Task<Result<()>> {
-        crate::lang::py::pyintent::perform(state, action, window, cx);
-        Task::ready(Ok(()))
     }
 }
 

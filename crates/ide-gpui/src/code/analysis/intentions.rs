@@ -3,8 +3,8 @@
 //! `langactions.rs` for those that do more than edit the text; this shows and applies it.
 
 use crate::backend::Backend;
+use crate::code::edits::{Carried, stamp};
 use crate::edit::editor::DocView;
-use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_core::LanguageId;
@@ -164,7 +164,7 @@ impl CodeActionProvider for Intentions {
             cx.write_to_clipboard(ClipboardItem::new_string(text));
             return Task::ready(Ok(()));
         }
-        crate::lang::py::pyintent::perform(state, action, window, cx);
+        crate::code::edits::perform(state, action, window, cx);
         Task::ready(Ok(()))
     }
 }

@@ -5,6 +5,7 @@ mod delimited;
 use crate::app::recovery::{self, BUSY, Found, QUIET, Recovery};
 use crate::app::serial::Serial;
 use crate::backend::{Backend, BackendEvent};
+use crate::code::edits::Edits;
 use crate::code::hints::{self, Hints, Only};
 use crate::code::lsp::{
     self, ApplyQuickFix, ConvertJavaToKotlin, Diag, ExpandMacroRecursively, FindReferences, FormatDocument,
@@ -601,11 +602,11 @@ impl DocView {
                 crate::lang::jvm::build::pomdup::Fix::install(weak.clone(), &info.path, state);
                 if language == "properties" {
                     let fix = crate::code::analysis::configinspect::Fix { view: weak.clone() };
-                    state.lsp_mut().code_action_providers.push(Rc::new(fix));
+                    state.lsp_mut().code_action_providers.push(Rc::new(Edits(fix)));
                 }
                 if language == "rust" {
                     let fix = crate::lang::rust::axumroutes::Fix { view: weak.clone() };
-                    state.lsp_mut().code_action_providers.push(Rc::new(fix));
+                    state.lsp_mut().code_action_providers.push(Rc::new(Edits(fix)));
                 }
                 crate::lang::py::pyinspect::Fixes::install(weak.clone(), &info.path, state);
                 crate::lang::py::django::Fixes::install(weak.clone(), &language, state);
@@ -633,7 +634,7 @@ impl DocView {
                 view: cx.weak_entity(),
             };
             // Ahead of the servers' actions, as PyCharm lists Create function before a suppression comment.
-            state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(intentions)));
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(Edits(intentions))));
         }
         if provider.is_some() && crate::lang::py::pyintent::applies(&info.path) {
             let fixes = crate::lang::py::packages::pyinstall::Fixes {
@@ -650,7 +651,7 @@ impl DocView {
             let fixes = crate::lang::jvm::java::javainspect::Fix { backend: backend.clone(), view: cx.weak_entity() };
             state.update(cx, |state, _| {
                 state.lsp_mut().code_action_providers.push(Rc::new(strings));
-                state.lsp_mut().code_action_providers.push(Rc::new(fixes));
+                state.lsp_mut().code_action_providers.push(Rc::new(Edits(fixes)));
             });
             for producer in crate::lang::jvm::java::javainspect::PRODUCERS {
                 crate::lang::py::pydantic::track(info.path.to_path_buf(), producer, intel.clone(), cx);
@@ -671,7 +672,7 @@ impl DocView {
         }
         if provider.is_some() && !info.read_only && crate::lang::web::cssintent::applies(&language) {
             let intentions = crate::lang::web::cssintent::Intentions { language: language.to_string() };
-            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(Edits(intentions))));
         }
         if let Some(provider) =
             provider.clone().filter(|_| !info.read_only && crate::lang::json::schemafix::applies(&language))
@@ -687,7 +688,7 @@ impl DocView {
         }
         if provider.is_some() && !info.read_only && language == "http" {
             let separate = crate::http::httpintent::Separate { indent: indent.unit() };
-            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(separate)));
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(Edits(separate))));
         }
         if provider.is_some() && crate::http::httpintent::has_urls(&language) {
             let request = crate::http::httpintent::UrlRequest {
@@ -699,7 +700,7 @@ impl DocView {
         }
         if provider.is_some() && language == "php" {
             let intentions = crate::lang::php::phpintent::Intentions { backend: backend.clone() };
-            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(intentions)));
+            state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(Edits(intentions))));
         }
         if provider.is_some() && crate::infra::services::image::PullIntention::applies(&info.path) {
             let pull = crate::infra::services::image::PullIntention { path: info.path.to_path_buf() };
@@ -774,7 +775,7 @@ impl DocView {
             }
             if provider.is_some() && !info.read_only {
                 let fixes = crate::lang::config::editorconfig::Fixes { backend: backend.clone() };
-                state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+                state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(Edits(fixes))));
             }
         }
         if info.language.as_str() == "markdown" {
@@ -783,7 +784,7 @@ impl DocView {
             }
             if !info.read_only {
                 let fixes = crate::lang::markup::mdproblems::Fixes { backend: backend.clone() };
-                state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(fixes)));
+                state.update(cx, |state, _| state.lsp_mut().code_action_providers.push(Rc::new(Edits(fixes))));
             }
         }
         if crate::http::httpjson::applies(&info.path) {
@@ -808,7 +809,7 @@ impl DocView {
                 let fixes =
                     crate::lang::config::cinames::Fixes { backend: backend.clone(), path: info.path.to_path_buf() };
                 // Ahead of the intentions of YAML: what is wrong is fixed first.
-                state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(fixes)));
+                state.update(cx, |state, _| state.lsp_mut().code_action_providers.insert(0, Rc::new(Edits(fixes))));
             }
         }
         if crate::lang::jvm::build::pomdup::is_xml(&info.path) {
