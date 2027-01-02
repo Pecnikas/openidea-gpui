@@ -872,6 +872,7 @@ impl LinkInspector {
     async fn member(&self, t: &KValue, name: &str) -> Result<KValue, InspectError> {
         match (t, name) {
             (KValue::Str(s), "length") => return Ok(KValue::Int(s.encode_utf16().count() as i64)),
+            (KValue::Char(c), "code") => return Ok(KValue::Int(*c as i64)),
             (KValue::Entry(e), "key" | "first") => return Ok(e.0.clone()),
             (KValue::Entry(e), "value" | "second") => return Ok(e.1.clone()),
             (KValue::Map(m), "keys") => return Ok(KValue::List(Arc::new(m.iter().map(|e| e.0.clone()).collect()))),
@@ -1604,7 +1605,6 @@ fn number_call(r: &KValue, name: &str, args: &[KValue]) -> Result<KValue, Inspec
         "toChar" => {
             char::from_u32(r.as_long().unwrap_or(0) as u32).map(KValue::Char).ok_or_else(|| fail("not a character"))
         }
-        "code" => Ok(KValue::Int(r.as_long().unwrap_or(0))),
         "plus" => arithmetic(BinOp::Add, r, &other()?),
         "minus" => arithmetic(BinOp::Sub, r, &other()?),
         "times" => arithmetic(BinOp::Mul, r, &other()?),
