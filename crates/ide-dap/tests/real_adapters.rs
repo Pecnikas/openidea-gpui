@@ -601,7 +601,7 @@ struct AttachCase {
 }
 
 /// Attach to Process: each fixture server is listed with the right debugger, and attaching
-/// with the request `attach.ts` builds stops at a breakpoint in its loop.
+/// with its request stops at a breakpoint in its loop.
 #[tokio::test(flavor = "multi_thread")]
 #[ignore = "needs real debug adapters and OPENIDEA_DAP_FIXTURES"]
 async fn attach_to_processes() {

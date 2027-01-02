@@ -3,7 +3,7 @@
 use super::{MAX_REPO_META_BYTES, MAX_TREE_JSON_BYTES, valid_skill_name};
 use crate::extensions::skill_installer::scan::validate_rel_skill_file;
 use base64::Engine as _;
-use ide_core::error::ErrorKind;
+use ide_core::error::{ErrorData, ErrorKind};
 use ide_core::{CancellationToken, IdeError, IdeResult};
 use ide_tools::Http;
 use serde::Deserialize;
@@ -93,7 +93,7 @@ impl GitHubHttpFetcher {
     fn get_github_json(&self, url: &str, max_bytes: u64, cancel: &CancellationToken) -> IdeResult<String> {
         match self.json_http.get_text_limited(url, Some(max_bytes), cancel) {
             Ok(body) => Ok(body),
-            Err(err) if !cancel.is_cancelled() && err.message.contains("401") => {
+            Err(err) if !cancel.is_cancelled() && err.data == Some(ErrorData::HttpStatus { status: 401 }) => {
                 self.unauth_json_http.get_text_limited(url, Some(max_bytes), cancel)
             }
             Err(err) => Err(err),

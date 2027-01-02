@@ -8,7 +8,7 @@ use crate::common;
 
 use common::{Rig, rig_prepared};
 use gpui_kit::{Action as _, Entity, Modifiers, TestAppContext};
-use ide_gpui::lang::web::npm::npmversions::{Command, State};
+use ide_buildfiles::npmversions::{Command, State};
 use ide_gpui::lang::web::npm::npmversionsview::{ExplainNpmVersions, KEY, NpmVersions};
 
 const FILES: &[(&str, &[u8])] = &[
@@ -59,12 +59,7 @@ fn typescript(view: &Entity<NpmVersions>, rig: &Rig) -> (Option<String>, Option<
     view.read_with(&rig.cx, |v, _| {
         let report = &v.reports()[0];
         let row = report.rows.iter().find(|r| r.name == "typescript").unwrap();
-        (
-            row.locked.clone(),
-            row.installed.clone(),
-            row.state.clone(),
-            ide_gpui::lang::web::npm::npmversions::advice(report),
-        )
+        (row.locked.clone(), row.installed.clone(), row.state.clone(), ide_buildfiles::npmversions::advice(report))
     })
 }
 

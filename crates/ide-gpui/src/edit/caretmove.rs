@@ -96,7 +96,7 @@ pub(crate) fn delete_word(
 
 /// End on a blank line indents it as Enter would have; false when it only moves the caret.
 pub(crate) fn end(view: &mut DocView, window: &mut Window, cx: &mut Context<DocView>) -> bool {
-    let vim_moves = matches!(crate::edit::vim::mode(cx), Some(mode) if mode != crate::edit::vim::engine::Mode::Insert);
+    let vim_moves = matches!(crate::edit::vim::mode(cx), Some(mode) if mode != ide_edit::vim::engine::Mode::Insert);
     if view.read_only || vim_moves || !smart(view, |s| s.editor.smart_keys.end_on_blank_line) {
         return false;
     }

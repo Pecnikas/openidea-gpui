@@ -48,7 +48,8 @@ ide-gpui debugger debug::run_to_cursor_stops_at_the_cursor_line
 ide-gpui debugger debug::rust_collections_show_their_items_and_short_types_and_raw_view_shows_their_fields
 ide-gpui debugger debug::several_sessions_keep_their_own_state_and_can_be_selected
 ide-gpui debugger debug::the_memory_tab_shows_a_slice_and_follows_a_pointer_and_disassembly_steps_an_instruction
-ide-gpui window everything::at_a_breakpoint
+ide-gpui window everything::every_action::at_a_breakpoint
+ide-gpui window everything::every_click::at_a_breakpoint
 ide-gpui lang go_lint::golangci_lint_issues_reach_problems_and_nolint_silences_them
 ide-gpui lang go_lint::staticcheck_and_analyses_follow_the_go_settings
 ide-gpui lang gomod_e2e::go_mod_shows_upgrades_and_vulnerabilities_and_opens_replace_targets

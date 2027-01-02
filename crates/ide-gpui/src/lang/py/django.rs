@@ -3,6 +3,7 @@
 //! templates.
 
 use crate::backend::BackendEvent;
+use crate::code::analysis::CHECK_DELAY;
 use crate::code::analysis::inspections;
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
@@ -20,10 +21,8 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
 
-/// How long the text rests before it is checked, and the length from which it is not.
-const DELAY: Duration = Duration::from_millis(300);
+/// The length from which a text is not checked.
 const MAX_LENGTH: usize = 200_000;
 /// What the Create template action carries: the file.
 const CREATE: &str = "createTemplate";
@@ -245,7 +244,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.django.task = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         let Ok((of, task)) = this.update(cx, |v, cx| problems(v, cx)) else { return };
         let found = task.await;
