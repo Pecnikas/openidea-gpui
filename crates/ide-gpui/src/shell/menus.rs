@@ -924,7 +924,8 @@ pub fn attach(mut root: Div, ws: &Workspace, cx: &Context<Workspace>) -> Div {
     on!(project.is_some(), GitShareGitHub, |this, window, cx| {
         let git = this.git(cx);
         window.defer(cx, move |window, cx| {
-            crate::vcs::git::open_share(git, std::sync::Arc::new(crate::vcs::forge::GitHub), window, cx);
+            let github = crate::vcs::forge::GitHub::new(git.read(cx).backend().host.github.clone());
+            crate::vcs::git::open_share(git, std::sync::Arc::new(github), window, cx);
         });
     });
     on!(in_repo, GitCreatePatch, |this, window, cx| {

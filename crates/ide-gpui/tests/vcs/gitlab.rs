@@ -69,6 +69,52 @@ fn an_account_added_with_a_token_is_checked_and_can_be_removed(cx: &mut gpui_kit
 }
 
 #[gpui_kit::test]
+fn a_code_signs_in_and_another_server_drops_the_application(cx: &mut gpui_kit::TestAppContext) {
+    let m = mock(|s| {
+        let code = serde_json::json!({"device_code": "dev", "user_code": "0A44L90H", "expires_in": 300, "interval": 0,
+                                      "verification_uri": format!("{}/oauth/device", s.url)});
+        s.on("POST", "/oauth/authorize_device", 200, &code.to_string());
+        s.on("POST", "/oauth/token", 400, r#"{"error":"authorization_pending"}"#);
+        s.on("POST", "/oauth/revoke", 200, "{}");
+    });
+    let mut rig = rig(cx);
+    let d = dialog(&mut rig);
+    rig.cx.update(|window, cx| {
+        d.update(cx, |d, cx| {
+            d.open(window, cx);
+            d.show_mode(Mode::LogIn, window, cx);
+            d.app_id_input().update(cx, |i, cx| i.set_value("of-gitlab-com", window, cx));
+            d.server_input().update(cx, |i, cx| {
+                i.set_value(m.server.url.clone(), window, cx);
+                cx.emit(gpui_kit::component::input::InputEvent::Change);
+            });
+        })
+    });
+    rig.cx.run_until_parked();
+    assert_eq!(d.read_with(&rig.cx, |d, cx| d.app_id_input().read(cx).value().to_string()), "");
+    rig.cx.update(|window, cx| {
+        d.update(cx, |d, cx| {
+            d.app_id_input().update(cx, |i, cx| i.set_value("app", window, cx));
+            d.log_in_with_code(cx);
+        })
+    });
+    let probe = d.clone();
+    rig.until("the code", |cx| probe.read_with(cx, |d, _| d.code().is_some_and(|(code, _)| code == "0A44L90H")));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("gitlab-user-code").is_some());
+
+    let tokens = r#"{"access_token":"a1","refresh_token":"r1","expires_in":7200,"created_at":4000000000}"#;
+    m.server.on("POST", "/oauth/token", 200, tokens);
+    let gitlab = rig.ws.read_with(&rig.cx, |w, _| w.gitlab().clone());
+    rig.until("the account", |cx| gitlab.read_with(cx, |g, _| g.list.accounts.len() == 1));
+    let id = gitlab.read_with(&rig.cx, |g, _| g.list.accounts[0].id.clone());
+    rig.cx.update(|_, cx| d.update(cx, |d, cx| d.remove(id, cx)));
+    rig.until("no accounts", |cx| gitlab.read_with(cx, |g, _| g.list.accounts.is_empty()));
+    assert_eq!(m.server.requests_to("POST", "/oauth/revoke").len(), 2);
+}
+
+#[gpui_kit::test]
 fn the_windows_and_dialogs_are_made_at_their_first_use(cx: &mut gpui_kit::TestAppContext) {
     use ide_gpui::shell::workspace::ToolId::{MergeRequests, Pipelines};
     let _m = mock(|_| {});

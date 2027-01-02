@@ -456,8 +456,14 @@ impl ActionsPanel {
 
     fn gh(&self, method: &'static str, endpoint: String, cx: &App) -> Task<IdeResult<String>> {
         self.backend.call_trusted(cx, move |host, w| async move {
-            let request =
-                ide_github::GhApiRequest { method: method.into(), endpoint, body: None, paginate: false, host: None };
+            let request = ide_github::GhApiRequest {
+                method: method.into(),
+                endpoint,
+                body: None,
+                paginate: false,
+                // `github_repos` finds only remotes there.
+                host: Some(ide_github::GITHUB_COM.into()),
+            };
             ide_host::ops::github::gh_api(&host, &w, None, request).await
         })
     }

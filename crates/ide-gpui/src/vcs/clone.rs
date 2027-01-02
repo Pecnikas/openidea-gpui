@@ -487,9 +487,9 @@ impl CloneDialog {
             }
             let env = match account {
                 Some((forge, account)) => ide_host::ops::blocking(move || Ok(forge.git_env(&account))).await?,
-                None => Vec::new(),
+                None => Default::default(),
             };
-            ide_host::ops::vcs::commands::vcs_clone_with(&host, id, url, target, options, env, out).await
+            ide_host::ops::vcs::commands::vcs_clone_with(&host, id, url, target, options, env.to_vec(), out).await
         });
         self.task = Some(cx.spawn(async move |this, cx| {
             use futures::StreamExt as _;

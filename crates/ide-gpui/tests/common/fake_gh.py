@@ -10,8 +10,8 @@ FAKE_GH_STATE names the file:
   actions:  {"runs": [rest run], "jobs": {run id: [rest job]}, "logs": {job id: text}}
             for `repos/<full>/actions/...`; a re-run puts the run (or the job's run) back in the queue
   repo:     the `gh repo view` repository, "owner/name" (default "me/app")
-  pulls:    pull requests as `gh pr view --json` prints them; `pr review`, `pr comment`, `pr create`,
-            `pr checkout` (git checkout of headRefName) and the merge endpoint change them
+  pulls:    pull requests as `gh pr view --json` prints them; the endpoints that review, comment, create and
+            merge change them
   review_comments: {number: [rest review comment]}; the comment endpoints add to them
   squash_message: {title, body} GitHub proposes for a merge; none answers as a server without the field
   calls:    every call is appended here (argv and the account it ran as)
@@ -128,8 +128,9 @@ def main():
 
     if endpoint == "user":
         print(jq({"login": me}, expr))
-    elif endpoint == "user/orgs":
-        print(jq([{"login": o} for o in state.get("orgs", {}).get(me, [])], expr))
+    elif endpoint.partition("?")[0] == "user/orgs":
+        orgs = [{"login": o} for o in state.get("orgs", {}).get(me, [])]
+        print(json.dumps([orgs]) if slurp else jq(orgs, expr))
     elif endpoint.startswith("user/repos") and method == "GET":
         repos = state.get("repos", {}).get(me, [])
         print(json.dumps([repos] if slurp else repos))
@@ -159,10 +160,18 @@ def main():
     elif endpoint.startswith("repos/") and endpoint.partition("?")[0].endswith(("/labels", "/assignees")):
         path = endpoint.partition("?")[0]
         print(json.dumps(state.get("choices", {}).get(path.rsplit("/", 1)[1], [])))
+    elif endpoint.startswith("repos/") and endpoint.endswith("/comments") and "/issues/" in endpoint and method == "POST" \
+            and any(str(p["number"]) == endpoint.split("/")[4] for p in state.get("pulls", [])):
+        pull = next(p for p in state["pulls"] if str(p["number"]) == endpoint.split("/")[4])
+        pull.setdefault("comments", []).append({"author": {"login": me}, "body": fields["body"], "createdAt": NOW, "url": ""})
+        save(state)
+        print("{}")
     elif endpoint.startswith("repos/") and "/issues" in endpoint:
         issues(state, me, endpoint, method, fields)
+    elif endpoint.startswith("repos/") and endpoint.endswith("/pulls") and method == "POST":
+        create_pull(state, me, endpoint, fields)
     elif "/pulls/" in endpoint:
-        pull_api(state, me, endpoint.replace("{owner}/{repo}", state.get("repo", "me/app")), method, fields)
+        pull_api(state, me, endpoint, method, fields)
     elif endpoint.startswith("repos/") and "/actions/" in endpoint:
         actions(state, me, endpoint, method)
     elif endpoint.startswith("repos/"):
@@ -318,36 +327,20 @@ def pulls(state, me, args):
         print(json.dumps([p for p in shown if search in p["title"].lower()]))
     elif args[:2] == ["pr", "view"]:
         print(json.dumps(find(args[2])))
-    elif args[:2] == ["pr", "review"]:
-        pr = find(args[2])
-        kind = {"--approve": "APPROVED", "--request-changes": "CHANGES_REQUESTED", "--comment": "COMMENTED"}
-        review = next(v for k, v in kind.items() if k in args)
-        pr.setdefault("reviews", []).append({"author": {"login": me}, "state": review, "body": flag(args, "--body") or "",
-                                             "submittedAt": NOW})
-        if review != "COMMENTED":
-            pr["reviewDecision"] = review
-        save(state)
-    elif args[:2] == ["pr", "comment"]:
-        find(args[2]).setdefault("comments", []).append({"author": {"login": me}, "body": flag(args, "--body"),
-                                                         "createdAt": NOW, "url": ""})
-        save(state)
-    elif args[:2] == ["pr", "checkout"]:
-        branch = find(args[2])["headRefName"]
-        out = subprocess.run(["git", "checkout", "-q", branch], capture_output=True, text=True)
-        if out.returncode:
-            fail(out.stderr)
-        print(f"Switched to branch '{branch}'")
-    elif args[:2] == ["pr", "create"]:
-        head = subprocess.run(["git", "rev-parse", "--abbrev-ref", "HEAD"], capture_output=True, text=True).stdout.strip()
-        number = max([p["number"] for p in prs] + [0]) + 1
-        prs.append({"number": number, "title": flag(args, "--title"), "body": flag(args, "--body") or "",
-                    "author": {"login": me}, "state": "OPEN", "isDraft": "--draft" in args, "headRefName": head,
-                    "baseRefName": flag(args, "--base"), "createdAt": NOW, "updatedAt": NOW, "labels": [],
-                    "url": f"https://github.com/{repo}/pull/{number}"})
-        save(state)
-        print(f"https://github.com/{repo}/pull/{number}")
     else:
         fail(f"fake gh: unsupported {args}")
+
+
+def create_pull(state, me, endpoint, fields):
+    repo = "/".join(endpoint.split("/")[1:3])
+    prs = state.setdefault("pulls", [])
+    number = max([p["number"] for p in prs] + [0]) + 1
+    url = f"https://github.com/{repo}/pull/{number}"
+    prs.append({"number": number, "title": fields["title"], "body": fields["body"], "author": {"login": me},
+                "state": "OPEN", "isDraft": fields["draft"], "headRefName": fields["head"], "baseRefName": fields["base"],
+                "createdAt": NOW, "updatedAt": NOW, "labels": [], "url": url})
+    save(state)
+    print(json.dumps({"number": number, "html_url": url}))
 
 
 def pull_api(state, me, endpoint, method, fields):
@@ -358,7 +351,22 @@ def pull_api(state, me, endpoint, method, fields):
         fail("gh: Not Found (HTTP 404)")
     number = rest[0]
     comments = state.setdefault("review_comments", {}).setdefault(number, [])
-    if method == "GET" and rest[1:] == ["comments"]:
+    if method == "GET" and not rest[1:]:
+        pr = next(p for p in state.get("pulls", []) if p["number"] == int(number))
+        print(json.dumps({"number": pr["number"], "maintainer_can_modify": False,
+                          "head": {"ref": pr["headRefName"], "sha": pr["headRefOid"], "user": {"login": full.split("/")[0]},
+                                   "repo": {"full_name": full}},
+                          "base": {"ref": pr["baseRefName"], "repo": {"full_name": full, "default_branch": "main"}}}))
+    elif method == "POST" and rest[1:] == ["reviews"]:
+        pr = next(p for p in state.get("pulls", []) if p["number"] == int(number))
+        kind = {"APPROVE": "APPROVED", "REQUEST_CHANGES": "CHANGES_REQUESTED", "COMMENT": "COMMENTED"}[fields["event"]]
+        pr.setdefault("reviews", []).append({"author": {"login": me}, "state": kind, "body": fields.get("body", ""),
+                                             "submittedAt": NOW})
+        if kind != "COMMENTED":
+            pr["reviewDecision"] = kind
+        save(state)
+        print("{}")
+    elif method == "GET" and rest[1:] == ["comments"]:
         if state.get("fail_comments"):
             fail("gh: timeout")
         print(json.dumps(comments))

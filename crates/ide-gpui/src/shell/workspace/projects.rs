@@ -340,7 +340,8 @@ impl Workspace {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Entity<crate::vcs::clone::CloneDialog> {
-        let dialog = crate::vcs::clone::open_clone(self.backend.clone(), crate::vcs::forge::all(), window, cx);
+        let dialog =
+            crate::vcs::clone::open_clone(self.backend.clone(), crate::vcs::forge::all(&self.backend.host), window, cx);
         cx.subscribe_in(&dialog, window, |this, _, event: &crate::vcs::clone::CloneEvent, window, cx| {
             let crate::vcs::clone::CloneEvent::Cloned(path) = event;
             window.close_dialog(cx);

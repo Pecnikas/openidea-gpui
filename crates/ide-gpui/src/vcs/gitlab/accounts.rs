@@ -1,7 +1,7 @@
 //! Git › GitLab › Accounts: the accounts of this machine (gitlab.com and self-hosted), each
 //! checked against its server when the dialog opens (user name, avatar, scopes, or the error);
-//! add one with a personal access token or by logging in through the browser (OAuth); remove one,
-//! make one the default, or pin one to the open project.
+//! add one with a personal access token or by logging in through the browser or with a code (OAuth);
+//! log out of one, make one the default, or pin one to the open project.
 
 use super::GitLab;
 use crate::ui::prompt::{Choice, Level, Overlay, Prompt};
@@ -9,11 +9,12 @@ use crate::ui::theme::{self, metrics};
 use gpui_kit::component::Disableable as _;
 use gpui_kit::component::Sizable as _;
 use gpui_kit::component::button::{Button, ButtonVariants as _};
-use gpui_kit::component::input::{Input, InputState};
+use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use ide_core::CancellationToken;
 use ide_gitlab::{Account, AuthMethod, GITLAB_COM, User};
+use ide_host::github_accounts::SignedOut;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -48,6 +49,10 @@ pub struct AccountsDialog {
     /// The account pinned to the open project (none: automatic).
     project_account: Option<String>,
     login: Option<CancellationToken>,
+    /// A sign-in with a code: what to type, and the page of the server to type it on.
+    code: Option<(String, String)>,
+    /// What logging out has to say, with the page to withdraw the access on.
+    notice: Option<(String, String)>,
     focus: FocusHandle,
     tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
@@ -59,7 +64,14 @@ impl AccountsDialog {
             .new(|cx| InputState::new(window, cx).default_value(GITLAB_COM).placeholder("https://gitlab.example.com"));
         let token = cx.new(|cx| InputState::new(window, cx).masked(true).placeholder("glpat-…"));
         let app_id = cx.new(|cx| InputState::new(window, cx).placeholder("Application ID"));
-        let subscriptions = vec![cx.observe(&gitlab, |_, _, cx| cx.notify())];
+        // An application belongs to one server: another address drops the id that was filled in for the last one.
+        let changed = cx.subscribe_in(&server, window, |this, server, event: &InputEvent, window, cx| {
+            if matches!(event, InputEvent::Change) {
+                let id = ide_gitlab::oauth::builtin_app_id(&server.read(cx).value()).unwrap_or_default();
+                this.app_id.update(cx, |a, cx| a.set_value(id, window, cx));
+            }
+        });
+        let subscriptions = vec![cx.observe(&gitlab, |_, _, cx| cx.notify()), changed];
         Self {
             gitlab,
             overlay,
@@ -75,6 +87,8 @@ impl AccountsDialog {
             avatars: HashMap::new(),
             project_account: None,
             login: None,
+            code: None,
+            notice: None,
             focus: cx.focus_handle(),
             tasks: Vec::new(),
             _subscriptions: subscriptions,
@@ -109,10 +123,15 @@ impl AccountsDialog {
         &self.app_id
     }
 
+    /// The code to type and the page for it, while a sign-in with a code waits.
+    pub fn code(&self) -> Option<&(String, String)> {
+        self.code.as_ref()
+    }
+
     pub fn open(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.open = true;
         self.mode = Mode::List;
-        self.error = None;
+        (self.error, self.notice) = (None, None);
         self.gitlab.update(cx, |g, cx| g.reload(cx));
         self.read_project_account(cx);
         self.check_all(cx);
@@ -124,6 +143,7 @@ impl AccountsDialog {
         if let Some(login) = self.login.take() {
             login.cancel();
         }
+        self.code = None;
         self.open = false;
         self.busy = false;
         cx.notify();
@@ -243,7 +263,7 @@ impl AccountsDialog {
         let (server, ca_file) = self.fields(cx);
         let app_id = self.app_id.read(cx).value().trim().to_owned();
         self.busy = true;
-        self.error = None;
+        (self.error, self.code) = (None, None);
         let cancel = CancellationToken::new();
         self.login = Some(cancel.clone());
         let (urls, opened) = futures::channel::mpsc::unbounded::<String>();
@@ -263,6 +283,44 @@ impl AccountsDialog {
         self.finish_adding(task, cx);
     }
 
+    /// Signs in with a code typed on the server's page (GitLab 17.9): no browser has to reach this machine.
+    pub fn log_in_with_code(&mut self, cx: &mut Context<Self>) {
+        let (server, ca_file) = self.fields(cx);
+        let app_id = self.app_id.read(cx).value().trim().to_owned();
+        self.busy = true;
+        (self.error, self.code) = (None, None);
+        let cancel = CancellationToken::new();
+        self.login = Some(cancel.clone());
+        let (send, mut codes) = futures::channel::mpsc::unbounded::<(String, String)>();
+        let task = self.gitlab.read(cx).backend.call(cx, move |host, _| async move {
+            let show = move |code: &ide_gitlab::oauth::DeviceCode| {
+                send.unbounded_send((code.user_code.clone(), code.verification_uri.clone())).ok();
+            };
+            host.gitlab.login_device(&server, &app_id, &ca_file, show, &cancel).await
+        });
+        self.tasks.push(cx.spawn(async move |this, cx| {
+            use futures::StreamExt as _;
+            if let Some(code) = codes.next().await {
+                this.update(cx, |this, cx| {
+                    if this.login.is_some() {
+                        this.code = Some(code);
+                        cx.notify();
+                    }
+                })
+                .ok();
+            }
+        }));
+        self.finish_adding(task, cx);
+    }
+
+    /// Log In once more to an account whose sign-in has ended.
+    pub fn sign_in_again(&mut self, account: &Account, window: &mut Window, cx: &mut Context<Self>) {
+        let (server, app_id) = (account.server.clone(), account.oauth_app_id.clone().unwrap_or_default());
+        self.server.update(cx, |s, cx| s.set_value(server, window, cx));
+        self.show_mode(Mode::LogIn, window, cx);
+        self.app_id.update(cx, |a, cx| a.set_value(app_id, window, cx));
+    }
+
     fn finish_adding(
         &mut self,
         task: Task<ide_core::IdeResult<(Account, ide_host::agent_secrets::Kept)>>,
@@ -272,7 +330,7 @@ impl AccountsDialog {
             let result = task.await;
             this.update(cx, |this, cx| {
                 this.busy = false;
-                this.login = None;
+                (this.login, this.code) = (None, None);
                 match result {
                     Ok((account, kept)) => {
                         this.mode = Mode::List;
@@ -302,18 +360,24 @@ impl AccountsDialog {
         if let Some(login) = self.login.take() {
             login.cancel();
         }
-        self.busy = false;
+        (self.busy, self.code) = (false, None);
         cx.notify();
     }
 
     pub fn ask_remove(&mut self, account: Account, window: &mut Window, cx: &mut Context<Self>) {
         let me = cx.entity();
+        let (title, body, button) = match account.auth {
+            AuthMethod::OAuth => {
+                ("Log Out of GitLab", "Log out of {name}? GitLab withdraws the access of OpenIDEA.", "Log Out")
+            }
+            AuthMethod::Token => ("Remove GitLab Account", "Remove {name} and forget its token?", "Remove"),
+        };
         let prompt = Prompt {
-            title: "Remove GitLab Account".into(),
-            body: crate::app::locale::message("Remove {name} and forget its token?", "name", &account.label()),
+            title: title.into(),
+            body: crate::app::locale::message(body, "name", &account.label()),
             input: None,
             choices: vec![
-                Choice::new("Remove", move |_, _, cx| me.update(cx, |d, cx| d.remove(account.id, cx))).danger(),
+                Choice::new(button, move |_, _, cx| me.update(cx, |d, cx| d.remove(account.id, cx))).danger(),
                 Choice::cancel(),
             ],
         };
@@ -323,7 +387,17 @@ impl AccountsDialog {
     pub fn remove(&mut self, id: String, cx: &mut Context<Self>) {
         self.checks.remove(&id);
         self.avatars.remove(&id);
-        self.run(cx, move |host| host.gitlab.remove(&id));
+        let task = self.gitlab.read(cx).backend.call(cx, move |host, _| async move { host.gitlab.sign_out(&id).await });
+        let task = cx.spawn(async move |this, cx| {
+            let out = task.await?;
+            if let SignedOut::DeletedHere { page } = out {
+                let text = "The sign-in is deleted here, but GitLab could not be told. It may still be valid: revoke \
+                            the access of OpenIDEA on GitLab.";
+                this.update(cx, |this, _| this.notice = Some((crate::app::locale::text(text).into(), page))).ok();
+            }
+            Ok(())
+        });
+        self.after(task, cx);
     }
 
     pub fn set_default(&mut self, id: String, cx: &mut Context<Self>) {
@@ -390,6 +464,7 @@ impl AccountsDialog {
         };
         let (id_default, id_pin, id_check, id_remove) =
             (account.id.clone(), account.id.clone(), account.id.clone(), account.clone());
+        let ended = (account.signed_out && account.auth == AuthMethod::OAuth).then(|| account.clone());
         div()
             .id(("gitlab-account", i))
             .debug_selector(move || format!("gitlab-account-{i}"))
@@ -428,6 +503,14 @@ impl AccountsDialog {
                             .child(detail),
                     ),
             )
+            .when_some(ended, |d, account| {
+                d.child(
+                    Button::new(("gitlab-account-again", i))
+                        .small()
+                        .label(crate::app::locale::text("Sign in again"))
+                        .on_click(cx.listener(move |this, _, window, cx| this.sign_in_again(&account, window, cx))),
+                )
+            })
             .child(
                 Button::new(("gitlab-account-check", i))
                     .small()
@@ -458,7 +541,11 @@ impl AccountsDialog {
                 Button::new(("gitlab-account-remove", i))
                     .small()
                     .ghost()
-                    .label("Remove")
+                    .label(crate::app::locale::text(if account.auth == AuthMethod::OAuth {
+                        "Log Out"
+                    } else {
+                        "Remove"
+                    }))
                     .on_click(cx.listener(move |this, _, window, cx| this.ask_remove(id_remove.clone(), window, cx))),
             )
     }
@@ -496,6 +583,17 @@ impl AccountsDialog {
                     })
                     .children(rows),
             )
+            .children(self.notice.clone().map(|(text, page)| {
+                let url = page.clone();
+                div().debug_selector(|| "gitlab-accounts-notice".to_owned()).flex().flex_col().child(text).child(
+                    div()
+                        .id("gitlab-access-page")
+                        .text_color(p.link)
+                        .cursor_pointer()
+                        .child(page)
+                        .on_click(move |_, _, cx| cx.open_url(&url)),
+                )
+            }))
             .children(link.map(|l| div().text_size(metrics::fs_small()).text_color(p.fg_muted).child(l)))
             .child(
                 div()
@@ -520,6 +618,43 @@ impl AccountsDialog {
                             .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
                     ),
             )
+    }
+
+    fn code_to_type(&self, code: String, page: String, cx: &mut Context<Self>) -> Div {
+        let p = *theme::palette(cx);
+        let (copied, url) = (code.clone(), page.clone());
+        let warning = "Enter only a code that you see here. Never enter one that somebody has sent you: it would sign \
+                       them in as you.";
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(crate::app::locale::message("Enter this code on {host}:", "host", &page))
+            .child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .debug_selector(|| "gitlab-user-code".to_owned())
+                            .font_family(theme::code_font().0)
+                            .text_size(metrics::fs_title())
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .text_color(p.fg_strong)
+                            .child(code),
+                    )
+                    .child(
+                        Button::new("gitlab-open-page").label(crate::app::locale::text("Copy and Open Page")).on_click(
+                            move |_, _, cx| {
+                                cx.write_to_clipboard(ClipboardItem::new_string(copied.clone()));
+                                cx.open_url(&url);
+                            },
+                        ),
+                    ),
+            )
+            .child(div().text_size(metrics::fs_small()).text_color(p.warning).child(crate::app::locale::text(warning)))
     }
 
     fn form_body(&self, cx: &mut Context<Self>) -> Div {
@@ -566,7 +701,8 @@ impl AccountsDialog {
                 .clone()
                 .map(|e| div().debug_selector(|| "gitlab-accounts-error".to_owned()).text_color(p.danger).child(e)),
         )
-        .when(busy && login, |d| {
+        .when_some(self.code.clone(), |d, (code, page)| d.child(self.code_to_type(code, page, cx)))
+        .when(busy && login && self.code.is_none(), |d| {
             d.child(div().text_color(p.fg_muted).child("Waiting for the browser\u{2026} Finish the sign-in there."))
         })
         .child(
@@ -581,6 +717,17 @@ impl AccountsDialog {
                         this.show_mode(Mode::List, window, cx)
                     }),
                 ))
+                .when(login, |d| {
+                    d.child(
+                        div().debug_selector(|| "gitlab-form-code".to_owned()).child(
+                            Button::new("gitlab-form-code")
+                                .label(crate::app::locale::text("Log In with a Code"))
+                                .tooltip("When the browser is on another machine; needs GitLab 17.9")
+                                .disabled(busy)
+                                .on_click(cx.listener(|this, _, _, cx| this.log_in_with_code(cx))),
+                        ),
+                    )
+                })
                 .child(
                     div().debug_selector(|| "gitlab-form-run".to_owned()).child(
                         Button::new("gitlab-form-run")

@@ -20,6 +20,10 @@ fn github_project(cx: &mut TestAppContext) -> Rig {
     rig
 }
 
+fn github(rig: &Rig) -> GitHub {
+    GitHub::new(rig.ws.read_with(&rig.cx, |w, _| w.backend().host.github.clone()))
+}
+
 fn two_accounts() -> serde_json::Value {
     serde_json::json!({
         "accounts": [{"login": "alice", "active": true}, {"login": "bob", "active": false}],
@@ -32,7 +36,7 @@ fn two_accounts() -> serde_json::Value {
 fn the_forge_reads_accounts_access_and_owners(cx: &mut TestAppContext) {
     let rig = rig(cx);
     let gh = fake_gh(rig.dir.path(), two_accounts());
-    let forge = GitHub;
+    let forge = github(&rig);
     let accounts = forge.accounts().unwrap();
     assert_eq!(
         accounts.iter().map(|a| (a.login.as_str(), a.active)).collect::<Vec<_>>(),
@@ -41,7 +45,7 @@ fn the_forge_reads_accounts_access_and_owners(cx: &mut TestAppContext) {
     assert_eq!(forge.status(&accounts[0], Some("me/app")), AccountStatus::Ready);
     assert_eq!(forge.status(&accounts[1], Some("me/app")), AccountStatus::NoAccess("me/app".into()));
     assert_eq!(forge.status(&accounts[1], None), AccountStatus::Ready);
-    let gone = Account { forge: "github", host: "github.com".into(), login: "carol".into(), active: false };
+    let gone = Account { forge: "github", host: "github.com".into(), login: "carol".into(), active: false, own: None };
     assert!(matches!(forge.status(&gone, None), AccountStatus::NotLoggedIn(_)));
     assert_eq!(forge.owners(&accounts[0]).unwrap(), ["alice", "acme"]);
     assert!(forge.repo_exists(&accounts[0], "me/app").unwrap());
@@ -49,6 +53,145 @@ fn the_forge_reads_accounts_access_and_owners(cx: &mut TestAppContext) {
     assert_eq!(gh.callers("repos/me/app"), ["alice", "bob", "alice", "bob"], "each call runs as its account");
     assert_eq!(forge.repo_of_remote("git@github.com:me/app.git").as_deref(), Some("me/app"));
     assert_eq!(forge.repo_of_remote("https://gitlab.com/me/app.git"), None);
+}
+
+/// A local GitHub server that signs alice in once the test lets it, and takes back what it gave.
+struct Server {
+    http: ide_gitlab::mock::MockServer,
+    entered: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    _rt: tokio::runtime::Runtime,
+}
+
+fn server() -> Server {
+    use std::sync::atomic::Ordering::SeqCst;
+    ide_ssh::secrets::testing::use_memory_store();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let http = rt.block_on(ide_gitlab::mock::MockServer::start());
+    let entered = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let code = serde_json::json!({"device_code": "dev", "user_code": "WDJB-MJHT", "expires_in": 900, "interval": 0,
+                                  "verification_uri": format!("{}/login/device", http.url)});
+    http.on("POST", "/login/device/code", 200, &code.to_string());
+    let done = entered.clone();
+    http.on_each("POST", "/login/oauth/access_token", move |_| match done.load(SeqCst) {
+        true => (200, r#"{"access_token":"gho_1","refresh_token":"ghr_1","expires_in":28800}"#.into()),
+        false => (200, r#"{"error":"authorization_pending"}"#.into()),
+    });
+    http.on("GET", "/api/v3/user", 200, r#"{"login":"alice"}"#);
+    http.on("GET", "/api/v3/repos/me/app", 200, "{}");
+    Server { http, entered, _rt: rt }
+}
+
+#[gpui_kit::test]
+fn log_in_shows_a_code_then_the_account_and_log_out_withdraws_it(cx: &mut TestAppContext) {
+    let server = server();
+    let origin = format!("{}/me/app.git", server.http.url);
+    let mut rig = common::rig_prepared(cx, &[], false, |dir| {
+        git_cli(dir, &["init", "-q", "-b", "main"]);
+        git_cli(dir, &["remote", "add", "origin", &origin]);
+    });
+    rig.trust();
+    let _gh = fake_gh(rig.dir.path(), serde_json::json!({"accounts": [{"login": "alice", "active": true}]}));
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let page = rig.cx.update(|window, cx| ide_gpui::vcs::github::open_accounts(backend, window, cx));
+    let loaded = |rig: &mut Rig, what: &str| {
+        let probe = page.clone();
+        rig.until(what, |cx| probe.read_with(cx, |p, _| p.state().is_some() && !p.loading()));
+        rig.cx.run_until_parked();
+    };
+    loaded(&mut rig, "the accounts of gh");
+    let click = |rig: &mut Rig, what: &'static str| {
+        rig.cx.update(|window, _| window.refresh());
+        rig.cx.run_until_parked();
+        let at = rig.cx.debug_bounds(what).unwrap_or_else(|| panic!("no {what}")).center();
+        rig.cx.simulate_click(at, gpui_kit::Modifiers::none());
+        rig.cx.run_until_parked();
+    };
+    click(&mut rig, "gh-log-in");
+    let form = page.read_with(&rig.cx, |p, _| p.sign_in().cloned()).expect("the form");
+
+    // An application belongs to its server: another address drops it.
+    rig.cx.update(|window, cx| {
+        form.update(cx, |f, cx| f.client_id_input().update(cx, |i, cx| i.set_value("old", window, cx)));
+        let input = form.read(cx).server_input().clone();
+        input.update(cx, |i, cx| {
+            i.set_value(server.http.url.clone(), window, cx);
+            cx.emit(gpui_kit::component::input::InputEvent::Change);
+        });
+    });
+    rig.cx.run_until_parked();
+    assert_eq!(form.read_with(&rig.cx, |f, cx| f.client_id_input().read(cx).value().to_string()), "");
+    rig.cx.update(|window, cx| {
+        form.update(cx, |f, cx| {
+            f.client_id_input().update(cx, |i, cx| i.set_value("client-1", window, cx));
+            f.start(cx);
+        })
+    });
+    let probe = form.clone();
+    rig.until("the code", |cx| probe.read_with(cx, |f, _| f.code().is_some()));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("github-user-code").is_some());
+    assert_eq!(
+        form.read_with(&rig.cx, |f, _| f.code().unwrap().page().to_owned()),
+        format!("{}/login/device", server.http.url)
+    );
+
+    server.entered.store(true, std::sync::atomic::Ordering::SeqCst);
+    let probe = page.clone();
+    rig.until("the account", |cx| {
+        probe
+            .read_with(cx, |p, _| !p.loading() && p.state().is_some_and(|s| s.accounts.iter().any(|a| a.own.is_some())))
+    });
+    let (id, name) = page.read_with(&rig.cx, |p, _| {
+        let s = p.state().unwrap();
+        assert!(p.sign_in().is_none());
+        assert!(p.notice().is_some_and(|n| n.contains("alice@127.0.0.1")), "{:?}", p.notice());
+        assert_eq!(s.accounts.len(), 2, "the account of gh stays: {:?}", s.accounts);
+        let own = &s.accounts[0];
+        (own.own.clone().unwrap(), format!("alice@{}", own.host))
+    });
+    page.read_with(&rig.cx, |p, _| assert_eq!(p.state().unwrap().access_of(&name), Some(&AccountStatus::Ready)));
+    let leaked = ide_ssh::secrets::testing::files_containing(rig.dir.path(), "gho_1");
+    assert!(leaked.is_empty(), "{leaked:?}");
+
+    // The server cannot be told: the page says so.
+    rig.cx.update(|_, cx| page.update(cx, |p, cx| p.log_out(id, cx)));
+    let probe = page.clone();
+    rig.until("the log-out", |cx| {
+        probe
+            .read_with(cx, |p, _| !p.loading() && p.state().is_some_and(|s| s.accounts.iter().all(|a| a.own.is_none())))
+    });
+    assert!(page.read_with(&rig.cx, |p, _| p.notice().is_some_and(|n| n.contains("may still be valid"))));
+    rig.cx.update(|window, _| window.refresh());
+    rig.cx.run_until_parked();
+    assert!(rig.cx.debug_bounds("gh-accounts-notice").is_some());
+}
+
+#[gpui_kit::test]
+fn a_closed_dialog_ends_the_sign_in(cx: &mut TestAppContext) {
+    let server = server();
+    let mut rig = rig(cx);
+    let _gh = fake_gh(rig.dir.path(), serde_json::json!({"accounts": []}));
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let host = backend.host.clone();
+    let view = rig.cx.update(|window, cx| {
+        gpui_kit::AppContext::new(cx, |cx| ide_gpui::vcs::github::sign_in::SignIn::new(backend, None, window, cx))
+    });
+    rig.cx.update(|window, cx| {
+        view.update(cx, |f, cx| {
+            f.server_input().update(cx, |i, cx| i.set_value(server.http.url.clone(), window, cx));
+            f.client_id_input().update(cx, |i, cx| i.set_value("client-1", window, cx));
+            f.start(cx);
+        })
+    });
+    let probe = view.clone();
+    rig.until("the code", |cx| probe.read_with(cx, |f, _| f.code().is_some()));
+    drop(probe);
+    drop(view);
+    rig.cx.run_until_parked();
+    server.entered.store(true, std::sync::atomic::Ordering::SeqCst);
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(host.github.accounts().is_empty(), "nobody is signed in by a closed dialog");
 }
 
 #[gpui_kit::test]
@@ -140,7 +283,7 @@ fn share_refuses_a_taken_name_then_creates_a_private_repository_and_pushes(cx: &
         probe.update(cx, |g, cx| g.sync(cx));
         probe.read_with(cx, |g, _| g.repo == RepoState::NotRepo)
     });
-    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(GitHub);
+    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(github(&rig));
     let dialog =
         rig.cx.update(|window, cx| ide_gpui::vcs::git::open_share(git.clone(), forge.clone(), window, cx)).unwrap();
     let probe = dialog.clone();
@@ -253,7 +396,7 @@ fn share_refuses_a_project_folder_inside_a_larger_repository(cx: &mut TestAppCon
         probe.update(cx, |g, cx| g.sync(cx));
         probe.read_with(cx, |g, _| g.repo == ide_gpui::vcs::git::RepoState::Repo)
     });
-    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(GitHub);
+    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(github(&rig));
     let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_share(git.clone(), forge, window, cx)).unwrap();
     let probe = dialog.clone();
     rig.until("the owners", |cx| probe.read_with(cx, |d, _| !d.loading() && !d.owners().is_empty()));
@@ -284,7 +427,7 @@ fn share_continues_with_the_created_repository_after_a_failed_push(cx: &mut Test
         probe.update(cx, |g, cx| g.sync(cx));
         probe.read_with(cx, |g, _| g.repo == ide_gpui::vcs::git::RepoState::Repo && g.info.is_some())
     });
-    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(GitHub);
+    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(github(&rig));
     let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_share(git.clone(), forge, window, cx)).unwrap();
     let probe = dialog.clone();
     rig.until("the owners", |cx| probe.read_with(cx, |d, _| !d.loading() && !d.owners().is_empty()));
@@ -321,7 +464,7 @@ fn open_dialog_for_share(rig: &mut Rig) -> gpui_kit::Entity<ide_gpui::vcs::git::
         probe.update(cx, |g, cx| g.sync(cx));
         probe.read_with(cx, |g, _| g.repo != ide_gpui::vcs::git::RepoState::Unknown)
     });
-    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(GitHub);
+    let forge: std::sync::Arc<dyn Forge> = std::sync::Arc::new(github(&rig));
     let dialog = rig.cx.update(|window, cx| ide_gpui::vcs::git::open_share(git, forge, window, cx)).unwrap();
     let probe = dialog.clone();
     rig.until("the owners", |cx| probe.read_with(cx, |d, _| !d.loading() && !d.owners().is_empty()));

@@ -667,6 +667,73 @@ fn undo_after_the_server_was_started_again_leaves_the_moves_of_the_new_one_alone
 }
 
 /// The manifest lookups join the folder of the other machine with a name; on Windows that puts a `\` between them.
+/// The accounts of this machine serve a project on the other one: the calls are made here, and the other machine
+/// gets no token.
+#[gpui_kit::test]
+fn forge_accounts_of_this_machine_serve_a_project_of_the_other(cx: &mut TestAppContext) {
+    use ide_gitlab::mock::{MockServer, fixture};
+    ide_ssh::secrets::testing::use_memory_store();
+    let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(1).enable_all().build().unwrap();
+    let (github, gitlab) = rt.block_on(async { (MockServer::start().await, MockServer::with_fixtures().await) });
+    let code = serde_json::json!({"device_code": "dev", "user_code": "WDJB-MJHT", "expires_in": 900, "interval": 0});
+    github.on("POST", "/login/device/code", 200, &code.to_string());
+    github.on("POST", "/login/oauth/access_token", 200, r#"{"access_token":"gho_here"}"#);
+    github.on("GET", "/api/v3/user", 200, r#"{"login":"alice"}"#);
+    let repo = serde_json::json!({"data": {"viewer": {"login": "alice"}, "repository": {
+        "nameWithOwner": "me/app", "url": format!("{}/me/app", github.url)}}});
+    github.on("POST", "/api/graphql", 200, &repo.to_string());
+
+    let (machine, here, mut rig) = remote(cx, &[]);
+    let git = |args: &[&str]| common::git_cli(&here, args);
+    git(&["init", "-q", "-b", "main"]);
+    git(&["remote", "add", "origin", &format!("{}/me/app.git", github.url)]);
+    let backend = rig.ws.read_with(&rig.cx, |w, _| w.backend().clone());
+    let (host, window) = (backend.host.clone(), backend.window.clone());
+    let accounts = host.github.clone();
+    let pending = accounts.begin(&github.url, "client-1").unwrap();
+    accounts.finish(&pending, &ide_core::CancellationToken::new()).unwrap();
+    let ask = |rig: &mut Rig| {
+        let (send, answer) = std::sync::mpsc::channel();
+        rig.cx.update(|_, cx| {
+            backend
+                .call(cx, move |host, w| async move {
+                    send.send(ide_host::ops::github::gh_availability(&host, &w, None).await).ok();
+                    Ok(())
+                })
+                .detach()
+        });
+        let mut found = None;
+        rig.until("the answer", |_| {
+            found = found.take().or_else(|| answer.try_recv().ok());
+            found.is_some()
+        });
+        found.unwrap().unwrap()
+    };
+    let end = Instant::now() + Duration::from_secs(30);
+    let found = loop {
+        // The other machine notices the new repository a moment later.
+        match ask(&mut rig) {
+            ide_github::GhAvailability::Ready { repo, login } => break (repo.name_with_owner, login),
+            other => assert!(Instant::now() < end, "{other:?}"),
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    assert_eq!(found, ("me/app".to_owned(), Some("alice".to_owned())));
+    let other = machine.host.lock().unwrap().clone().unwrap();
+    assert!(other.github.accounts().is_empty());
+
+    // GitLab: the same, and what needs the files over there says so.
+    rt.block_on(host.gitlab.add_token(&gitlab.url, "glpat-1", "")).unwrap();
+    git(&["remote", "set-url", "origin", &format!("{}/gitlab-org/gitlab-runner.git", gitlab.url)]);
+    let project = rt.block_on(ide_host::gitlab::with_project(&host, &window, |client, link| async move {
+        client.get::<serde_json::Value>(&format!("projects/{}", link.project.replace('/', "%2F")), &[]).await
+    }));
+    assert_eq!(project.unwrap(), serde_json::from_str::<serde_json::Value>(fixture::PROJECT).unwrap());
+    let cancel = ide_core::CancellationToken::new();
+    let checkout = rt.block_on(ide_host::gitlab::fetch_merge_request(&host, &window, 1, "fix", false, cancel));
+    assert!(checkout.unwrap_err().message.contains("another machine"));
+}
+
 #[gpui_kit::test]
 fn a_path_joined_on_windows_is_found_on_the_other_machine(cx: &mut TestAppContext) {
     let _alone = ALONE.lock().unwrap_or_else(|e| e.into_inner());

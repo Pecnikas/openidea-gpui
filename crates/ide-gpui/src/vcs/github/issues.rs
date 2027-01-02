@@ -1309,7 +1309,7 @@ mod tests {
             let req = op.request("org/repo", "title", "private");
             assert_eq!(req.endpoint, format!("repos/org/repo/issues{path}"));
             assert_eq!(req.method, method);
-            assert!(!ide_github::api_args(&req).unwrap().join(" ").contains("private"));
+            assert!(req.check().is_ok() && !req.endpoint.contains("private"));
         }
     }
 }

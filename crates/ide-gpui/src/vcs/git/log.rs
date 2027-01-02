@@ -415,7 +415,8 @@ impl LogPanel {
                             endpoint: "graphql".into(),
                             body: Some(body),
                             paginate: false,
-                            host: None,
+                            // Only remotes there are asked about.
+                            host: Some(ide_github::GITHUB_COM.into()),
                         };
                         handle.block_on(ide_host::ops::github::gh_api(&host, &w, None, request))
                     };
