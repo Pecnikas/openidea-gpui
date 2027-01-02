@@ -35,7 +35,7 @@ pub use error::{IdeError, IdeResult};
 pub use event::{EventSink, IdeEvent, NullSink, SharedSink};
 pub use files::subtrees::Subtrees;
 pub use files::{
-    atomic_file, host_path, ignored, network_path, private_temp, real_path, replace, subtrees, user_file, wsl,
+    atomic_file, bounded, host_path, ignored, network_path, private_temp, real_path, replace, subtrees, user_file, wsl,
 };
 pub use ids::*;
 pub use ipc::ipc_bytes::IpcBytes;

@@ -15,9 +15,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 use std::collections::HashMap;
 use std::future::Future;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::pin::Pin;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Weak};
 use std::time::Duration;
 
@@ -85,6 +85,8 @@ pub struct RemoteLink {
     /// The project's folder over there, once it was opened.
     root: RwLock<Option<PathBuf>>,
     instance: RwLock<String>,
+    /// Whether the window joins paths with `\`, see [`Call::path`].
+    from_windows: AtomicBool,
 }
 
 impl RemoteLink {
@@ -99,6 +101,12 @@ impl RemoteLink {
 
     pub fn set_root(&self, root: PathBuf) {
         *self.root.write() = Some(root);
+    }
+
+    /// Spells paths as the link of a Windows window does, for the tests of other systems.
+    #[doc(hidden)]
+    pub fn spell_as_on_windows(&self) {
+        self.from_windows.store(true, Ordering::Relaxed);
     }
 
     /// A link without a connection. `sink` gets the project's events, in order.
@@ -117,6 +125,7 @@ impl RemoteLink {
         Arc::new(Self {
             root: RwLock::default(),
             instance: RwLock::default(),
+            from_windows: AtomicBool::new(cfg!(windows)),
             peer: RwLock::default(),
             generation: AtomicU64::new(0),
             channels: Mutex::default(),
@@ -280,10 +289,17 @@ pub trait PathArgument {
     fn spelled(&self, from_windows: bool) -> Option<Self::Spelled>;
 }
 
-impl PathArgument for PathBuf {
+impl PathArgument for Path {
     type Spelled = String;
     fn spelled(&self, from_windows: bool) -> Option<String> {
         Some(spelled_for_server(self.to_str()?, from_windows))
+    }
+}
+
+impl PathArgument for PathBuf {
+    type Spelled = String;
+    fn spelled(&self, from_windows: bool) -> Option<String> {
+        self.as_path().spelled(from_windows)
     }
 }
 
@@ -314,10 +330,10 @@ impl Call {
         }
     }
 
-    /// A path argument (`PathBuf`, `Option<PathBuf>`, `Vec<PathBuf>`), spelled with `/` when this is Windows: the UI
+    /// A path argument (`Path`, `PathBuf`, `Option<PathBuf>`, `Vec<PathBuf>`), spelled with `/` when this is Windows: the UI
     /// joins paths of the server with this system's separator, and `/home/me/app\shop` is one file name on Linux.
     pub fn path<P: PathArgument + Serialize + ?Sized>(&mut self, key: &str, value: &P) {
-        match value.spelled(cfg!(windows)) {
+        match value.spelled(self.link.from_windows.load(Ordering::Relaxed)) {
             Some(spelled) => self.arg(key, &spelled),
             // Not Unicode: serde says so, as it did.
             None => self.arg(key, value),
