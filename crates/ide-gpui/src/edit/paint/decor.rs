@@ -377,7 +377,6 @@ pub struct Decor {
     seen: Option<(Range<usize>, u64, u32)>,
     pub marks: Rc<Marks>,
     pub outline: Outline,
-    pub indent: (u8, bool),
     pub sticky_rows: usize,
     tasks: [Option<Task<()>>; Slot::Count as usize],
 }
@@ -453,7 +452,6 @@ impl Decor {
             seen: None,
             marks: Rc::default(),
             outline: Outline::default(),
-            indent: (4, true),
             sticky_rows: 0,
             tasks: Default::default(),
         }
@@ -933,11 +931,6 @@ fn outline_later(view: &mut DocView, delay: Duration, cx: &mut Context<DocView>)
             v.decor.outline = Outline::new(&items);
             v.decor.outline_rev += 1;
             crate::edit::paint::lens::outlined(v, cx);
-            let head = {
-                let text = v.state.read(cx).text();
-                text.slice(0..text.len().min(16_384)).to_string()
-            };
-            v.decor.indent = outline::detect_indent(&head);
             implemented_later(v, cx);
             overrides_later(v, cx);
             recursive_later(v, cx);
