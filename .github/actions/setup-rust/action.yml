@@ -7,7 +7,7 @@ inputs:
     description: Cache key shared by jobs that build the same thing (Swatinem/rust-cache shared-key).
     required: true
   save-cache:
-    description: Whether this run saves the cache.
+    description: Whether this run saves the caches, that of the compiler too.
     default: "true"
   nextest:
     description: Whether the job runs tests with cargo-nextest. The project's own runner always has it.
@@ -53,9 +53,10 @@ runs:
         shared-key: ${{ inputs.cache-key }}
         save-if: ${{ inputs.save-cache }}
     # The cache above holds the crates of the registry. This one holds those of vendor/ and the workspace, each by what
-    # went into it, so that a change compiles only what it touches. Every branch and pull request writes its own and
-    # reads main's. The registry's thousand small crates stay out: GitHub takes 200 uploads a minute from a whole
-    # repository, and with them many entries, our own among them, would never be stored.
+    # went into it, so that a change compiles only what it touches. Like the cache above it is written by main alone and
+    # read by all: GitHub keeps 10 GB for a repository, and the gigabytes of a few branches would push main's out, which
+    # every pull request starts from. The registry's thousand small crates stay out: GitHub takes 200 uploads a minute
+    # from a whole repository, and with them many entries, our own among them, would never be stored.
     - name: Install sccache
       if: inputs.compiler-cache == 'true' && runner.environment == 'github-hosted'
       shell: bash
@@ -77,6 +78,8 @@ runs:
     - name: Start sccache
       if: inputs.compiler-cache == 'true' && runner.environment == 'github-hosted'
       uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      env:
+        SCCACHE_GHA_RW_MODE: ${{ inputs.save-cache == 'true' && 'READ_WRITE' || 'READ_ONLY' }}
       with:
         script: |
           const env = { ...process.env, SCCACHE_GHA_ENABLED: 'on', SCCACHE_IDLE_TIMEOUT: '0' };

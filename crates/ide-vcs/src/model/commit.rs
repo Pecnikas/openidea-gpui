@@ -34,6 +34,16 @@ pub struct CommitOptions {
     pub exclude: Vec<ide_core::IpcPath>,
 }
 
+/// What a successful commit has to say besides its id.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", tag = "kind", content = "text")]
+pub enum CommitNote {
+    /// What its hooks printed.
+    Hooks(String),
+    /// Why the local changes put aside for the merge that it concludes are not back, or not as they were.
+    ChangesNotBack(String),
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AmendTarget {
