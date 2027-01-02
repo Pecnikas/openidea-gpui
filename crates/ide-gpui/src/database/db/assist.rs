@@ -38,7 +38,7 @@ impl Console {
     pub(super) fn load_model(&mut self, cx: &mut Context<Self>) {
         let (task, id) = (self.read_model(false, cx), self.source.id.clone());
         let forgotten = self.backend.call_trusted(cx, move |host, w| async move {
-            crate::database::sqlstrings::forget(&host, &w, &id).await;
+            crate::database::sqlstrings::forget(&host, &w, &id);
             Ok(())
         });
         cx.spawn(async move |this, cx| match task.await {
