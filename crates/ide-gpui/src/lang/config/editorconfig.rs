@@ -3,22 +3,22 @@
 //! read, properties a later line of the same section overrides, and `root` inside a section.
 
 use crate::app::locale::{message, messages, text as tr};
+use crate::code::analysis::CHECK_DELAY;
 use crate::edit::editor::DocView;
 use crate::lang::py::pyintent::{Carried, stamp};
 use gpui_kit::component::input::{CodeActionProvider, EditorState};
 use gpui_kit::*;
 use ide_buildfiles::compose::Item;
 use ide_core::{Diagnostic, Pos, Severity};
+use ide_text::{line_end, line_start};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::Path;
-use std::time::Duration;
 
 pub const INVALID_VALUE: &str = "editorconfig-invalid-value";
 pub const DUPLICATE_PROPERTY: &str = "editorconfig-duplicate-property";
 pub const MISPLACED_ROOT: &str = "editorconfig-misplaced-root";
 pub const PRODUCERS: [&str; 3] = [INVALID_VALUE, DUPLICATE_PROPERTY, MISPLACED_ROOT];
-const DELAY: Duration = Duration::from_millis(300);
 
 pub fn applies(path: &Path) -> bool {
     path.file_name().is_some_and(|n| n == ".editorconfig")
@@ -73,7 +73,7 @@ fn key_of(line: &str) -> Option<String> {
 /// What completes at byte `offset`, and the byte range it replaces: the whole word there.
 pub fn complete(text: &str, offset: usize) -> Option<(Range<usize>, Vec<Item>)> {
     let start = text.get(..offset)?.rfind('\n').map_or(0, |i| i + 1);
-    let end = text[offset..].find('\n').map_or(text.len(), |i| offset + i);
+    let end = line_end(text, offset);
     let (before, after) = (&text[start..offset], &text[offset..end]);
     let word = offset - (before.len() - before.trim_end_matches(is_word).len());
     let range = word..offset + (after.len() - after.trim_start_matches(is_word).len());
@@ -256,7 +256,7 @@ fn problems(text: &str) -> Vec<Problem> {
 }
 
 fn diagnostic(text: &str, p: &Problem) -> Diagnostic {
-    let start = text[..p.range.start].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, p.range.start);
     let pos = |at: usize| Pos { line: p.line as u32, col: text[start..at].encode_utf16().count() as u32 };
     Diagnostic {
         range: ide_core::Range { start: pos(p.range.start), end: pos(p.range.end) },
@@ -277,7 +277,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
     }
     view.editorconfig = Some(cx.spawn(async move |this, cx| {
         if !now {
-            cx.background_executor().timer(DELAY).await;
+            cx.background_executor().timer(CHECK_DELAY).await;
         }
         this.update(cx, |v, cx| {
             let text = v.text(cx);
@@ -294,7 +294,7 @@ pub fn schedule(view: &mut DocView, now: bool, cx: &mut Context<DocView>) {
 
 /// The edit of `fix` for the property at `range`: its line goes with the break after it (before it, on the last one).
 fn edits(text: &str, range: &Range<usize>, fix: Fix) -> Vec<(usize, usize, String)> {
-    let start = text[..range.start].rfind('\n').map_or(0, |i| i + 1);
+    let start = line_start(text, range.start);
     let line = match text[range.end..].find('\n') {
         Some(i) => start..range.end + i + 1,
         None => start.saturating_sub(1)..text.len(),

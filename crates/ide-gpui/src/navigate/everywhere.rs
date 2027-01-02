@@ -1,9 +1,8 @@
 //! Search Everywhere: one popup over classes, files, symbols, actions and text, with a tab per kind.
-//! Web source: `src/features/search/everywhere/model.ts` (tabs, sections, limits).
 
 use crate::backend::{Backend, BackendEvent};
 use crate::code::lsp::Intel;
-use crate::navigate::quick::{QuickClose, QuickDown, QuickUp};
+use crate::ui::chooser::{QuickClose, QuickDown, QuickUp};
 use crate::ui::theme::{self, metrics};
 use futures::StreamExt as _;
 use gpui_kit::component::ActiveTheme as _;
@@ -1033,7 +1032,7 @@ impl Everywhere {
             }
             Sec::Files if let Some(name) = directories(self.tab, &query).map(str::to_owned) => {
                 let call = backend.call(cx, move |host, w| async move {
-                    let root = host.project(&w)?.root.clone();
+                    let root = host.project_root(&w)?;
                     let found = ops::nav::find_dirs(&host, &w, name, limit + 1).await?;
                     let entry = |m: ide_index::FileMatch| Entry {
                         icon: "folder",

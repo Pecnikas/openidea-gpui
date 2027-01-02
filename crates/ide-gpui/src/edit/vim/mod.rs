@@ -1,20 +1,17 @@
-//! Vim mode, after IntelliJ's IdeaVim (web: `features/vim`): Tools › Vim turns it on for every editor and the commit message, the mode
+//! Vim mode, after IntelliJ's IdeaVim: Tools › Vim turns it on for every editor and the commit message, the mode
 //! shows in the status bar and `~/.openideavimrc` / `~/.ideavimrc` mappings apply. It is an IDE-level option kept
-//! in `vim.json` of the data folder, as the web keeps it in local storage.
+//! in `vim.json` of the data folder.
 
 pub mod actions;
-pub mod engine;
-pub mod objects;
 pub mod rc;
-mod rcscript;
-pub mod text;
 
 use crate::backend::Backend;
 use crate::shell::workspace::Workspace;
-use engine::{Mode, Vim};
 use gpui_kit::base::input::{InputBaseState, InputModeKind};
 use gpui_kit::component::input::{EditorState, TextDecoration, TextareaState};
 use gpui_kit::*;
+use ide_edit::vim::engine::{Mode, Vim};
+use ide_edit::vim::{engine, text};
 use std::path::{Path, PathBuf};
 
 actions!(vim, [ToggleVim, ReloadRc]);

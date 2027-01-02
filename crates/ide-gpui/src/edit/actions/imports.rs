@@ -15,7 +15,7 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
     .then(|| view.intel.read(cx).diagnostics_for(&view.path));
     view.ask(
         move |host, w, _, doc, _| async move {
-            // TypeScript and JavaScript: unused imports go first, as the web version does.
+            // TypeScript and JavaScript: unused imports go first.
             let removed =
                 script && apply_source_actions(&host, &w, doc, &["source.removeUnusedImports"], false).await? > 0;
             let at = ide_core::Pos::new(0, 0);
@@ -28,13 +28,13 @@ pub(crate) fn optimize_imports(view: &mut DocView, window: &mut Window, cx: &mut
                 && let [fix] = found.as_slice()
                 && fix.kind.as_deref() == Some("quickfix")
             {
-                let project = host.project(&w)?;
-                let snapshot = project.documents.snapshot(doc)?;
+                let snapshot = ide_host::ops::doc::doc_snapshot(&host, &w, doc).await?;
+                let servers = ide_host::ops::lsp::lsp_servers(&host, &w)?;
                 if snapshot.language.0 != "rust"
                     || snapshot.version != 0
                     || snapshot.dirty
                     || snapshot.read_only
-                    || !project.lsp.servers().iter().any(|s| s.id == fix.server && s.name == "rust-analyzer")
+                    || !servers.iter().any(|s| s.id == fix.server && s.name == "rust-analyzer")
                     || !rust_imports::unused_import(&found, &diagnostics, &snapshot.path.0, &snapshot.text)
                 {
                     return Ok(false);
@@ -91,11 +91,8 @@ fn fix_eslint_problems(view: &mut DocView, window: &mut Window, cx: &mut Context
                 Err(e) if e.kind == ide_core::error::ErrorKind::Unavailable => {}
                 Err(e) => return Err(e),
             }
-            let project = host.project(&w)?;
-            let attached = project.lsp.document_servers(doc);
-            let status = project
-                .lsp
-                .servers()
+            let attached = ide_host::ops::lsp::lsp_document_servers(&host, &w, doc)?;
+            let status = ide_host::ops::lsp::lsp_servers(&host, &w)?
                 .into_iter()
                 .find(|s| s.name == "eslint" && attached.contains(&s.id))
                 .map(|s| s.status);
@@ -152,7 +149,6 @@ pub async fn apply_source_actions(
     Ok(done.len())
 }
 
-/// The handlers of the editing commands, on the view that holds the editor.
 /// Remove Unused Imports, Add Missing Imports and the Fix All actions: the file's source actions of that kind.
 pub(super) fn attach_source_actions(root: Div, cx: &mut Context<DocView>) -> Div {
     root.on_action(cx.listener(|this, _: &RemoveUnusedImports, w, cx| {

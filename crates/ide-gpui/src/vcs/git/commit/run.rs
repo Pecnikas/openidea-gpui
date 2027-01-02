@@ -56,6 +56,10 @@ impl Git {
     /// Commits like [`Self::commit_with`]; when Settings › Version Control › Git warns about large
     /// files and ticked files are over the limit, asks first.
     pub fn commit_checked(&mut self, request: CommitRequest, window: &mut Window, cx: &mut Context<Self>) {
+        // Neither the checks nor the commit run there: a question about the checks would offer what cannot work.
+        if let Err(e) = self.backend.host.require_trust(&self.backend.window) {
+            return self.fail(e.message, cx);
+        }
         let settings = self.backend.effective();
         let staged = request.include.is_none();
         let include =
@@ -84,15 +88,15 @@ impl Git {
         });
         let key = self.key.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let found = task.await.unwrap_or_default();
+            let found = task.await;
             this.update_in(cx, |this, window, cx| {
                 if !this.still_in(key.as_ref(), cx) {
                     return;
                 }
-                if found.is_empty() {
-                    this.commit_large_checked(request, window, cx);
-                } else {
-                    this.ask_todos(found, request, window, cx);
+                match found {
+                    Ok(found) if found.is_empty() => this.commit_large_checked(request, window, cx),
+                    Ok(found) => this.ask_todos(found, request, window, cx),
+                    Err(e) => this.ask_unchecked(e.message, Self::commit_large_checked, request, window, cx),
                 }
             })
             .ok();
@@ -161,20 +165,50 @@ impl Git {
         });
         let key = self.key.clone();
         cx.spawn_in(window, async move |this, cx| {
-            let large = task.await.unwrap_or_default();
+            let large = task.await;
             this.update_in(cx, |this, window, cx| {
                 if !this.still_in(key.as_ref(), cx) {
                     return;
                 }
-                if large.is_empty() {
-                    this.commit_plugin_checked(request, window, cx);
-                } else {
-                    this.ask_large_files(large, limit_mb, request, window, cx);
+                match large {
+                    Ok(large) if large.is_empty() => this.commit_plugin_checked(request, window, cx),
+                    Ok(large) => this.ask_large_files(large, limit_mb, request, window, cx),
+                    Err(e) => this.ask_unchecked(e.message, Self::commit_plugin_checked, request, window, cx),
                 }
             })
             .ok();
         })
         .detach();
+    }
+
+    /// A check of the files failed with `error`: `next` goes on without it when the user wants to commit anyway.
+    fn ask_unchecked(
+        &mut self,
+        error: String,
+        next: fn(&mut Self, CommitRequest, &mut Window, &mut Context<Self>),
+        request: CommitRequest,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (git, key) = (cx.entity(), self.key.clone());
+        let prompt = Prompt {
+            title: crate::app::locale::text("The files could not be checked").to_string(),
+            body: error,
+            input: None,
+            choices: vec![
+                Choice::new("Commit Anyway", move |_, window, cx| {
+                    git.update(cx, |g, cx| {
+                        if g.still_in(key.as_ref(), cx) {
+                            next(g, request, window, cx);
+                        }
+                    })
+                }),
+                Choice::cancel(),
+            ],
+        };
+        if let Ok(overlay) = self.workspace.read_with(cx, |w, _| w.overlay().clone()) {
+            overlay.update(cx, |o, cx| o.ask(prompt, window, cx));
+        }
     }
 
     fn ask_large_files(
@@ -356,6 +390,11 @@ impl Git {
             }
             this.before_commit = this.changes.iter().map(|c| c.path.0.clone()).collect();
             cx.emit(GitEvent::Committed);
+            if !commits.not_back.is_empty() {
+                let title =
+                    crate::app::locale::text("Committed, but the local changes put aside for the merge are not back");
+                this.fail(format!("{title}\n\n{}", commits.not_back), cx);
+            }
             if push {
                 this.push_committed(commits.made, cx);
             }
@@ -458,26 +497,39 @@ pub(in crate::vcs::git) struct Commits {
     stopped: Option<StoppedCommit>,
     /// What the hooks of the commits printed.
     printed: String,
+    /// See [`CommitNotes::not_back`].
+    not_back: String,
 }
 
-/// Collects what the hooks of successful commits print, as plain text.
+/// Collects what successful commits have to say.
 #[derive(Clone, Default)]
-pub(in crate::vcs::git) struct HookOutput(Arc<Mutex<String>>);
+pub(in crate::vcs::git) struct CommitNotes(Arc<Mutex<Vec<ide_vcs::CommitNote>>>);
 
-impl HookOutput {
-    pub(in crate::vcs::git) fn channel(&self) -> Channel<String> {
-        let text = self.0.clone();
-        Channel::new(move |printed: String| {
-            let mut text = text.lock().unwrap_or_else(PoisonError::into_inner);
-            if !text.is_empty() {
-                text.push('\n');
-            }
-            text.push_str(ide_core::output_encoding::strip_ansi(&printed).trim_end());
+impl CommitNotes {
+    pub(in crate::vcs::git) fn channel(&self) -> Channel<ide_vcs::CommitNote> {
+        let notes = self.0.clone();
+        Channel::new(move |note| notes.lock().unwrap_or_else(PoisonError::into_inner).push(note))
+    }
+
+    fn texts(&self, text: impl Fn(&ide_vcs::CommitNote) -> Option<String>) -> String {
+        let notes = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        notes.iter().filter_map(text).collect::<Vec<_>>().join("\n")
+    }
+
+    /// What the hooks printed, as plain text.
+    pub(in crate::vcs::git) fn printed(&self) -> String {
+        self.texts(|note| match note {
+            ide_vcs::CommitNote::Hooks(text) => Some(ide_core::output_encoding::strip_ansi(text).trim_end().to_owned()),
+            ide_vcs::CommitNote::ChangesNotBack(_) => None,
         })
     }
 
-    pub(in crate::vcs::git) fn take(&self) -> String {
-        std::mem::take(&mut self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    /// Why local changes put aside for a merge are not back; empty when they are.
+    pub(in crate::vcs::git) fn not_back(&self) -> String {
+        self.texts(|note| match note {
+            ide_vcs::CommitNote::ChangesNotBack(why) => Some(why.clone()),
+            ide_vcs::CommitNote::Hooks(_) => None,
+        })
     }
 }
 
@@ -565,23 +617,23 @@ async fn commit_planned(
     let roots: Vec<_> = planned.iter().map(|(root, _)| root.clone()).collect();
     let rest = |i: usize| roots[i..].iter().flatten().cloned().collect();
     let mut made = Vec::new();
-    let hooks = HookOutput::default();
+    let notes = CommitNotes::default();
     for (i, (root, options)) in planned.into_iter().enumerate() {
         if roots.len() > 1 && stop.is_cancelled() {
             let stopped = StoppedCommit { at: Vec::new(), rest: rest(i), error: ide_core::IdeError::cancelled() };
-            return Ok(Commits { made, stopped: Some(stopped), printed: hooks.take() });
+            return Ok(Commits { made, stopped: Some(stopped), printed: notes.printed(), not_back: notes.not_back() });
         }
-        let commit = vcs::vcs_commit(host, w, root.clone(), message.clone(), options, request, hooks.channel());
+        let commit = vcs::vcs_commit(host, w, root.clone(), message.clone(), options, request, notes.channel());
         if let Err(error) = commit.await {
             if roots.len() == 1 {
                 return Err(error);
             }
             let stopped = StoppedCommit { at: root.into_iter().collect(), rest: rest(i + 1), error };
-            return Ok(Commits { made, stopped: Some(stopped), printed: hooks.take() });
+            return Ok(Commits { made, stopped: Some(stopped), printed: notes.printed(), not_back: notes.not_back() });
         }
         made.push(root);
     }
-    Ok(Commits { made, stopped: None, printed: hooks.take() })
+    Ok(Commits { made, stopped: None, printed: notes.printed(), not_back: notes.not_back() })
 }
 
 /// The commit of each repository that has something to commit, submodules before their parents.

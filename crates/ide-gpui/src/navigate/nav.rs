@@ -1,4 +1,4 @@
-//! Back / Forward history (cmd-[ and cmd-]), as the web editor keeps it: `entries[index]` is the current place and
+//! Back / Forward history (cmd-[ and cmd-]): `entries[index]` is the current place and
 //! follows the caret; only a navigation that changes the caret line or the file leaves the place behind. A back
 //! entry within `MERGE_LINES` lines of the one before it replaces it.
 
@@ -30,7 +30,7 @@ pub struct Visit {
     pub at: std::time::SystemTime,
 }
 
-/// Recent Locations as the web records them: most recent first, visits within `MERGE_VISIT_LINES` lines merge
+/// Recent Locations: most recent first, visits within `MERGE_VISIT_LINES` lines merge
 /// and keep the changed flag.
 #[derive(Default)]
 pub struct Visits(Vec<Visit>);

@@ -26,7 +26,7 @@ pub struct Outline {
     id: u64,
 }
 
-/// What the web version pins: scopes, not the fields and variables inside them.
+/// What sticks to the top: scopes, not the fields and variables inside them.
 fn scope(kind: SymbolKind) -> bool {
     use SymbolKind::*;
     matches!(
@@ -245,35 +245,6 @@ impl Outline {
     }
 }
 
-/// How a file is indented, read from its first lines: `(width, uses spaces)`.
-pub fn detect_indent(text: &str) -> (u8, bool) {
-    let (mut tabs, mut spaces) = (0, 0);
-    let mut deltas = [0u32; 9];
-    let mut previous = 0usize;
-    for line in text.lines().take(2000) {
-        let body = line.trim_start_matches([' ', '\t']);
-        if body.is_empty() {
-            continue;
-        }
-        let lead = &line[..line.len() - body.len()];
-        match lead.as_bytes().first() {
-            Some(b'\t') => tabs += 1,
-            Some(b' ') => spaces += 1,
-            _ => {}
-        }
-        let width = lead.len();
-        if width > previous && !lead.contains('\t') && width - previous <= 8 {
-            deltas[width - previous] += 1;
-        }
-        previous = width;
-    }
-    if tabs > spaces {
-        return (4, false);
-    }
-    let best = (2..=8).max_by_key(|&d| (deltas[d], std::cmp::Reverse(d))).filter(|&d| deltas[d] > 0);
-    (best.map_or(4, |d| d as u8), true)
-}
-
 pub fn indent_label(width: u8, spaces: bool) -> String {
     if spaces { format!("{width} spaces") } else { format!("Tab ({width})") }
 }
@@ -389,11 +360,7 @@ mod tests {
     }
 
     #[test]
-    fn indentation_is_read_from_the_text() {
-        assert_eq!(detect_indent("fn a() {\n    b();\n    if c {\n        d();\n    }\n}\n"), (4, true));
-        assert_eq!(detect_indent("a:\n  b:\n    c: 1\n  d: 2\n"), (2, true));
-        assert_eq!(detect_indent("func a() {\n\tb()\n\tif c {\n\t\td()\n\t}\n}\n"), (4, false));
-        assert_eq!(detect_indent("one\ntwo\n"), (4, true));
+    fn the_indent_is_named_by_its_width() {
         assert_eq!(indent_label(4, true), "4 spaces");
         assert_eq!(indent_label(4, false), "Tab (4)");
     }

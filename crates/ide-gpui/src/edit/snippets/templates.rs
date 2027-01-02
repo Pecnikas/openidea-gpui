@@ -6,6 +6,7 @@ pub use crate::edit::snippets::postfixscan::{Target, c_family, is_compound, post
 pub use crate::edit::snippets::varname::suggest_variable_name;
 use gpui_kit::actions;
 use ide_edit::snippet::{self, Snippet};
+use ide_host::ops::settings_sync::{LIVE_TEMPLATE_OPTIONS, LIVE_TEMPLATES, POSTFIX_TEMPLATES};
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
@@ -180,10 +181,6 @@ fn data() -> &'static Data {
     DATA.get_or_init(|| serde_json::from_str(include_str!("../../../data/templates.json")).expect("templates.json"))
 }
 
-// ---------------------------------------------------------------------------
-// User changes: the values the web keeps in localStorage (`openidea.liveTemplates.v1`, `.options.v1`,
-// `openidea.postfix.v1`), read from files of the same names' shapes in the config directory.
-
 #[derive(Deserialize, Serialize, Default, Clone)]
 #[serde(default)]
 pub(crate) struct Custom {
@@ -329,7 +326,7 @@ pub struct User {
     pub postfix: Options,
 }
 
-const FILES: [&str; 3] = ["live-templates.json", "live-template-options.json", "postfix-templates.json"];
+const FILES: [&str; 3] = [LIVE_TEMPLATES, LIVE_TEMPLATE_OPTIONS, POSTFIX_TEMPLATES];
 
 impl User {
     /// `live-templates.json` (`{templates, deleted}`), `live-template-options.json` (`{expandWithTab, showInCompletion}`)
@@ -356,7 +353,7 @@ impl User {
         user
     }
 
-    /// The web's `mergeTemplates`: built-ins without the deleted ones, edited ones replaced, then the user's own.
+    /// Built-ins without the deleted ones, edited ones replaced, then the user's own.
     fn live(&self) -> Vec<Live> {
         let deleted: HashSet<&str> = self.custom.deleted.iter().map(String::as_str).collect();
         let builtin: HashSet<&str> = data().live.iter().map(|t| t.id.as_str()).collect();
@@ -509,7 +506,7 @@ pub fn python_context(text: &str, offset: usize) -> Option<&'static str> {
     Some(if statement { PYTHON_STATEMENT } else { PYTHON_EXPRESSION })
 }
 
-/// The web's `applicableTemplates`; `context` is what the caret's place adds to the language.
+/// The templates offered at the caret; `context` is what the caret's place adds to the language.
 pub fn applicable(user: &User, language: &str, path: &Path, in_code: bool, context: Option<&'static str>) -> Vec<Live> {
     let unity = unity_context(language, path);
     user.live()
@@ -591,9 +588,6 @@ pub fn postfix_for(user: &User, language: &str) -> Vec<Postfix> {
         .collect()
 }
 
-// ---------------------------------------------------------------------------
-// Expansion
-
 #[derive(Default)]
 pub struct Fill<'a> {
     /// `$SELECTION$` and the indentation of its first line.
@@ -646,7 +640,7 @@ pub(crate) fn dedent_selection(text: &str, indent: &str) -> Vec<String> {
         .collect()
 }
 
-/// The web's `expandTemplate`, as snippet source text (`snippet.rs` syntax; tabs are indent levels still to resolve).
+/// The template's text as snippet source (`snippet.rs` syntax; tabs are indent levels still to resolve).
 pub fn expand(body: &str, variables: &[Var], fill: &Fill, env: &Env) -> String {
     let segs = parse_body(body);
     let declared: HashMap<&str, &Var> = variables.iter().map(|v| (v.name.as_str(), v)).collect();
@@ -760,12 +754,9 @@ pub fn reindent(source: &str, base: &str, unit: &str) -> String {
     out
 }
 
-// ---------------------------------------------------------------------------
-// Where a template is wanted
-
 const ABBREV: fn(char) -> bool = |c| c.is_alphanumeric() || matches!(c, '_' | '$' | '!' | '#' | '@' | '.' | '-');
 
-/// The web's `wordBefore`: the abbreviation before the caret, stopping at a `.`.
+/// The abbreviation before the caret, stopping at a `.`.
 pub fn word_before(line_before: &str) -> Option<&str> {
     let start = line_before.char_indices().rev().take_while(|(_, c)| ABBREV(*c)).last().map(|(i, _)| i)?;
     let w = &line_before[start..];
@@ -815,7 +806,7 @@ fn env_of(site: &Site) -> Env {
     }
 }
 
-/// Live templates applicable at the caret as rows replacing the word before it (the web's `liveTemplateOptions`).
+/// Live templates applicable at the caret as rows replacing the word before it.
 pub fn live_rows(site: &Site, user: &User, only_exact: bool) -> Vec<Row> {
     let line = line_of(site.before);
     let word = word_before(line).filter(|w| !line[..line.len() - w.len()].ends_with('.'));
@@ -839,9 +830,6 @@ pub fn live_rows(site: &Site, user: &User, only_exact: bool) -> Vec<Row> {
         })
         .collect()
 }
-
-// ---------------------------------------------------------------------------
-// Postfix (postfix/model.ts)
 
 /// The expressions of `targets` that `t` may use.
 fn usable<'a>(t: &'a Postfix, targets: &'a [Target], language: &'a str) -> impl Iterator<Item = &'a Target> {

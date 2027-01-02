@@ -3,10 +3,9 @@
 
 use crate::{GH, GhAvailability, QUICK, classify_failure, command, gh_executable};
 use serde::{Deserialize, Serialize};
-use specta::Type;
 
 /// A repository of the signed-in account (owned, collaborator, or organization member).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GhAccountRepo {
     /// `owner/name`.
@@ -20,7 +19,7 @@ pub struct GhAccountRepo {
 }
 
 /// The account's repositories, or why they can't be listed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum GhAccountRepos {
     Ready {

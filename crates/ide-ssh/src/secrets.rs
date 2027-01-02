@@ -25,7 +25,7 @@ static LOCK: Mutex<()> = Mutex::new(());
 /// Reads the secrets of an older version's file, by key (`None`: not that format).
 pub type Legacy = fn(serde_json::Value) -> Option<BTreeMap<String, String>>;
 
-#[derive(Clone, Copy, Deserialize, Serialize, specta::Type)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum LegacyPasswordAction {
     Check,
@@ -319,6 +319,7 @@ impl SecretFile {
             // Not overwritten either: nothing is saved until it can be moved.
             return Contents::Plaintext(BTreeMap::new(), format!("{}: {e}", self.path.display()));
         }
+        ide_core::user_file::tell_kept(&self.path, &aside);
         Contents::Index(Index { id: new_id(), keys: BTreeSet::new() })
     }
 
@@ -772,7 +773,7 @@ mod tests {
         }
     }
 
-    /// Saving a password from a Tauri command runs on a tokio runtime; the
+    /// Saving a password from a command runs on a tokio runtime; the
     /// Secret Service's blocking client starts a runtime of its own and panics
     /// when both share a thread ("Cannot start a runtime from within a runtime").
     #[tokio::test(flavor = "multi_thread")]

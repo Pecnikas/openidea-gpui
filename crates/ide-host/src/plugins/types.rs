@@ -8,11 +8,10 @@ pub use ide_plugin::{
     WorkbenchEvent,
 };
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::BTreeMap;
 
 /// Only the window owning a search picker may drive its session.
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PickerAction {
     Search { request: u32, text: String, cursor: Option<String> },
@@ -21,7 +20,7 @@ pub enum PickerAction {
 }
 
 /// Settings can only approve the replacement it displayed, in the scope that owns it.
-#[derive(Debug, Serialize, Deserialize, Type)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum PluginProgram {
     Ready { path: ide_core::IpcPath },
@@ -30,14 +29,14 @@ pub enum PluginProgram {
 }
 
 /// A line a view's `process` body printed.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginOutputLine {
     pub stderr: bool,
     pub text: String,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PluginSource {
     /// Installed under `<app-data>/plugins/<id>/`.
@@ -48,7 +47,7 @@ pub enum PluginSource {
     Linked,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PluginStatus {
     /// Code instantiated and activated.
@@ -75,7 +74,7 @@ impl PluginStatus {
 }
 
 /// The Java agent a plugin contributes, for Settings › Plugins.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginJavaAgent {
     /// The jar's file name.
@@ -95,7 +94,7 @@ pub struct PluginJavaAgent {
 }
 
 /// A `net:setting:` grant's host for Settings › Plugins: the approved one while the setting holds it, else the pending one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginNetSetting {
     /// The setting key the host comes from (`server` of `net:setting:server`).
@@ -109,7 +108,7 @@ pub struct PluginNetSetting {
 }
 
 /// A `fs.read:setting:` grant's folder for Settings › Plugins: the approved one while the setting holds it, else the pending one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginFsReadSetting {
     /// The setting key the folder path comes from (`uploadDir` of `fs.read:setting:uploadDir`).
@@ -125,7 +124,7 @@ fn default_true() -> bool {
 }
 
 /// What stage a plugin failure happened in.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum PluginFailureKind {
     /// Manifest parsing, package validation or contribution registration failed.
@@ -140,7 +139,7 @@ pub enum PluginFailureKind {
 
 /// Sanitized, bounded failure diagnostic attached to a plugin or crash notice for
 /// the opt-in "Report to Author…" flow.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginFailure {
     pub kind: PluginFailureKind,
@@ -155,7 +154,7 @@ pub struct PluginFailure {
     pub reportable: bool,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginInfo {
     pub id: String,
@@ -223,7 +222,7 @@ pub struct PluginInfo {
 }
 
 /// A plugin another one requires.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DependencyInfo {
     pub id: String,
@@ -236,7 +235,7 @@ pub struct DependencyInfo {
 }
 
 /// A plugin that needs another one.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DependentInfo {
     pub id: String,
@@ -246,7 +245,7 @@ pub struct DependentInfo {
 }
 
 /// An extension point a plugin declared.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionPointInfo {
     pub id: String,
@@ -255,7 +254,7 @@ pub struct ExtensionPointInfo {
     pub contributors: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginStats {
     pub activations: u32,
@@ -276,7 +275,7 @@ pub struct PluginStats {
 }
 
 /// Number of declarations of one extension point.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContributionCount {
     pub point: String,
@@ -285,7 +284,7 @@ pub struct ContributionCount {
 
 /// A plugin package available for installation from a local catalog
 /// directory (the samples shipped with the IDE). Not installed by listing it.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CatalogPlugin {
     pub id: String,
@@ -309,14 +308,14 @@ pub struct CatalogPlugin {
     pub problem: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ActiveTheme {
     pub plugin_id: String,
     pub theme: ThemeDef,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginsSnapshot {
     pub plugins: Vec<PluginInfo>,
@@ -326,7 +325,7 @@ pub struct PluginsSnapshot {
 }
 
 /// A newer version of an installed plugin in the marketplace.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginUpdate {
     pub id: String,
@@ -335,7 +334,7 @@ pub struct PluginUpdate {
 }
 
 /// A plugin update downloaded ahead, installed from `dir` (its checked package).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DownloadedPluginUpdate {
     pub id: String,
@@ -344,8 +343,8 @@ pub struct DownloadedPluginUpdate {
     pub dir: std::path::PathBuf,
 }
 
-/// Backend → UI notifications (Tauri event `ide://plugin`).
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+/// Backend → UI notifications.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum PluginEvent {
     /// Project target registrations or remembered prompt answers changed.
@@ -642,7 +641,7 @@ impl PluginEvent {
 }
 
 /// What a plugin asks of a window's Commit view.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CommitRequest {
     /// What Commit would commit now ([`CommitAnswer::Selection`]); unsaved
@@ -653,7 +652,7 @@ pub enum CommitRequest {
 }
 
 /// A window's answer to a [`CommitRequest`].
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum CommitAnswer {
     /// The window's project has no repository.
@@ -669,7 +668,7 @@ pub enum CommitAnswer {
 
 /// What a window's Commit view would commit: per repository, the options
 /// `vcs_commit` would get.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitSelection {
     /// Changes whenever the message, the included changes or Amend do.
@@ -679,7 +678,7 @@ pub struct CommitSelection {
     pub repositories: Vec<CommitSelectionRepo>,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CommitSelectionRepo {
     pub root: ide_core::IpcPath,
@@ -699,7 +698,7 @@ impl<F: Fn(Option<&str>, PluginEvent) + Send + Sync> PluginEventSink for F {
 }
 
 /// The focused editor when a plugin command is invoked.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginEditor {
     pub path: String,
@@ -722,7 +721,7 @@ impl PluginEditor {
 }
 
 /// A text file of a package the UI generated, at its `/`-separated path in the package.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PackageFile {
     pub path: String,
@@ -730,7 +729,7 @@ pub struct PackageFile {
 }
 
 /// A plugin's status bar item.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginStatusItem {
     /// Whether this item overrides the global item in the requesting window.
@@ -741,7 +740,7 @@ pub struct PluginStatusItem {
 }
 
 /// An active stripe badge of a plugin view in the requesting window (API 1.21).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginViewBadge {
     pub plugin_id: String,
@@ -750,7 +749,7 @@ pub struct PluginViewBadge {
 }
 
 /// A plugin's context key for `when` clauses (`value` is JSON text).
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginContextKey {
     pub plugin_id: String,
@@ -759,7 +758,7 @@ pub struct PluginContextKey {
 }
 
 /// A gutter marker from a plugin's `line-markers` provider.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LineMarkerInfo {
     pub plugin_id: String,
@@ -773,7 +772,7 @@ pub struct LineMarkerInfo {
 }
 
 /// The answer of the `line-markers` providers for a document.
-#[derive(Clone, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LineMarkers {
     pub markers: Vec<LineMarkerInfo>,
@@ -783,7 +782,7 @@ pub struct LineMarkers {
 }
 
 /// A plugin's before-commit check to run (`[[contributes.commitChecks]]`).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginCommitCheckRef {
     pub plugin_id: String,
@@ -791,7 +790,7 @@ pub struct PluginCommitCheckRef {
 }
 
 /// What a plugin's before-commit check found.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PluginCommitCheckResult {
     pub plugin_id: String,
@@ -804,7 +803,7 @@ pub struct PluginCommitCheckResult {
 }
 
 /// A window's answer to `ClipboardRequested`: its machine's clipboard.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum ClipboardAnswer {
     /// `None` for a kind the clipboard doesn't hold; `png` is base64.
@@ -816,7 +815,7 @@ pub enum ClipboardAnswer {
 }
 
 /// The invoking window's response to a command request.
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", content = "value", rename_all = "camelCase")]
 pub enum CommandAnswer {
     Value(Option<String>),
@@ -825,7 +824,7 @@ pub enum CommandAnswer {
 }
 
 /// A plugin-owned editor or project-tree decoration set for one file.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DecorationSet {
     pub root: ide_core::IpcPath,
@@ -839,7 +838,7 @@ pub struct DecorationSet {
 }
 
 /// The token identifies one publication, even when a plugin repeats identical text.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct PublishedNotice {
     pub token: String,
     pub source: String,
@@ -847,7 +846,7 @@ pub struct PublishedNotice {
 }
 
 /// A request that the invoking window acknowledges through plugin_answer_command.
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum WindowRequest {
     /// Connect and introspect using the normal Database action in this window.

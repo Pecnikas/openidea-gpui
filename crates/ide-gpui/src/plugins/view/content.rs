@@ -9,6 +9,7 @@ use gpui_kit::component::input::{Editor, EditorState, InputEvent, RopeExt as _};
 use gpui_kit::component::{Disableable as _, Sizable as _};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use ide_host::plugins::CONTENT_ANSWER_LIMIT;
 use ide_plugin::{ContentAction, ContentTab, ContentTabAction, ContentTabReply};
 use std::path::PathBuf;
 
@@ -43,8 +44,6 @@ fn output_change<'a>(shown: &str, next: &'a str) -> Option<(usize, &'a str)> {
     found.into_iter().find_map(|(at, _)| Some((at, next.strip_prefix(&shown[at..])?)))
 }
 
-/// How long a plugin may take to answer a button: the host forgets the action after that.
-const ANSWER_LIMIT: std::time::Duration = std::time::Duration::from_secs(15);
 const OUTPUT_PAUSE: std::time::Duration = std::time::Duration::from_millis(100);
 
 /// Writes only what changed of an output, so the selection and the lines on screen stay.
@@ -244,7 +243,7 @@ impl ContentView {
             (self.waiting, self.error) = (None, e.message);
         }
         cx.spawn(async move |this, cx| {
-            cx.background_executor().timer(ANSWER_LIMIT).await;
+            cx.background_executor().timer(CONTENT_ANSWER_LIMIT).await;
             this.update(cx, |this, cx| {
                 if this.waiting.as_ref().is_some_and(|(_, s, _)| *s == serial) {
                     this.waiting = None;
@@ -344,7 +343,7 @@ impl Render for ContentView {
                 div()
                     .flex_1()
                     .min_h_0()
-                    .font_family(theme::CODE_FONT)
+                    .font_family(theme::code_family())
                     .text_size(crate::shell::viewopts::code_size())
                     .child(Editor::new(&self.editor).h_full()),
             )

@@ -200,8 +200,6 @@ pub fn stack_line(line: &str) -> Option<StackLine> {
     Some(StackLine { class: class.to_owned(), file, line })
 }
 
-const SKIPPED_DIRS: [&str; 6] = ["build", "target", "out", "node_modules", "bin", "dist"];
-
 /// The project file of class `class` (`shop.Main$Inner`): `file` when the stack names one, else the outer class's
 /// `.java` or `.kt` file (`Main.kt` for the facade `MainKt`), else a Kotlin file of the package that declares it
 /// or names it with `@file:JvmName`. The package must match the folders.
@@ -234,7 +232,7 @@ pub fn find_source(root: &Path, class: &str, file: Option<&str>) -> Option<PathB
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
             if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                if !name.starts_with('.') && !SKIPPED_DIRS.contains(&name.as_str()) {
+                if ide_core::folders::is_searched_dir(root, &path) {
                     stack.push(path);
                 }
             } else if in_package(&path) {
@@ -809,8 +807,6 @@ impl Debugger {
     }
 }
 
-// --- the tabs ------------------------------------------------------------------------------------
-
 fn header_cell(text: &'static str, width: Option<f32>) -> Div {
     let d = div().truncate().child(text);
     match width {
@@ -1313,7 +1309,7 @@ impl DebugPanel {
                             .flex_1()
                             .min_w_0()
                             .overflow_scroll()
-                            .font_family(theme::CODE_FONT)
+                            .font_family(theme::code_family())
                             .children(stack),
                     ),
             )
@@ -1448,6 +1444,8 @@ JNI global refs: 5, weak refs: 0
         let named = file("src/main/kotlin/shop/Prices.kt", "@file:JvmName(\"PriceTools\")\npackage shop\n");
         assert_eq!(find_source(root, "shop.UtilKt", None), Some(util));
         assert_eq!(find_source(root, "shop.PriceTools", None), Some(named));
+        let package = file("src/main/java/shop/build/Order.java", "package shop.build; class Order {}");
+        assert_eq!(find_source(root, "shop.build.Order", None), Some(package));
     }
 
     #[test]

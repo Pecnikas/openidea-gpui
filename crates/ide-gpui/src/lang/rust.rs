@@ -5,7 +5,6 @@ pub mod cargoexpand;
 pub mod derive;
 pub mod diesel;
 pub mod evcxr;
-pub mod jsonrust;
 pub mod macroexp;
 pub mod packages;
 pub(crate) mod rustformat;

@@ -29,7 +29,7 @@ impl DocView {
     pub(super) fn line_excerpt(&self, line: u32, cx: &App) -> String {
         let text = self.state.read(cx).text();
         let (from, to) = (text.line_start_offset(line as usize), text.line_end_offset(line as usize));
-        text.slice(from..to).to_string().trim().chars().take(300).collect()
+        text.slice(from..to).to_string().trim().chars().take(crate::navigate::search::MAX_LINE).collect()
     }
 
     pub(super) fn on_edits(&mut self, event: &InputEditsEvent, window: &mut Window, cx: &mut Context<Self>) {
@@ -173,10 +173,10 @@ impl DocView {
             }
             if self.sync.local_edit(edit.start_byte, edit.old_end_byte, &insert) {
                 typed_here = true;
-                if self.host_undo {
+                if self.host_undo.is_some() {
                     self.state.update(cx, |s, _| s.clear_history());
                 } else {
-                    self.refactor = None;
+                    self.typed_after_refactoring();
                 }
             }
             if !own
@@ -416,9 +416,15 @@ impl DocView {
 
     pub(super) fn apply_backend(&mut self, event: &BackendEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
-            BackendEvent::Ide(IdeEvent::DocPatched { doc, base_version, version, changes, from_disk, .. })
-                if *doc == self.doc =>
-            {
+            BackendEvent::Ide(IdeEvent::DocPatched {
+                doc,
+                base_version,
+                version,
+                changes,
+                from_disk,
+                refactoring,
+                ..
+            }) if *doc == self.doc => {
                 let quiet = self.quiet.iter().position(|v| v == version).map(|i| self.quiet.remove(i)).is_some();
                 let replaces =
                     self.sync.patch(*base_version, *version, ide_core::ChangeSet { changes: changes.clone() });
@@ -436,6 +442,7 @@ impl DocView {
                 if *from_disk {
                     self.read_text = self.state.read(cx).text().clone();
                 }
+                self.refactoring_patch(*refactoring, cx);
             }
             BackendEvent::Ide(IdeEvent::DocDirty { doc, dirty, .. }) if *doc == self.doc => {
                 self.backend_dirty = *dirty;
@@ -673,6 +680,7 @@ impl DocView {
             self.sync.resync();
         } else {
             self.doc = info.id;
+            self.backend.doc_opened(info.id, info.path.to_path_buf());
             self.backend_dirty = info.dirty;
             self.read_text = gpui_kit::component::input::Rope::from(info.text.as_str());
             let replaces = self.sync.reopened(&info.text, info.version, keep);
@@ -685,6 +693,11 @@ impl DocView {
     /// Sends what is due: the next sync request, then a wanted reload or save once the backend has
     /// everything the editor has typed.
     pub(super) fn pump(&mut self, cx: &mut Context<Self>) {
+        self.send_due(cx);
+        self.tell_waiting();
+    }
+
+    fn send_due(&mut self, cx: &mut Context<Self>) {
         if self.reopening {
             return;
         }

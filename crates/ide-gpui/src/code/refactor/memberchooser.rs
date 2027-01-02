@@ -1,4 +1,4 @@
-//! The member chooser of Generate and Override / Implement Methods (`MemberChooserDialog.tsx`): the Java server lists
+//! The member chooser of Generate and Override / Implement Methods: the Java server lists
 //! the fields or methods of the class at the caret, a card over the editor picks them (Select All, Space, Enter), the
 //! server computes the code and the edit is applied as one change.
 
@@ -102,11 +102,7 @@ impl DocView {
         let at = self.state.read(cx).cursor();
         self.ask(
             move |host, w, id, doc, pos| async move {
-                let project = host.project(&w)?;
-                let cancel = host.begin_request(id);
-                let info = project.lsp.java_generate_info(doc, pos, what, cancel).await;
-                host.end_request(id);
-                info
+                ide_host::ops::lsp::lsp_java_generate_info(&host, &w, id, doc, pos, what).await
             },
             move |this, info, window, cx| {
                 if info.members.is_empty() {
@@ -144,10 +140,7 @@ impl DocView {
         self.ask_at(
             Some(at),
             move |host, w, id, doc, pos| async move {
-                let project = host.project(&w)?;
-                let cancel = host.begin_request(id);
-                let edit = project.lsp.java_generate(doc, pos, info, chosen, cancel).await;
-                host.end_request(id);
+                let edit = ide_host::ops::lsp::lsp_java_generate(&host, &w, id, doc, pos, info, chosen).await;
                 Ok(match edit {
                     Ok(Some(edit)) => ide_host::ops::lsp::apply_workspace_edit(&host, &w, edit)
                         .await

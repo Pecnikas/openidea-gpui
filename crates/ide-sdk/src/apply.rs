@@ -144,7 +144,7 @@ pub fn absolute_setting_path(s: &str) -> Option<PathBuf> {
 }
 
 /// Why a folder added to an interpreter's paths stays off the import path.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UserPathProblem {
     /// Not an existing folder.

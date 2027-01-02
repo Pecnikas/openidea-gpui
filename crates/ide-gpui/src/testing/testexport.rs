@@ -1,4 +1,4 @@
-//! Export Test Results as run/testing/export.ts does: a self-contained HTML report or IDEA's `<testrun>` XML.
+//! Export Test Results: a self-contained HTML report or IDEA's `<testrun>` XML.
 
 use crate::testing::testcompare;
 use crate::testing::testtree::{Results, Status, format_duration};
@@ -55,16 +55,16 @@ fn attrs(list: &[(&str, Option<String>)]) -> String {
 
 /// A source path the log gave relative to the package (`shop/core/model/MoneyTest.kt`) found below `dir`, the module
 /// folder included. Build output and dependency folders are not searched.
-fn find_below(dir: &std::path::Path, rel: &str) -> Option<String> {
+fn find_below(module: &std::path::Path, dir: &std::path::Path, rel: &str) -> Option<String> {
     for entry in std::fs::read_dir(dir).ok()?.flatten() {
         let path = entry.path();
         let name = entry.file_name();
         let name = name.to_string_lossy();
         if entry.file_type().ok()?.is_dir() {
-            if matches!(&*name, "build" | "target" | "node_modules" | "out") || name.starts_with('.') {
+            if !ide_core::folders::is_searched_dir(module, &path) {
                 continue;
             }
-            if let Some(found) = find_below(&path, rel) {
+            if let Some(found) = find_below(module, &path, rel) {
                 return Some(found);
             }
         } else if rel.rsplit('/').next() == Some(&*name) && path.to_string_lossy().replace('\\', "/").ends_with(rel) {
@@ -84,7 +84,8 @@ fn location_url(r: &Results, i: usize, cwd: &str) -> Option<String> {
         if std::path::Path::new(&joined).exists() || cwd.is_empty() {
             joined
         } else {
-            find_below(std::path::Path::new(cwd), &rel).unwrap_or(joined)
+            let module = std::path::Path::new(cwd);
+            find_below(module, module, &rel).unwrap_or(joined)
         }
     };
     Some(format!("file://{}{}", abs.replace('\\', "/"), t.line.map(|l| format!(":{l}")).unwrap_or_default()))
@@ -290,7 +291,7 @@ mod tests {
     #[test]
     fn a_package_relative_location_gets_its_module_folder() {
         let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("core/model/src/test/kotlin/shop/MoneyTest.kt");
+        let file = dir.path().join("core/model/src/test/kotlin/build/shop/MoneyTest.kt");
         std::fs::create_dir_all(file.parent().unwrap()).unwrap();
         std::fs::write(&file, "").unwrap();
         let mut r = Results::default();

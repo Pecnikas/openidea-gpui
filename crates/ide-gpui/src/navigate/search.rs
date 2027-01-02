@@ -28,6 +28,8 @@ actions!(search, [ResultUp, ResultDown, ResultOpen, FindInFiles]);
 
 /// Matches kept; the host stops there and the list says so.
 pub const MAX_MATCHES: u32 = 1000;
+/// Characters of a line that a list of places shows.
+pub(crate) const MAX_LINE: usize = 300;
 
 pub struct Hit {
     pub line: u32,
@@ -1353,10 +1355,9 @@ impl SearchPanel {
         let root = self.backend.host.project_root(&self.backend.window).unwrap_or_default();
         let locations = locations.into_iter().enumerate().map(|(i, (p, r))| (p, r, access.get(i).cloned().flatten()));
         let locations: Vec<_> = locations.collect();
-        let host = self.backend.host.clone();
-        let project = host.project(&self.backend.window).ok();
+        let (host, window_of) = (self.backend.host.clone(), self.backend.window.clone());
         let read = cx.background_spawn(async move {
-            let roots = project.map(|p| p.roots());
+            let roots = ops::project::project_roots(&host, &window_of).ok();
             references_in(&host, &root, roots.as_ref(), locations)
         });
         self.reading_usages = true;
@@ -1894,7 +1895,7 @@ pub fn references_in(
             rest = file[rest..].find('\n').map_or(file.len(), |i| rest + i + 1);
             at += 1;
         }
-        let text: String = file[rest..].lines().next().unwrap_or_default().chars().take(300).collect();
+        let text: String = file[rest..].lines().next().unwrap_or_default().chars().take(MAX_LINE).collect();
         let end = if range.end.line == range.start.line { range.end.col } else { text.encode_utf16().count() as u32 };
         let hit = Hit {
             line: range.start.line,

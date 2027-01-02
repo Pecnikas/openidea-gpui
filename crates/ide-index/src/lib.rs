@@ -9,7 +9,6 @@ use ide_core::{IdeResult, MatchIndices, Range, SharedSink, Subtrees, SymbolKind}
 use ide_language::{LanguageRegistry, Syntax};
 use parking_lot::Mutex;
 use serde::{Deserialize, Serialize};
-use specta::Type;
 use std::collections::{HashMap, HashSet};
 use std::ffi::OsStr;
 use std::path::{Path, PathBuf};
@@ -36,7 +35,7 @@ use worker::{Job, MAX_RECENT, Shared};
 /// what a thread touches is committed, so the reservation costs address space, not memory.
 const INDEX_STACK: usize = 32 * 1024 * 1024;
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FileMatch {
     pub path: ide_core::IpcPath,
@@ -47,7 +46,7 @@ pub struct FileMatch {
     pub indices: MatchIndices,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SymbolMatch {
     pub name: String,
@@ -74,7 +73,7 @@ pub struct ClassDecl {
     pub bases: Vec<String>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SymbolFilter {
     All,
@@ -82,7 +81,7 @@ pub enum SymbolFilter {
     Types,
 }
 
-#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize, Type)]
+#[derive(Clone, Copy, Debug, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct IndexStatus {
     pub indexing: bool,
@@ -91,7 +90,7 @@ pub struct IndexStatus {
 }
 
 /// How many indexed files share an extension (lower case, without the dot).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, Type)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ExtensionCount {
     pub extension: String,
