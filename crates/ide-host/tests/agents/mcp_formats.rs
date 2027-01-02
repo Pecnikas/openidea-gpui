@@ -178,6 +178,27 @@ async fn yaml_is_checked_against_its_schema_and_says_when_that_is_missing() {
     assert!(f.problems("app.yaml").await.is_empty());
     let missing = f.check("own.yaml").await;
     assert_eq!(missing["missingSchema"], "https://example.com/gone.json", "{missing}");
+    assert!(missing.get("schemaProblem").is_none(), "{missing}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_schema_that_is_none_is_named_with_what_is_wrong_in_it() {
+    let f = Fixture::new(&[
+        ("broken.json", r#"{"type": "nonexistent"}"#),
+        ("good.json", r#"{"required": ["b"]}"#),
+        ("a.json", r#"{"$schema": "./broken.json", "a": 1}"#),
+        ("b.json", r#"{"$schema": "./good.json", "a": 1}"#),
+        ("c.yaml", "# yaml-language-server: $schema=./broken.json\na: 1\n"),
+    ]);
+    for name in ["a.json", "c.yaml"] {
+        let checked = f.check(name).await;
+        assert_eq!((&checked["status"], &checked["problems"]), (&json!("checkedByIde"), &json!([])), "{checked}");
+        assert!(checked["missingSchema"].as_str().is_some_and(|url| url.ends_with("/broken.json")), "{checked}");
+        assert!(checked["schemaProblem"].as_str().is_some_and(|p| p.contains("nonexistent")), "{checked}");
+    }
+    let checked = f.check("b.json").await;
+    assert_eq!(checked["problems"].as_array().unwrap().len(), 1, "{checked}");
+    assert!(checked.get("missingSchema").is_none() && checked.get("schemaProblem").is_none(), "{checked}");
 }
 
 #[tokio::test(flavor = "multi_thread")]
