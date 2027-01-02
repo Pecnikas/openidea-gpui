@@ -6,6 +6,7 @@ mod branchcompare;
 mod clone;
 mod commit;
 mod diff2;
+mod diffeditors;
 mod difftext;
 mod dircompare;
 mod git;

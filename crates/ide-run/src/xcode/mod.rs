@@ -49,6 +49,10 @@ pub const RESULT_BUNDLE_PARAM: &str = "resultBundle";
 /// scheme is only built, and the debugger launches the product ([`crate::xcode_mac`]).
 pub const WAIT_FOR_DEBUGGER_PARAM: &str = "waitForDebugger";
 
+/// A pattern for `pgrep -f` that finds the process the tests of a `kind = "xcode-test"` configuration run in: Debug
+/// holds that process as it appears, and attaches.
+pub const TEST_PROCESS_PARAM: &str = "testProcess";
+
 /// The [`SIMULATOR_PARAM`] value that runs a multiplatform app on the Mac.
 pub const MAC: &str = "macos";
 

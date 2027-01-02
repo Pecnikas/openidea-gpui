@@ -647,10 +647,9 @@ impl EditorArea {
         if g.extra_front.is_some() {
             return None;
         }
-        if g.diff_front
-            && let Some(doc) = &g.diff_doc
-        {
-            return Some(doc);
+        if g.diff_front {
+            // A diff without a document hides the file tab behind it: what acts on the editor has none then.
+            return g.diff_doc.as_ref();
         }
         let tab = g.tabs.get(g.active)?;
         Some(self.mirrors.get(&(g.id, tab.entity_id())).unwrap_or(tab))

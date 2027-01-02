@@ -249,6 +249,10 @@ fn the_history_of_selected_lines_lists_the_revisions_that_changed_them(cx: &mut 
     redraw(&mut rig);
     assert!(rig.cx.debug_bounds("history-revert").is_none(), "a part of a file is not reverted");
 
+    // The history is in front: a command of the editor means the file again once it is closed.
+    let editors = rig.ws.read_with(&rig.cx, |w, _| w.editors().clone());
+    rig.cx.update(|window, cx| editors.update(cx, |a, cx| a.close_active(window, cx)));
+    redraw(&mut rig);
     let tab = line(&mut rig, "three");
     redraw(&mut rig);
     assert_eq!(count(&rig, &tab), 0, "a line that never changed has no history");
