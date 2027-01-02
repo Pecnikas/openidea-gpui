@@ -1,5 +1,5 @@
 //! The files that make up one configuration: `application.conf`, its variants for an environment, `reference.conf`
-//! next to them, and what they include. Every key and substitution in them, with its place.
+//! next to them, or Ktor's `application.yaml`, and what they include. Every key and substitution in them, with its place.
 //!
 //! Nothing here picks an effective value: that depends on how the application loads its files.
 
@@ -7,6 +7,7 @@ use super::super::{ConfFiles, Location, MAX_CONF_BYTES, Span, TextIndex, normali
 use super::parse::{
     Hocon, Include, IncludeKind, Member, Object, Part, Root, TextKind, Value, parse, parse_path, render_path,
 };
+use super::yaml;
 use ide_core::{Pos, Range};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,17 @@ const MAX_FILES: usize = 64;
 
 /// The file names an application's own configuration has, without the extension.
 const APPLICATION: &str = "application";
+/// Of HOCON, and of the YAML that Ktor reads where there is no such file. It does not look for `.yml`.
+const CONF: &str = ".conf";
+const YAML: &str = ".yaml";
+
+/// Whether a file is a Ktor application's configuration in YAML: `application.yaml`, `application-dev.yaml`.
+pub fn is_application_yaml(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|n| n.to_str())
+        .and_then(|n| n.strip_suffix(YAML))
+        .is_some_and(|stem| stem == APPLICATION || environment_in(stem, APPLICATION).is_some())
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Layer {
@@ -178,14 +190,21 @@ impl Layers {
         };
         let mut names = files.list(dir);
         names.sort();
+        if name.ends_with(YAML) {
+            return if is_application_yaml(&path) {
+                Self::of_family(dir, APPLICATION, YAML, &names, files, cancelled)
+            } else {
+                Self::default()
+            };
+        }
         let own = family_of(name, &names);
         if own != APPLICATION {
-            let application = Self::of_family(dir, APPLICATION, &names, files, cancelled);
+            let application = Self::of_family(dir, APPLICATION, CONF, &names, files, cancelled);
             if application.files.iter().any(|f| f.path == path) {
                 return application;
             }
         }
-        let mut layers = Self::of_family(dir, &own, &names, files, cancelled);
+        let mut layers = Self::of_family(dir, &own, CONF, &names, files, cancelled);
         if !layers.files.iter().any(|f| f.path == path) {
             layers.root(&path, Layer::Other, files, cancelled);
             layers.index();
@@ -193,23 +212,27 @@ impl Layers {
         layers
     }
 
-    /// The application's configuration in the folder `dir`, a module's `src/main/resources`.
+    /// The application's configuration in the folder `dir`, a module's `src/main/resources`. Ktor reads the first of
+    /// `application.conf` and `application.yaml`.
     pub fn of_application(dir: &Path, files: &dyn ConfFiles, cancelled: &dyn Fn() -> bool) -> Self {
         let dir = normalized(dir);
         let mut names = files.list(&dir);
         names.sort();
-        Self::of_family(&dir, APPLICATION, &names, files, cancelled)
+        let has = |extension: &str| names.iter().any(|n| n.strip_suffix(extension) == Some(APPLICATION));
+        let extension = if !has(CONF) && has(YAML) { YAML } else { CONF };
+        Self::of_family(&dir, APPLICATION, extension, &names, files, cancelled)
     }
 
     fn of_family(
         dir: &Path,
         family: &str,
+        extension: &str,
         names: &[String],
         files: &dyn ConfFiles,
         cancelled: &dyn Fn() -> bool,
     ) -> Self {
         let mut layers = Self { application: family == APPLICATION, ..Self::default() };
-        let is = |name: &&String, stem: &str| name.strip_suffix(".conf") == Some(stem);
+        let is = |name: &&String, stem: &str| name.strip_suffix(extension) == Some(stem);
         if family == APPLICATION
             && let Some(name) = names.iter().find(|n| is(n, "reference"))
         {
@@ -219,7 +242,7 @@ impl Layers {
             layers.root(&dir.join(name), Layer::Main, files, cancelled);
         }
         for name in names {
-            if let Some(environment) = environment_of(name, family) {
+            if let Some(environment) = name.strip_suffix(extension).and_then(|stem| environment_in(stem, family)) {
                 layers.root(&dir.join(name), Layer::Environment(environment.to_owned()), files, cancelled);
             }
         }
@@ -250,7 +273,8 @@ impl Layers {
             return Outcome::External;
         }
         let index = self.files.len();
-        let tree = parse(&text);
+        let is_yaml = path.extension().is_some_and(|e| e == "yaml");
+        let tree = if is_yaml { yaml::parse(&text) } else { parse(&text) };
         let mut walk = Walk { file: index, layers: self, includes: Vec::new() };
         walk.root(&tree, &mount);
         let includes = walk.includes;
@@ -465,7 +489,12 @@ fn stem_family(stem: &str) -> &str {
 
 /// `prod` of `application.prod.conf` and `application-prod.conf`.
 fn environment_of<'a>(name: &'a str, family: &str) -> Option<&'a str> {
-    let rest = name.strip_suffix(".conf")?.strip_prefix(family)?;
+    environment_in(name.strip_suffix(CONF)?, family)
+}
+
+/// [`environment_of`], of a name without its extension.
+fn environment_in<'a>(stem: &'a str, family: &str) -> Option<&'a str> {
+    let rest = stem.strip_prefix(family)?;
     rest.strip_prefix(['.', '-']).filter(|e| !e.is_empty())
 }
 

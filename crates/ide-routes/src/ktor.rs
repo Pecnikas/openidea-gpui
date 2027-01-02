@@ -11,6 +11,8 @@ use tree_sitter::Node;
 
 mod client;
 pub mod config;
+pub mod plugins;
+pub(super) mod server;
 mod source;
 
 pub(super) use client::{asked, asked_at, callers};

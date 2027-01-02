@@ -4,6 +4,7 @@
 use super::super::RouteSource;
 use super::super::matching::has_hole;
 use super::client::{Declared, Reader};
+use super::plugins::{MAKERS, PLUGINS, configuration_path};
 use super::source::{Call, Found, Function, Index, KotlinFile, Place, children, read};
 use super::{is_kotlin, on_deep_stack};
 use ide_core::{Pos, Range};
@@ -91,6 +92,12 @@ impl<'a> Config<'a> {
         let source = &self.reader.index.files[file];
         let call = source.call(node)?;
         let name = source.text(call.name?);
+        // `createApplicationPlugin("Timer", "http.timer", ::TimerConfig)`
+        if source.imported(name, PLUGINS).is_some_and(|name| MAKERS.contains(&name)) {
+            let given = configuration_path(&call)?;
+            let place = Place { file, owner: source.owner(node) };
+            return Some((parse_path(&self.known(&place, given)?)?, given));
+        }
         let given = call.args.first()?.value;
         if !is_getter(name) || given.kind() == "lambda_literal" {
             return None;
